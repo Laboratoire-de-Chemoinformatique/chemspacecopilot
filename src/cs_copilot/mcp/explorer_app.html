@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XyPYTczjoqGL96Ll6xwvb0udF2bpkeHiy2DxpgvxbkI='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>ChemSpace Explorer</title>
+<style>
+:root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+body { margin: 0; background: Canvas; color: CanvasText; }
+main { max-width: 70rem; padding: clamp(.8rem, 3vw, 1.6rem); margin: auto; }
+h1, h2, p, dl, figure { margin: 0; }
+h1 { font-size: clamp(1.35rem, 4vw, 1.8rem); letter-spacing: -.035em; }
+h2 { font-size: 1.05rem; margin-block: 1rem .4rem; }
+#status, .note, .method, dt { color: color-mix(in srgb, CanvasText 76%, Canvas); }
+#status:empty { display: none; }
+#counts { display: flex; flex-wrap: wrap; gap: .6rem 2rem; margin-block: .75rem; }
+dt { font-size: .82rem; }
+dd { margin: 0; font-size: 1.28rem; font-weight: 630; font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+.scroll:focus-visible, button:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+table { border-collapse: collapse; font-size: .9rem; }
+#map table { width: min(100%, 32rem); border-collapse: separate; border-spacing: .28rem; }
+#map th { font-size: .78rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+#map th[scope=row] { text-align: right; padding-right: .35rem; }
+.cell { padding: .42rem .55rem; height: 2.5rem; text-align: left; border-radius: .23rem;
+  background: color-mix(in srgb, CanvasText 5%, Canvas); border: 1px solid color-mix(in srgb, CanvasText 16%, Canvas); }
+.cell[data-filled=true] { background: color-mix(in srgb, #39a478 18%, Canvas); }
+.cell[data-selected=true] { border: 2px solid color-mix(in srgb, #408963 80%, CanvasText); }
+.cell strong, .cell span { display: block; }
+.cell strong { font-size: .8rem; }
+.cell span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.axis, .method, .note { font-size: .84rem; }
+.source { width: 100%; }
+.source th, .source td { text-align: left; border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); padding: .36rem .63rem .36rem 0; }
+.source th { white-space: nowrap; }
+.source td { overflow-wrap: anywhere; min-width: 3rem; }
+#page { margin-top: 1rem; display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+details { margin-top: .8rem; }
+summary { cursor: pointer; }
+#references dd { font: .82rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+button { cursor: pointer; border: 1px solid color-mix(in srgb, CanvasText 38%, Canvas); background: Canvas; color: CanvasText; border-radius: .3rem; padding: .38rem .8rem; font: inherit; }
+button:disabled { opacity: .48; cursor: default; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>ChemSpace Explorer</h1><p id="status" role="status">Waiting for the Explorer result.</p></header>
+<section id="records" aria-label="Explorer result" hidden>
+  <dl id="counts"></dl>
+  <section aria-labelledby="map-title"><h2 id="map-title">Compound map</h2><div id="map"></div></section>
+  <section aria-labelledby="structures-title"><h2 id="structures-title">Structure records</h2><div id="structures"></div></section>
+  <section aria-labelledby="assays-title"><h2 id="assays-title">Assay observations</h2><div id="assays"></div></section>
+  <nav id="page" aria-label="Source record pages">
+    <button id="previous" type="button" disabled>Previous</button><button id="next" type="button" disabled>Next</button>
+    <span class="note" id="page-hint"></span>
+  </nav>
+  <details><summary>Source references</summary><dl id="references"></dl></details>
+</section>
+<noscript>Enable JavaScript in your MCP Apps host to display the map and source records.</noscript>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const count = value => Number.isSafeInteger(value) && value >= 0;
+const version = "2026-01-26";
+const readTools = new Map([["explorer_inspect_view", "map_ref"], ["explorer_get_selection", "selection_ref"]]);
+const structureFields = [["compound_id", "Compound"], ["batch_id", "Batch"], ["smiles", "SMILES"]];
+const assayFields = [["observation_id", "Observation"], ["compound_id", "Compound"], ["batch_id", "Batch"],
+  ["assay_id", "Assay"], ["endpoint", "Endpoint"], ["relation", "Relation"], ["value", "Value"], ["unit", "Unit"]];
+let parentOrigin = null, initialized = false, cancelled = false, receivedResult = false;
+let tool = null, input = null, canCall = false, page = null, cursor = 0, limit = 100;
+let nextId = 2, pending = null, resize = null, lastHeight = 0;
+
+function element(tag, text, className) {
+  const item = document.createElement(tag);
+  if (text !== undefined) item.textContent = String(text);
+  if (className) item.className = className;
+  return item;
+}
+function post(message) {
+  window.parent.postMessage({jsonrpc: "2.0", ...message}, parentOrigin && parentOrigin !== "null" ? parentOrigin : "*");
+}
+function status(message) { $("status").textContent = message; }
+function setTheme(theme) {
+  if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
+}
+function totals(values = {}) {
+  $("counts").replaceChildren();
+  for (const [key, label] of [["source_compounds", "Distinct source compounds"], ["structure_records", "Structure records"], ["assay_observations", "Assay observations"]]) {
+    const item = element("div");
+    item.append(element("dt", label), element("dd", count(values[key]) ? values[key] : "Unavailable"));
+    $("counts").append(item);
+  }
+}
+function mapFigure(summary) {
+  const box = $("map");
+  box.replaceChildren();
+  const unavailable = () => box.replaceChildren(element("p", "Cell coordinates are unavailable for this map.", "note"));
+  if (!summary || summary.origin !== "lower-left" || summary.count_unit !== "distinct_source_compounds") return unavailable();
+  const xs = summary.x?.ticks, ys = summary.y?.ticks, cells = summary.cells;
+  if (!Array.isArray(xs) || !Array.isArray(ys) || !xs.length || !ys.length ||
+      xs.length * ys.length > 256 || !Array.isArray(cells) || cells.length !== xs.length * ys.length) return unavailable();
+  const grid = new Map();
+  for (const cell of cells) {
+    if (!cell || typeof cell.node !== "string" || !count(cell.x) || cell.x >= xs.length || !count(cell.y) || cell.y >= ys.length ||
+        !count(cell.selected_compounds) || !count(cell.total_compounds) || cell.selected_compounds > cell.total_compounds) return unavailable();
+    grid.set(cell.y * xs.length + cell.x, cell);
+  }
+  if (grid.size !== cells.length) return unavailable();
+  const methodNames = {"illustrative-reference/v1": "Illustrative reference map", "rdkit-descriptor-grid/v1": "RDKit descriptor grid"};
+  const figure = element("figure"), table = element("table"), body = table.createTBody();
+  table.setAttribute("aria-label", "Distinct source compounds per cell, selected / total");
+  for (let y = ys.length - 1; y >= 0; y--) {
+    const row = body.insertRow();
+    const tick = element("th", ys[y]); tick.scope = "row"; row.append(tick);
+    for (let x = 0; x < xs.length; x++) {
+      const cell = grid.get(y * xs.length + x), td = row.insertCell();
+      td.className = "cell";
+      td.dataset.selected = cell.selected_compounds > 0;
+      td.dataset.filled = cell.total_compounds > 0;
+      td.append(element("strong", cell.node), element("span", cell.selected_compounds + " / " + cell.total_compounds));
+    }
+  }
+  const foot = table.createTFoot().insertRow();
+  foot.append(element("td"));
+  for (const x of xs) { const tick = element("th", x); tick.scope = "col"; foot.append(tick); }
+  const scroller = element("div", undefined, "scroll"); scroller.tabIndex = 0;
+  scroller.setAttribute("aria-label", "Compound map grid"); scroller.append(table);
+  figure.append(element("p", methodNames[summary.method] || String(summary.method || "Map"), "method"),
+    element("p", "Y · " + summary.y.label, "axis"), scroller, element("p", "X · " + summary.x.label, "axis"),
+    element("figcaption", "Selected / total distinct source compounds in each cell.", "note"));
+  box.append(figure);
+}
+function sourceTable(id, title, fields, rows, total) {
+  const box = $(id); box.replaceChildren();
+  if (!Array.isArray(rows) || rows.some(row => !object(row))) {
+    box.append(element("p", "Source rows unavailable.", "note")); return;
+  }
+  if (!rows.length) {
+    box.append(element("p", total === 0 ? "None in this selection." : "No rows on this page.", "note")); return;
+  }
+  const end = cursor + rows.length;
+  box.append(element("p", "Rows " + (cursor + 1) + "–" + end + (count(total) ? " of " + total : ""), "note"));
+  const scroller = element("div", undefined, "scroll"); scroller.tabIndex = 0;
+  scroller.setAttribute("aria-label", title + " table");
+  const table = element("table", undefined, "source"); table.setAttribute("aria-label", title);
+  const head = table.createTHead().insertRow(), body = table.createTBody();
+  for (const [, label] of fields) { const th = element("th", label); th.scope = "col"; head.append(th); }
+  for (const record of rows) {
+    const tr = body.insertRow();
+    for (const [key] of fields) tr.insertCell().textContent = record[key] ?? "—";
+  }
+  scroller.append(table); box.append(scroller);
+}
+function updateNavigation() {
+  const next = page?.next_cursor;
+  const ref = readTools.get(tool);
+  const ready = canCall && typeof input?.[ref] === "string" && page && !pending && !cancelled &&
+    input[ref] === page[ref];
+  $("previous").disabled = !ready || cursor === 0;
+  $("next").disabled = !ready || !count(next) || next <= cursor;
+  $("page-hint").textContent = count(next) && next > cursor ? "Next cursor " + next : "";
+}
+function showPage(result, offset) {
+  let envelope = result?.structuredContent;
+  const text = result?.content?.find(block => block?.type === "text")?.text;
+  if (!envelope && typeof text === "string") { try { envelope = JSON.parse(text); } catch {} }
+  if (result?.isError || envelope?.status === "error") throw new Error(envelope?.error?.message || text || "Explorer tool returned an error.");
+  if (envelope?.status !== "success" || !object(envelope.data)) throw new Error("The Explorer result is unavailable.");
+  const data = envelope.data;
+  const key = readTools.get(tool);
+  if (key && input && input[key] !== data[key]) throw new Error("This page belongs to another map or selection.");
+  cursor = offset; page = data;
+  const values = object(data.counts) ? data.counts : {};
+  totals(values); mapFigure(data.map_summary);
+  sourceTable("structures", "Structure records", structureFields, data.compounds, values.structure_records);
+  sourceTable("assays", "Assay observations", assayFields, data.observations, values.assay_observations);
+  const references = $("references");
+  references.replaceChildren();
+  for (const [key, label] of [["session_id", "Session"], ["run_id", "Run"], ["dataset_ref", "Dataset"], ["map_ref", "Map"], ["selection_ref", "Selection"]]) {
+    if (typeof data[key] === "string") references.append(element("dt", label), element("dd", data[key]));
+  }
+  references.parentElement.hidden = !references.childElementCount;
+  $("records").hidden = false;
+  status(data.selection_ref ? "Saved selection" : "Inspected map"); updateNavigation();
+}
+function finishRequest() {
+  if (pending) clearTimeout(pending.timer);
+  pending = null; updateNavigation();
+}
+function changePage(offset) {
+  if (pending || cancelled || !canCall || !readTools.has(tool) || !input || !page || !count(offset)) return;
+  const id = nextId++;
+  pending = {id, offset, timer: setTimeout(() => { finishRequest(); status("Page request timed out. Retry from the current page."); }, 30000)};
+  updateNavigation(); status("Loading source records…");
+  post({id, method: "tools/call", params: {name: tool, arguments: {...input, cursor: offset}}});
+}
+$("previous").addEventListener("click", () => { if (!$("previous").disabled) changePage(Math.max(0, cursor - limit)); });
+$("next").addEventListener("click", () => { if (!$("next").disabled) changePage(page.next_cursor); });
+function onMessage(event) {
+  const msg = event.data;
+  if (event.source !== window.parent || (parentOrigin !== null && event.origin !== parentOrigin) ||
+      !object(msg) || msg.jsonrpc !== "2.0") return;
+  if (!initialized) {
+    if (msg.id !== 1 || msg.method !== undefined) return;
+    parentOrigin = event.origin;
+    if (msg.result?.protocolVersion !== version) {
+      status("The host could not initialize this Explorer view."); return;
+    }
+    initialized = true;
+    tool = msg.result.hostContext?.toolInfo?.tool?.name;
+    canCall = readTools.has(tool) && object(msg.result.hostCapabilities?.serverTools);
+    setTheme(msg.result.hostContext?.theme);
+    post({method: "ui/notifications/initialized", params: {}});
+    resize = new ResizeObserver(() => {
+      const height = Math.ceil(document.body.getBoundingClientRect().height);
+      if (height !== lastHeight) { lastHeight = height; post({method: "ui/notifications/size-changed", params: {height}}); }
+    });
+    resize.observe(document.body); return;
+  }
+  if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
+    cancelled = true; finishRequest(); resize?.disconnect();
+    window.removeEventListener("message", onMessage);
+    input = null; page = null; $("records").replaceChildren(); status("View closed.");
+    post({id: msg.id, result: {}}); return;
+  }
+  if (msg.method === "ping" && msg.id !== undefined) { post({id: msg.id, result: {}}); return; }
+  if (cancelled) return;
+  if (pending && msg.id === pending.id && !msg.method) {
+    const offset = pending.offset; finishRequest();
+    try {
+      if (msg.error) throw new Error(msg.error.message || "The host declined the page request.");
+      showPage(msg.result, offset);
+    } catch (error) { status(error.message); }
+    return;
+  }
+  if (msg.id !== undefined) return;
+  const params = msg.params || {};
+  switch (msg.method) {
+    case "ui/notifications/host-context-changed": setTheme(params.theme); break;
+    case "ui/notifications/tool-input-partial":
+      if (!input && !receivedResult) status("Waiting for complete tool arguments."); break;
+    case "ui/notifications/tool-input":
+      if (!input && object(params.arguments)) {
+        input = params.arguments;
+        cursor = count(input.cursor) ? input.cursor : 0;
+        limit = count(input.limit) && input.limit > 0 ? input.limit : 100;
+        status("Loading Explorer result…");
+      }
+      break;
+    case "ui/notifications/tool-result":
+      if (receivedResult) break;
+      receivedResult = true;
+      try { showPage(params, cursor); } catch (error) { status(error.message); }
+      break;
+    case "ui/notifications/tool-cancelled":
+      cancelled = true; finishRequest(); $("records").hidden = true;
+      status("Tool call cancelled." + (typeof params.reason === "string" ? " " + params.reason : "")); break;
+  }
+}
+if (window.parent === window) {
+  status("Open this Explorer view in an MCP Apps host to receive a map or saved selection.");
+} else {
+  window.addEventListener("message", onMessage);
+  post({id: 1, method: "ui/initialize", params: {protocolVersion: version,
+    appInfo: {name: "ChemSpace Explorer", version: "1.0.0"}, appCapabilities: {availableDisplayModes: ["inline"]}}});
+}
+</script>
+</body>
+</html>
