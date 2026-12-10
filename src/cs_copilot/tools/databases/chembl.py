@@ -183,6 +183,7 @@ class ChemblToolkit(BaseDatabaseToolkit):
         "canonical_smiles",
         "standard_type",
         "standard_value",
+        "standard_relation",
         "standard_units",
         "pchembl_value",
         "activity_comment",

@@ -368,6 +368,7 @@ class SqlChemblFetcher(ChemblDataFetcher):
                 cs.canonical_smiles,
                 act.standard_type,
                 act.standard_value,
+                act.standard_relation,
                 act.standard_units,
                 act.pchembl_value,
                 act.activity_comment,

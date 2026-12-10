@@ -287,6 +287,15 @@ def infer_activity_mapping(
         )
 
     pvalue = _find_pvalue_column(df)
+    raw = _find_raw_potency_column(df) if pvalue is None else None
+    label = _find_label_column(df) if pvalue is None and raw is None else None
+    if pvalue is None and raw is None and label is None:
+        # Keep declared numeric measurements observable when every value is
+        # missing or invalid, after giving populated alternatives precedence.
+        pvalue = _find_first_column(df, _PVALUE_COLUMNS)
+        raw = _find_first_column(df, _POTENCY_COLUMNS)
+        if raw is None:
+            raw = next((str(col) for col in df if _infer_endpoint_from_column(str(col))), None)
     if pvalue is not None:
         canonical = _canonical_name(pvalue)
         score_name, endpoint = _PVALUE_COLUMNS[canonical]
@@ -296,6 +305,11 @@ def infer_activity_mapping(
             activity_kind="regression",
             activity_semantics="higher_is_better",
             endpoint=endpoint,
+            endpoint_column=(
+                _find_first_column(df, ("standard_type", "endpoint"))
+                if canonical == "pchemblvalue"
+                else None
+            ),
             target_column=target_column,
             assay_column=assay_column,
             molecule_id_column=molecule_id_column,
@@ -304,10 +318,9 @@ def infer_activity_mapping(
             score_name=score_name,
         )
 
-    raw = _find_raw_potency_column(df)
     if raw is not None:
         units_column = _find_units_column(df, raw)
-        endpoint_column = "standard_type" if "standard_type" in df.columns else None
+        endpoint_column = _find_first_column(df, ("standard_type", "endpoint"))
         endpoint = _infer_endpoint_from_column(raw)
         detected_units = _find_units_in_name(raw) or _detect_constant_units(df, units_column)
         return ActivityMapping(
@@ -327,7 +340,6 @@ def infer_activity_mapping(
             score_name=f"p{endpoint}" if endpoint else "activity_score",
         )
 
-    label = _find_label_column(df)
     if label is not None:
         return ActivityMapping(
             smiles_column=smiles_found,
@@ -508,43 +520,102 @@ def activity_series_for_landscape(
             )
         return labels, "classification", mapping
 
-    values = pd.to_numeric(df[mapping.activity_column], errors="coerce")
-    if mapping.activity_semantics == "higher_is_better":
-        return values, "regression", mapping
-
-    score = potency_to_pvalue_series(df, mapping)
-    if score.notna().any():
-        return score, "regression", mapping
-    raise ValueError(
-        f"Activity column '{mapping.activity_column}' looks like a lower-is-better potency "
-        "field, but units could not be inferred. Add a units column such as 'standard_units' "
-        "or encode units in the column name, e.g. 'IC50_nM'."
+    measurements = normalized_measurements(df, mapping)
+    if mapping.activity_semantics == "lower_is_better" and not (
+        _units_for_rows(df, mapping).map(_normalize_units).isin(_UNIT_FACTORS_TO_MOLAR).any()
+    ):
+        raise ValueError(
+            f"Activity column '{mapping.activity_column}' looks like a lower-is-better potency "
+            "field, but units could not be inferred. Add a units column such as 'standard_units' "
+            "or encode units in the column name, e.g. 'IC50_nM'."
+        )
+    return (
+        measurements.normalized_value.where(measurements.measurement_status == "exact"),
+        "regression",
+        mapping,
     )
+
+
+_REVERSE_RELATION = {"=": "=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
+
+
+def _missing_measurement_input(series: pd.Series) -> pd.Series:
+    return series.astype("string").fillna("").str.strip().eq("")
+
+
+def normalized_measurements(df: pd.DataFrame, mapping: ActivityMapping) -> pd.DataFrame:
+    """Normalize numeric observations and their qualifiers, preserving the source row index.
+
+    Legacy tables without a relation column contain scalar observations. A blank
+    qualifier in a supplied column is unknown. Only rows marked exact contribute
+    to the default landscape and compound-level statistics.
+    """
+    if mapping.activity_kind != "regression" or mapping.activity_column is None:
+        raise ValueError("Numeric measurements require a regression activity mapping.")
+
+    raw = df[mapping.activity_column]
+    missing = _missing_measurement_input(raw)
+    if mapping.relation_column:
+        relations = df[mapping.relation_column].astype("string").str.strip()
+        missing_relation = _missing_measurement_input(relations)
+        relations = relations.replace({"≤": "<=", "≥": ">="})
+    else:
+        relations = pd.Series("=", index=df.index, dtype="string")
+        missing_relation = pd.Series(False, index=df.index)
+
+    source_is_concentration = mapping.activity_semantics == "lower_is_better"
+    standard_pchembl = (
+        _canonical_name(mapping.activity_column) == "pchemblvalue"
+        and mapping.relation_column == "standard_relation"
+    )
+    if source_is_concentration:
+        units = _units_for_rows(df, mapping)
+        scores = _concentration_scores(raw, units)
+        missing |= _missing_measurement_input(units)
+    else:
+        scores = pd.to_numeric(raw, errors="coerce").astype(float)
+        if standard_pchembl and {"standard_value", "standard_units"} <= set(df):
+            # ChEMBL frequently omits pChEMBL for bounds. Its standard_relation
+            # always describes the concentration, even when it supplies pChEMBL.
+            raw_concentration = df["standard_value"]
+            units = df["standard_units"]
+            scores = scores.where(~missing, _concentration_scores(raw_concentration, units))
+            missing &= _missing_measurement_input(raw_concentration) | _missing_measurement_input(
+                units
+            )
+
+    relations = (
+        relations.map(_REVERSE_RELATION)
+        if source_is_concentration or standard_pchembl
+        else relations.where(relations.isin(_REVERSE_RELATION))
+    )
+    missing |= missing_relation
+    usable = np.isfinite(scores) & relations.notna() & ~missing
+    status = pd.Series("excluded", index=df.index)
+    status.loc[missing] = "missing"
+    status.loc[usable] = "censored"
+    status.loc[usable & relations.eq("=")] = "exact"
+    return pd.DataFrame(
+        {
+            "normalized_value": scores.where(usable),
+            "normalized_relation": relations.where(usable),
+            "measurement_status": status,
+        },
+        index=df.index,
+    )
+
+
+def _concentration_scores(raw: pd.Series, units: pd.Series) -> pd.Series:
+    values = pd.to_numeric(raw, errors="coerce").astype(float)
+    molar = values * units.map(_normalize_units).map(_UNIT_FACTORS_TO_MOLAR)
+    return -np.log10(molar.where(molar.gt(0) & np.isfinite(molar)))
 
 
 def potency_to_pvalue_series(df: pd.DataFrame, mapping: ActivityMapping) -> pd.Series:
-    """Convert lower-is-better concentration values to p-scale scores."""
+    """Convert concentration magnitudes to p-scale, including bound magnitudes."""
     if mapping.activity_column is None:
-        return pd.Series([np.nan] * len(df), index=df.index, dtype=float)
-    values = pd.to_numeric(df[mapping.activity_column], errors="coerce")
-    units = _units_for_rows(df, mapping)
-
-    def convert(value: Any, unit: Any) -> float:
-        if pd.isna(value):
-            return np.nan
-        normalized_unit = _normalize_units(unit)
-        if normalized_unit not in _UNIT_FACTORS_TO_MOLAR:
-            return np.nan
-        molar = float(value) * _UNIT_FACTORS_TO_MOLAR[normalized_unit]
-        if molar <= 0:
-            return np.nan
-        return -math.log10(molar)
-
-    return pd.Series(
-        [convert(value, unit) for value, unit in zip(values, units, strict=True)],
-        index=df.index,
-        dtype=float,
-    )
+        return pd.Series(np.nan, index=df.index, dtype=float)
+    return _concentration_scores(df[mapping.activity_column], _units_for_rows(df, mapping))
 
 
 def _units_for_rows(df: pd.DataFrame, mapping: ActivityMapping) -> pd.Series:

@@ -232,8 +232,9 @@ class TestSqlChemblFetcher:
                 "canonical_smiles": "CCO",
                 "standard_type": "IC50",
                 "standard_value": 10.0,
+                "standard_relation": "<",
                 "standard_units": "nM",
-                "pchembl_value": 8.0,
+                "pchembl_value": None,
                 "activity_comment": None,
                 "data_validity_comment": None,
                 "potential_duplicate": 0,
@@ -247,6 +248,8 @@ class TestSqlChemblFetcher:
         assert len(result) == 1
         assert result[0]["activity_id"] == 42
         assert result[0]["canonical_smiles"] == "CCO"
+        assert result[0]["standard_relation"] == "<"
+        assert "act.standard_relation" in str(conn.execute.call_args.args[0])
 
     def test_fetch_activities_empty_assay_ids(self):
         fetcher, _ = self._make_fetcher([])
