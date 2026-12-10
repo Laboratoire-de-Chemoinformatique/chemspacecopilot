@@ -18,6 +18,7 @@ class GTMMCPFacade:
         use_default: bool = False,
         descriptor_type: Optional[str] = None,
         agent: Any | None = None,
+        requested_k: int = 10,
     ) -> str:
         """Generate and save a GTM density landscape with projected compound points."""
 
@@ -30,6 +31,7 @@ class GTMMCPFacade:
             dataset_file,
             resolved_model,
             mark_nodes=mark_nodes,
+            requested_k=requested_k,
             descriptor_type=descriptor_type,
             agent=agent,
         )

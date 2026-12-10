@@ -523,53 +523,20 @@ def calculate_nn_preservation(
         X_low_dim (np.ndarray): Low-dimensional data of shape (n_samples, n_features_low).
         k_neighbors (int or List[int]): Single k value or list of k values.
         high_dim_indexes (np.ndarray, optional): Precomputed high-dimensional neighbor indices.
-        high_dim_metric (str, optional): Metric to use in low-dimensional space
+        high_dim_metric (str, optional): Metric to use in descriptor space
 
     Returns:
         float or List[float]: Preservation score(s) as a percentage.
     """
-    # Ensure k_neighbors is a list
-    if isinstance(k_neighbors, int):
-        k_list = [k_neighbors]
-        single_k = True
-    else:
-        k_list = k_neighbors
-        single_k = False
-
-    nn_preservation_scores = []
-
-    # Precompute high-dimensional nearest neighbors if not provided
-    if high_dim_indexes is None:
-        max_k = max(k_list)
-        nbrs_high = NearestNeighbors(n_neighbors=max_k + 1, metric=high_dim_metric).fit(X_high_dim)
-        _, indices_high = nbrs_high.kneighbors(X_high_dim)
-        indices_high = indices_high[:, 1:]  # Exclude self
-    else:
-        indices_high = high_dim_indexes
-        max_k = indices_high.shape[1]
-
-    # Precompute nearest neighbors in low-dimensional space
-    nbrs_low = NearestNeighbors(n_neighbors=max_k + 1).fit(X_low_dim)
-    _, indices_low = nbrs_low.kneighbors(X_low_dim)
-    indices_low = indices_low[:, 1:]  # Exclude self
-
-    for k in k_list:
-        indices_high_k = indices_high[:, :k]  # shape (n_samples, k)
-        indices_low_k = indices_low[:, :k]  # shape (n_samples, k)
-
-        # Vectorized computation
-        combined_indices = np.concatenate((indices_high_k, indices_low_k), axis=1)
-        sorted_indices = np.sort(combined_indices, axis=1)
-        diffs = np.diff(sorted_indices, axis=1)
-        overlaps_per_sample = np.sum(diffs == 0, axis=1)
-        overlap_counts = overlaps_per_sample / k
-        avg_preservation = np.mean(overlap_counts) * 100
-        nn_preservation_scores.append(avg_preservation)
-
-    if single_k:
-        return nn_preservation_scores[0]
-    else:
-        return nn_preservation_scores
+    requested = [k_neighbors] if isinstance(k_neighbors, int) else k_neighbors
+    means = []
+    for k in requested:
+        scores = calculate_nn_preservation_per_sample(
+            X_high_dim, X_low_dim, k, high_dim_indexes, high_dim_metric=high_dim_metric
+        )
+        defined = scores[np.isfinite(scores)]
+        means.append(float(defined.mean()) if len(defined) else float("nan"))
+    return means[0] if isinstance(k_neighbors, int) else means
 
 
 # =============================================================================
@@ -769,6 +736,7 @@ def _prepare_gtm_training_data(
     dataset_identifier: str,
     descriptor_type: Optional[str] = None,
     agent: Optional[Agent] = None,
+    allow_empty: bool = False,
 ) -> _PreparedGTMData:
     if smiles_column not in df.columns:
         raise ValueError(
@@ -799,6 +767,10 @@ def _prepare_gtm_training_data(
     final_size = len(prepared_df)
 
     if final_size == 0:
+        if allow_empty:
+            return _PreparedGTMData(
+                prepared_df, np.empty((0, 0)), "", effective_descriptor, initial_size, 0
+            )
         raise ValueError(f"No valid SMILES found in column '{smiles_column}'")
 
     prepared_df, X, descriptor_column = _compute_descriptors(
@@ -1023,48 +995,45 @@ def load_gtm_model(gtm_model_path: str) -> Any:
 # =============================================================================
 
 
+def _quality_neighbors(
+    points: np.ndarray, k: int, metric: str = "euclidean"
+) -> tuple[np.ndarray, np.ndarray]:
+    """Exclude each query row by identity; a tie across the kth boundary is ambiguous."""
+    count = min(k + 1, len(points) - 1)
+    distances, indices = NearestNeighbors(n_neighbors=count, metric=metric).fit(points).kneighbors()
+    defined = np.ones(len(points), dtype=bool)
+    if count > k:
+        defined = ~np.isclose(distances[:, k - 1], distances[:, k], rtol=1e-12, atol=1e-12)
+    return indices[:, :k], defined
+
+
 def calculate_nn_preservation_per_sample(
     X_high_dim: np.ndarray,
     X_low_dim: np.ndarray,
     k_neighbors: int,
-    high_dim_indexes: np.ndarray,
+    high_dim_indexes: np.ndarray | None = None,
+    *,
+    high_dim_metric: str = "euclidean",
 ) -> np.ndarray:
-    """
-    Calculate the nearest neighbor preservation score for each sample.
-
-    Args:
-        X_high_dim (np.ndarray): High-dimensional data of shape (n_samples, n_features_high).
-        X_low_dim (np.ndarray): Low-dimensional data of shape (n_samples, n_features_low).
-        k_neighbors (int): Number of nearest neighbors to consider.
-        high_dim_indexes (np.ndarray): Precomputed high-dimensional neighbor indices of shape (n_samples, k_max),
-            where k_max >= k_neighbors. Should exclude self (first column removed).
-
-    Returns:
-        np.ndarray: Per-sample preservation scores as a percentage, shape (n_samples,).
-    """
-    # Ensure k_neighbors doesn't exceed available neighbors
-    max_k_available = high_dim_indexes.shape[1]
-    k = min(k_neighbors, max_k_available)
-
-    # Precompute nearest neighbors in low-dimensional space
-    nbrs_low = NearestNeighbors(n_neighbors=k + 1).fit(X_low_dim)
-    _, indices_low = nbrs_low.kneighbors(X_low_dim)
-    indices_low = indices_low[:, 1:]  # Exclude self
-
-    # Get k nearest neighbors from both spaces
-    indices_high_k = high_dim_indexes[:, :k]  # shape (n_samples, k)
-    indices_low_k = indices_low[:, :k]  # shape (n_samples, k)
-
-    # Vectorized computation: count overlaps per sample
-    combined_indices = np.concatenate((indices_high_k, indices_low_k), axis=1)
-    sorted_indices = np.sort(combined_indices, axis=1)
-    diffs = np.diff(sorted_indices, axis=1)
-    overlaps_per_sample = np.sum(diffs == 0, axis=1)
-
-    # Convert to percentage preservation scores per sample
-    preservation_score = (overlaps_per_sample / k) * 100
-
-    return preservation_score
+    """Percentage of Euclidean k-neighbors retained; NaN means undefined."""
+    n = len(X_high_dim)
+    k = min(k_neighbors, n - 1)
+    if high_dim_indexes is not None:
+        k = min(k, high_dim_indexes.shape[1])
+    scores = np.full(n, np.nan)
+    if k < 1:
+        return scores
+    if k == n - 1:
+        # Both neighborhoods are the complete population excluding the query itself.
+        return np.full(n, 100.0)
+    high, high_defined = _quality_neighbors(X_high_dim, k, high_dim_metric)
+    if high_dim_indexes is not None:
+        high = high_dim_indexes[:, :k]
+    low, low_defined = _quality_neighbors(X_low_dim, k)
+    valid = high_defined & low_defined
+    pairs = np.sort(np.concatenate((high[valid], low[valid]), axis=1), axis=1)
+    scores[valid] = 100.0 * (np.diff(pairs, axis=1) == 0).sum(axis=1) / k
+    return scores
 
 
 def configure_chart(
@@ -1642,6 +1611,13 @@ def data_load_and_prep(
 
     gtm = load_gtm_model(gtm_saved_file)
 
+    return _project_smiles_dataset(data_file, gtm, descriptor_type, agent)
+
+
+def _project_smiles_dataset(
+    data_file: str, gtm: Any, descriptor_type: Optional[str], agent: Optional[Agent]
+) -> tuple[Any, pd.DataFrame, np.ndarray, np.ndarray]:
+    """Read, standardize and project one dataset, retaining an explicit empty population."""
     with S3.open(data_file, "r") as f:
         df = _read_csv_flexible(f)
 
@@ -1654,11 +1630,14 @@ def data_load_and_prep(
         dataset_identifier=data_file,
         descriptor_type=descriptor_type,
         agent=agent,
+        allow_empty=True,
     )
     df = normalize_smiles_column(prepared.df)
     X = prepared.X
 
     df = _ensure_source_column(df, default_source=Path(data_file).stem)
+    if df.empty:
+        return gtm, df, X, np.empty((0, gtm.num_nodes))
     resps, _ = gtm.project(torch.from_numpy(X).to(torch.double))
     # Keep resps in the correct shape for ChemographyKit: (n_molecules, n_nodes)
     resps = resps.cpu().numpy()
@@ -2685,87 +2664,69 @@ def preprocess_gtm_activity_data(
     return results[0] if results else None
 
 
+def _density_quality_tables(
+    model: Any,
+    descriptors: np.ndarray,
+    resps: np.ndarray,
+    coords: pd.DataFrame,
+    requested_k: int = 10,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Compute density for all rows and neighborhood quality from defined rows only."""
+    validate_positive_int(requested_k, "requested_k")
+    population, nodes = resps.shape
+    if nodes != model.num_nodes:
+        raise ValueError(
+            f"GTM model incompatibility: Model grid has {model.num_nodes} points, "
+            f"but responses matrix has {nodes}."
+        )
+    effective_k = max(0, min(requested_k, population - 1))
+    density = get_density_matrix(resps)
+    source = density_to_table(density, node_threshold=0.1)
+    scores = calculate_nn_preservation_per_sample(
+        descriptors, coords[["x", "y"]].to_numpy(), effective_k
+    )
+    defined = np.isfinite(scores)
+    support = get_density_matrix(resps[defined])
+    weighted_sum = resps[defined].T @ scores[defined]
+    quality = np.divide(weighted_sum, support, out=np.full(nodes, np.nan), where=support >= 0.1)
+    source["quality_percent"] = quality
+    source["quality_missing"] = ~np.isfinite(quality)
+    source["quality_support"] = support
+    metadata = {
+        "requested_k": requested_k,
+        "effective_k": effective_k,
+        "population": population,
+        "quality_population": int(defined.sum()),
+        "density_units": "sum of responsibilities",
+        "quality_units": "percent",
+        "quality_metric": "Euclidean k-neighbor overlap, responsibility-weighted by node",
+        "quality_missing_rule": "no neighbors, tied cutoff, or defined responsibility below 0.1",
+    }
+    for key, value in metadata.items():
+        source[key] = value
+    if not population:
+        source = source.iloc[:0].copy()
+    source.attrs.update(metadata)
+    quality_table = source.drop(columns="filtered_density").rename(
+        columns={"quality_percent": "filtered_reg_density"}
+    )
+    return source, quality_table
+
+
 def load_gtm(
     dataset: str,
     gtm_model: str,
     *,
+    requested_k: int = 10,
     descriptor_type: Optional[str] = None,
     agent: Optional[Agent] = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    Load GTM model and compute density and neighborhood preservation landscapes.
-
-    Args:
-        dataset: Path to dataset file
-        gtm_model: Path to GTM model file
-
-    Returns:
-        tuple: (source density DataFrame, source neighborhood preservation DataFrame)
-    """
-    gtm, df, X, resps = data_load_and_prep(
+    """Load node density and quality tables for one projection of the source dataset."""
+    model, _, descriptors, resps = data_load_and_prep(
         dataset, gtm_model, descriptor_type=descriptor_type, agent=agent
     )
-
-    # Validate that the dataset is compatible with the GTM model
-    # The responses matrix should have shape (n_molecules, n_nodes)
-    n_entries = resps.shape[0]  # Number of dataset entries (not necessarily unique molecules)
-    n_nodes = resps.shape[1]  # Number of GTM grid points
-
-    # Check if the GTM model grid size matches the responses
-    expected_nodes = gtm.num_nodes
-
-    if n_nodes != expected_nodes:
-        raise ValueError(
-            f"GTM model incompatibility: Model grid has {expected_nodes} points, "
-            f"but responses matrix has {n_nodes} points. The model may be corrupted."
-        )
-
-    logger.info(f"GTM model loaded successfully: {n_nodes} grid points, {n_entries} entries")
-
-    # K-nearest neighbors for score calculations
-    k_hit = 10
-    nbrs_high = NearestNeighbors(n_neighbors=k_hit + 1).fit(X)
-    _, high_dim_indexes = nbrs_high.kneighbors(X)
-    high_dim_indexes = high_dim_indexes[:, 1:]
-
-    # Calculate latent coordinates using ChemographyKit's function
-    # resps now has the correct shape (n_molecules, n_nodes)
-    coords_df = calculate_latent_coords(resps, correction=True, return_node=True)
-
-    NB_node = calculate_nn_preservation_per_sample(
-        X_high_dim=X,
-        X_low_dim=coords_df[["x", "y"]].values,
-        k_neighbors=k_hit,
-        high_dim_indexes=high_dim_indexes,
-    )
-
-    # Creation of both density, magnification and neighborhood preservation landscapes
-    density, density_NB = get_reg_density_matrix(resps, NB_node)
-
-    source = density_to_table(
-        density,
-        node_threshold=0.1,
-    )
-
-    # Ensure source coordinates are integers (defensive: handle any float conversion)
-    if "x" in source.columns:
-        source["x"] = source["x"].astype(int)
-    if "y" in source.columns:
-        source["y"] = source["y"].astype(int)
-
-    source_NB = reg_density_to_table(
-        density,
-        density_NB,
-        node_threshold=0.1,
-    )
-
-    NB_score = sum(NB_node) / len(NB_node)
-    logger.info(f"Neighborhood preservation score: {NB_score:5.3f}")
-
-    source = source.fillna(0)
-    source_NB = source_NB.fillna(0)
-
-    return source, source_NB
+    coords = calculate_latent_coords(resps, correction=True, return_node=True)
+    return _density_quality_tables(model, descriptors, resps, coords, requested_k)
 
 
 def inspect_nodes(source_mols: pd.DataFrame, node_ids: list) -> pd.DataFrame:
@@ -3801,8 +3762,8 @@ def load_gtm_density_matrix(
         # Load GTM model and dataset using S3 client (with automatic fallback to local filesystem)
         source, _ = load_gtm(dataset_file, gtm_file, descriptor_type=descriptor_type, agent=agent)
 
-        if source is None or source.empty:
-            raise ValueError("Loaded density matrix is empty")
+        if source.empty:
+            return "Empty density map: zero valid input rows."
 
         logger.info(f"Successfully loaded density matrix with shape {source.shape}")
 
@@ -4010,6 +3971,7 @@ def save_gtm_plot(
     gtm_model_file: str,
     mark_nodes: Optional[List[int]] = None,
     *,
+    requested_k: int = 10,
     descriptor_type: Optional[str] = None,
     agent: Optional[Agent] = None,
 ) -> str:
@@ -4045,15 +4007,28 @@ def save_gtm_plot(
 
         # Load data and prepare
         logger.debug("Loading GTM data and preparing coordinates")
-        source, _ = load_gtm(
+        model, df, descriptors, resps = data_load_and_prep(
             dataset_file, gtm_model_file, descriptor_type=descriptor_type, agent=agent
         )
-        _, df, _, resps = data_load_and_prep(
-            dataset_file, gtm_model_file, descriptor_type=descriptor_type, agent=agent
-        )
+        coords = calculate_latent_coords(resps, correction=True, return_node=True)
+        source, _ = _density_quality_tables(model, descriptors, resps, coords, requested_k)
+        if source.empty:
+            return "Empty density map: zero valid input rows; no figure was generated."
 
-        # Compute charts and molecule info
+        metrics = source.attrs
+        subtitle = (
+            f"Neighborhood preservation (%): requested k={metrics['requested_k']}, "
+            f"effective k={metrics['effective_k']}; "
+            f"{metrics['quality_population']}/{metrics['population']} records eligible. "
+            "Blank quality = unavailable."
+        )
         density_chart = altair_discrete_density_landscape(source, title=model_header)
+        density_chart.encoding.color.title = "Density (sum of responsibilities)"
+        density_chart.encoding.tooltip = [
+            alt.Tooltip("nodes:O", title="Node"),
+            alt.Tooltip("density:Q", title="Density (sum of responsibilities)"),
+            alt.Tooltip("quality_percent:Q", title="Neighborhood preservation (%)"),
+        ]
         color_encoding = _altair_color_encoding_metadata(
             density_chart,
             **_landscape_color_semantics("density"),
@@ -4075,7 +4050,9 @@ def save_gtm_plot(
 
         # Combine and configure chart
         chart = alt.layer(*layers).properties(
-            width=DEFAULT_CHART_WIDTH, height=DEFAULT_CHART_HEIGHT
+            title=alt.TitleParams(text=model_header, subtitle=subtitle),
+            width=DEFAULT_CHART_WIDTH,
+            height=DEFAULT_CHART_HEIGHT,
         )
         chart = chart.configure_legend(
             labelFontSize=DEFAULT_LEGEND_FONT_SIZE,
@@ -4100,6 +4077,13 @@ def save_gtm_plot(
             agent=agent,
         )
 
+        table_path = S3.first_free_path(
+            _chemical_space_artifact_path(
+                f"{model_header}_gtm_nodes.csv", "gtm", "tables", "density", agent=agent
+            )
+        )
+        with S3.open(table_path, "w") as handle:
+            source.to_csv(handle, index=False)
         # Save files
         s3_html = S3.first_free_path(s3_html)
         s3_png = S3.first_free_path(s3_png)
@@ -4117,11 +4101,17 @@ def save_gtm_plot(
             projected_overlay=not source_mols.empty,
             dataset_path=dataset_file,
             model_path=gtm_model_file,
+            source_table_path=S3.path(table_path),
         )
+        metadata["neighborhood_quality"] = dict(metrics)
+        metadata["caption_facts"].append(subtitle)
         _register_agent_figure(agent, metadata, source_tool="save_gtm_plot")
 
         logger.info(f"Successfully created GTM plot: {s3_html}, {s3_png}")
-        return f"GTM plot saved to S3: `{S3.path(s3_html)}` and `{S3.path(s3_png)}`"
+        return (
+            f"GTM plot saved to S3: `{S3.path(s3_html)}` and `{S3.path(s3_png)}`. "
+            f"Node data: `{S3.path(table_path)}`."
+        )
 
     except Exception as e:
         logger.error(f"Error creating GTM plot: {e}")
@@ -4344,74 +4334,15 @@ def load_and_prepare_gtm_data_with_model(
         data = GTMData()
         data.gtm = gtm_model  # Use the provided model
 
-        # Load dataset and prepare descriptors
-        data_file = _ensure_suffix(dataset, ".csv")
-
-        with S3.open(data_file, "r") as f:
-            df = _read_csv_flexible(f)
-
-        df = df.reset_index(drop=True)
-
-        smiles_column = find_smiles_column(df)
-        prepared = _prepare_gtm_training_data(
-            df,
-            smiles_column,
-            dataset_identifier=data_file,
-            descriptor_type=descriptor_type,
-            agent=agent,
+        _, data.df, descriptors, data.resps = _project_smiles_dataset(
+            _ensure_suffix(dataset, ".csv"), gtm_model, descriptor_type, agent
         )
-        df = normalize_smiles_column(prepared.df)
-        X = prepared.X
-        df = _ensure_source_column(df, default_source=Path(data_file).stem)
-
-        # Project onto the GTM model
-        resps, _ = gtm_model.project(torch.from_numpy(X).to(torch.double))
-        resps = resps.cpu().numpy()
-
-        data.df = df
-        data.resps = resps
-
-        # Compute molecule coordinates and visualization info
-        data.coords_mols = calculate_latent_coords(resps, correction=True, return_node=True)
+        data.coords_mols = calculate_latent_coords(data.resps, correction=True, return_node=True)
         data.vis_info = encode_molecules(data.df, smiles_col_name=SMILES_COLUMN).reset_index()
-
         data.source_mols = _build_source_mols(data.coords_mols, data.df)
-
-        # Always compute density and neighborhood preservation
-        # Validate that the dataset is compatible with the GTM model
-        n_nodes = resps.shape[1]
-        expected_nodes = gtm_model.num_nodes
-
-        if n_nodes != expected_nodes:
-            raise ValueError(
-                f"GTM model incompatibility: Model grid has {expected_nodes} points, "
-                f"but responses matrix has {n_nodes} points. The model may be corrupted."
-            )
-
-        # K-nearest neighbors for score calculations
-        k_hit = 10
-        nbrs_high = NearestNeighbors(n_neighbors=k_hit + 1).fit(X)
-        _, high_dim_indexes = nbrs_high.kneighbors(X)
-        high_dim_indexes = high_dim_indexes[:, 1:]
-
-        NB_node = calculate_nn_preservation_per_sample(
-            X_high_dim=X,
-            X_low_dim=data.coords_mols[["x", "y"]].values,
-            k_neighbors=k_hit,
-            high_dim_indexes=high_dim_indexes,
+        data.source, data.source_NB = _density_quality_tables(
+            gtm_model, descriptors, data.resps, data.coords_mols
         )
-
-        # Creation of both density, magnification and neighborhood preservation landscapes
-        density, density_NB = get_reg_density_matrix(resps, NB_node)
-
-        data.source = density_to_table(density, node_threshold=0.1)
-        data.source_NB = reg_density_to_table(density, density_NB, node_threshold=0.1)
-
-        # Ensure source coordinates are integers (defensive: handle any float conversion)
-        if "x" in data.source.columns:
-            data.source["x"] = data.source["x"].astype(int)
-        if "y" in data.source.columns:
-            data.source["y"] = data.source["y"].astype(int)
 
         # Create lookup tables from source (which has integer coordinates, no 0.5 offset)
         data.node_lookup_by_coords, data.node_lookup_by_node = _create_node_lookup_tables(
@@ -4465,8 +4396,11 @@ def populate_gtm_data_from_latent_vectors(
     data = GTMData()
     data.gtm = gtm_model
 
-    # Project latent vectors onto GTM
-    resps = project_latent_on_gtm(latent_vectors, gtm_model, scaler)
+    resps = (
+        project_latent_on_gtm(latent_vectors, gtm_model, scaler)
+        if n_samples
+        else np.empty((0, gtm_model.num_nodes))
+    )
     data.resps = resps
 
     # Compute 2D coordinates from responsibilities
@@ -4499,43 +4433,10 @@ def populate_gtm_data_from_latent_vectors(
         data.df = pd.DataFrame({SEQUENCE_COLUMN: sequences})
 
     # Use scaled latent vectors as high-dimensional representation for NN computation
-    X_scaled = scaler.transform(latent_vectors).astype(np.float64)
-
-    # Validate GTM compatibility
-    n_nodes = resps.shape[1]
-    expected_nodes = gtm_model.num_nodes
-    if n_nodes != expected_nodes:
-        raise ValueError(
-            f"GTM model incompatibility: Model has {expected_nodes} nodes, "
-            f"but responsibilities matrix has {n_nodes}. The model may be corrupted."
-        )
-
-    # Compute density and NN preservation
-    k_hit = min(10, n_samples - 1)
-    if k_hit > 0:
-        nbrs_high = NearestNeighbors(n_neighbors=k_hit + 1).fit(X_scaled)
-        _, high_dim_indexes = nbrs_high.kneighbors(X_scaled)
-        high_dim_indexes = high_dim_indexes[:, 1:]
-
-        NB_node = calculate_nn_preservation_per_sample(
-            X_high_dim=X_scaled,
-            X_low_dim=data.coords_mols[["x", "y"]].values,
-            k_neighbors=k_hit,
-            high_dim_indexes=high_dim_indexes,
-        )
-
-        density, density_NB = get_reg_density_matrix(resps, NB_node)
-        data.source = density_to_table(density, node_threshold=0.1)
-        data.source_NB = reg_density_to_table(density, density_NB, node_threshold=0.1)
-    else:
-        density = get_density_matrix(resps)
-        data.source = density_to_table(density, node_threshold=0.1)
-
-    # Ensure integer coordinates in density table
-    if "x" in data.source.columns:
-        data.source["x"] = data.source["x"].astype(int)
-    if "y" in data.source.columns:
-        data.source["y"] = data.source["y"].astype(int)
+    X_scaled = scaler.transform(latent_vectors).astype(np.float64) if n_samples else latent_vectors
+    data.source, data.source_NB = _density_quality_tables(
+        gtm_model, X_scaled, resps, data.coords_mols
+    )
 
     # Create coordinate-to-node lookup tables
     data.node_lookup_by_coords, data.node_lookup_by_node = _create_node_lookup_tables(data.source)
@@ -4583,36 +4484,13 @@ def load_and_prepare_gtm_data(
     logger.info(f"Loading GTM data: dataset={dataset}, model={gtm_model}")
 
     try:
-        data = GTMData()
-
-        # Load GTM and dataset
-        data.gtm, data.df, _, data.resps = data_load_and_prep(
-            dataset, gtm_model, descriptor_type=descriptor_type, agent=agent
+        return load_and_prepare_gtm_data_with_model(
+            dataset,
+            gtm_model,
+            load_gtm_model(_ensure_suffix(gtm_model, ".pkl.gz")),
+            descriptor_type=descriptor_type,
+            agent=agent,
         )
-        data.source, data.source_NB = load_gtm(
-            dataset, gtm_model, descriptor_type=descriptor_type, agent=agent
-        )
-
-        # Ensure source coordinates are integers (defensive: handle any float conversion)
-        if "x" in data.source.columns:
-            data.source["x"] = data.source["x"].astype(int)
-        if "y" in data.source.columns:
-            data.source["y"] = data.source["y"].astype(int)
-
-        # Compute molecule coordinates and visualization info
-        # data.resps now has the correct shape (n_molecules, n_nodes) for ChemographyKit
-        data.coords_mols = calculate_latent_coords(data.resps, correction=True, return_node=True)
-        data.vis_info = encode_molecules(data.df, smiles_col_name=SMILES_COLUMN).reset_index()
-
-        data.source_mols = _build_source_mols(data.coords_mols, data.df)
-
-        # Create lookup tables from source (which has integer coordinates, no 0.5 offset)
-        data.node_lookup_by_coords, data.node_lookup_by_node = _create_node_lookup_tables(
-            data.source
-        )
-
-        logger.info(f"Successfully loaded GTM data with {len(data.source_mols)} molecules")
-        return data
 
     except Exception as e:
         logger.error(f"Error loading GTM data: {e}")
@@ -4752,8 +4630,8 @@ def _create_node_lookup_tables(source: pd.DataFrame) -> tuple[pd.DataFrame, pd.D
             - node_lookup_by_coords: DataFrame indexed by (x, y) MultiIndex with 'nodes' column
             - node_lookup_by_node: DataFrame indexed by 'nodes' with 'x' and 'y' columns
     """
-    if source is None or source.empty:
-        raise ValueError("source DataFrame cannot be None or empty")
+    if source is None:
+        raise ValueError("source DataFrame cannot be None")
 
     if "x" not in source.columns or "y" not in source.columns or "nodes" not in source.columns:
         raise ValueError("source DataFrame must have 'x', 'y', and 'nodes' columns")
