@@ -73,6 +73,16 @@ Install the ChemSpace Copilot plugin in either client to inspect chemical-space 
 and original assay records. Both plugins use the same server, skills and saved
 references. [Install and use the plugins](plugins/chemspace-copilot/README.md)
 
+### MedChAImist
+
+MedChAImist users can reopen a saved ChemSpace selection directly in the
+workbench through its native MCP connection. The read-only profile includes
+the original compound and assay rows, measurement qualifiers and membership
+digest. [Connect MedChAImist](examples/medchaimist/README.md)
+
+For the full file import, map, save and export workflow, see the
+[Explorer CLI guide](docs/getting-started/explorer.md).
+
 ### Explore a reference map
 
 From a checkout with `uv`, open the bundled example and inspect its stereoisomer pair.
