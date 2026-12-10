@@ -12,6 +12,15 @@ export PATH="$PWD/.venv/bin:$PATH"
 export CHEMSPACE_WORKSPACE="$HOME/.local/share/chemspace-copilot"
 ```
 
+Both plugins open the standard workflow catalog by default. To show just the
+seven Explorer operations plus the read-only `search` and `fetch` tools, run
+the following before starting either client. Use `explorer-readonly` to expose
+only inspection, selection lookup, comparison, search and fetch.
+
+```sh
+export CS_COPILOT_MCP_PROFILE=explorer
+```
+
 ## Claude Code
 
 ```sh

@@ -19,14 +19,18 @@ def test_repo_plugin_manifest_and_mcp_profile_are_thin_and_versioned():
     assert manifest["skills"] == "./skills/"
     assert "apps" not in manifest
     server = mcp["mcpServers"]["chemspace-copilot"]
-    assert server["command"] == "cscopilot-mcp"
-    assert server["args"] == ["--profile", "standard"]
+    assert server == {"command": "cscopilot-mcp"}
     # Codex filters its MCP child environment. Forward optional run coordinates
     # while keeping the same server executable and profile as Claude Code.
     assert manifest["mcpServers"] == {
         "chemspace-copilot": {
             **server,
-            "env_vars": ["CHEMSPACE_WORKSPACE", "SESSION_ID", "CS_COPILOT_RUN_ID"],
+            "env_vars": [
+                "CHEMSPACE_WORKSPACE",
+                "SESSION_ID",
+                "CS_COPILOT_RUN_ID",
+                "CS_COPILOT_MCP_PROFILE",
+            ],
         }
     }
 

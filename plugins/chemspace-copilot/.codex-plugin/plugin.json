@@ -29,8 +29,12 @@
   "mcpServers": {
     "chemspace-copilot": {
       "command": "cscopilot-mcp",
-      "args": ["--profile", "standard"],
-      "env_vars": ["CHEMSPACE_WORKSPACE", "SESSION_ID", "CS_COPILOT_RUN_ID"]
+      "env_vars": [
+        "CHEMSPACE_WORKSPACE",
+        "SESSION_ID",
+        "CS_COPILOT_RUN_ID",
+        "CS_COPILOT_MCP_PROFILE"
+      ]
     }
   }
 }
