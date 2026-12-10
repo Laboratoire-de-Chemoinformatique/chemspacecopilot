@@ -12,15 +12,26 @@ permissions:
   contents: read
 jobs:
   handoff:
+    name: Handoff with MedChAImist ${{ matrix.host.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - name: 0.5.3
+            ref: d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3
+          - name: main
+            ref: main
     steps:
       - uses: actions/checkout@v6
       - uses: actions/checkout@v6
         with:
           repository: AxelRolov/MedChAImist
-          ref: d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3
+          ref: ${{ matrix.host.ref }}
           path: .host-source
           persist-credentials: false
+      - name: Record the exact host revision tested
+        run: git -C .host-source rev-parse HEAD
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

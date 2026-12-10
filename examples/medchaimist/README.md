@@ -86,6 +86,5 @@ dataset readers also reopened the generated SDF and assay CSV. The two
 structures retained their opposite stereochemistry and custom SD properties.
 The three observations retained their original IDs, values, qualifiers and units.
 
-The same three host checks passed against the released 0.5.3 wheel. The regression
-suite invokes those native backend functions. An interactive
+The same three host checks passed against the released 0.5.3 wheel. The compatibility workflow checks both that pinned source revision and the current `main` of AxelRolov/MedChAImist, logging the exact revision used by each job. The regression suite invokes the native backend functions. An interactive
 chat or browser session with a configured model is a separate test.
