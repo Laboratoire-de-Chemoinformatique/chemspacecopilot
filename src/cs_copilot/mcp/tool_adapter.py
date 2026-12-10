@@ -114,6 +114,15 @@ def build_tool(
         executor = in_process_async_executor(spec, bound_method)
 
     async def _invoke(**kwargs: Any) -> dict[str, Any]:
+        if spec.manages_run_artifacts and kwargs.get("idempotency_key") is not None:
+            # Omitted optional arguments and their explicit defaults describe
+            # the same scientific request across host SDKs.
+            defaults = {
+                param.name: param.default
+                for param in public_params
+                if param.default is not inspect.Parameter.empty
+            }
+            kwargs = {**defaults, **kwargs}
         outcome = await execute_async(
             spec,
             ctx,

@@ -45,6 +45,7 @@ from .kernel import (
     build_call_arguments,
     commit_result,
     complete_from_shared,
+    complete_receipt_replay,
     finalize_success,
     prepare_invocation,
     prepare_retry,
@@ -54,6 +55,7 @@ from .kernel import (
 )
 from .locks import _async_run_write_locks, _sync_run_write_lock
 from .read_boundary import _enforce_read_boundary
+from .receipts import AcceptedReceipt
 from .scope import _handoff_timeout_error, _InvocationScope
 from .spec import ToolSpec
 from .tracing import _bind_tool_span, _refresh_tool_trace
@@ -130,6 +132,8 @@ async def execute_async(
     except asyncio.CancelledError:
         record_cancellation(inv, message="client cancelled the tool invocation")
         raise
+    except AcceptedReceipt as found:
+        return complete_receipt_replay(inv, found)
     except Exception as exc:  # noqa: BLE001
         return InvocationOutcome(envelope=record_failure(inv, exc), error=exc)
 
@@ -215,6 +219,8 @@ def execute_sync(
                         raise
                     if delay_s:
                         time.sleep(delay_s)
+    except AcceptedReceipt as found:
+        return complete_receipt_replay(inv, found)
     except Exception as exc:  # noqa: BLE001
         return InvocationOutcome(envelope=record_failure(inv, exc), error=exc)
     except BaseException:

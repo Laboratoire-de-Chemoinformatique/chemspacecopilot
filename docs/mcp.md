@@ -417,10 +417,20 @@ Every direct tool returns the same schema-v2 envelope:
 Errors use stable codes: `invalid_input`, `permission_denied`,
 `transient_external`, `timeout`, `resource_limit`,
 `scientific_validation`, and `internal`. Only idempotent, retryable calls are
-retried. Idempotent tools accept an optional `idempotency_key`; repeated calls
-with the same task-scoped key and arguments during the server process coalesce
-or return the cached successful envelope; reusing a key with different
-arguments is rejected. Async tools and subprocess workers may declare
+retried. Idempotent tools accept an optional `idempotency_key`. For Explorer
+import, map creation, selection saving and export, use one key per intended
+operation. Repeating a key and its arguments in the same authorized run and
+task scope returns the original result after a server restart. The server
+verifies the saved response and its scientific inputs and outputs before replay.
+The active selection stays where the most recent accepted operation put it.
+Changing the arguments under an existing key yields `invalid_input`.
+If the original server dies before acceptance, a retry can finish the operation
+and record its result. The interrupted span can still block workflow transitions.
+After confirming that its worker has stopped, a supervisor can reconcile that
+span with `workflow_abandon_tool_invocation` as described above.
+
+Other idempotent tools coalesce matching concurrent calls and cache successful
+results for the lifetime of the server process. Async tools and subprocess workers may declare
 cancellable timeouts. In-process synchronous tools intentionally do not claim
 a cancellable deadline, and caller cancellation waits for their worker thread
 to finish so a mutation cannot outlive its envelope. The remaining catalog

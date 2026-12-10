@@ -37,6 +37,7 @@ from .idempotency import (
     _validate_idempotency_key,
 )
 from .read_boundary import _enforce_read_boundary
+from .receipts import AcceptedReceipt, ReceiptRequest, read_response, stage_response
 from .scope import (
     _assert_invocation_epoch_current,
     _authorize_invocation,
@@ -60,6 +61,7 @@ def _record_tool_start(
     max_attempts: int,
     invocation_scope: _InvocationScope,
     extra: Mapping[str, Any] | None = None,
+    receipt_request: ReceiptRequest | None = None,
 ) -> None:
     """Reserve one observable task tool-call budget before execution."""
 
@@ -70,12 +72,12 @@ def _record_tool_start(
 
     def reserve_budget(_run: Any, events: typing.Sequence[Any]) -> None:
         _assert_invocation_epoch_current(spec, ctx, invocation_scope)
-        _enforce_execution_budget(
-            ctx,
-            invocation_scope,
-            events=events,
-        )
+        if receipt_request is not None:
+            receipt_request.check(_run, events)
+        if invocation_scope.catalog_task:
+            _enforce_execution_budget(ctx, invocation_scope, events=events)
 
+    required = invocation_scope.catalog_task or receipt_request is not None
     event_path = record_tool_progress(
         ctx=ctx,
         tool_name=spec.mcp_name,
@@ -84,11 +86,12 @@ def _record_tool_start(
         attempt=0,
         max_attempts=max_attempts,
         execution_scope=invocation_scope.as_dict(),
-        precondition=reserve_budget if invocation_scope.catalog_task else None,
-        required=invocation_scope.catalog_task,
+        precondition=reserve_budget if required else None,
+        required=required,
         extra=extra,
+        operation_receipt=receipt_request.fields() if receipt_request else None,
     )
-    if invocation_scope.catalog_task and event_path is None:
+    if required and event_path is None:
         raise ToolExecutionError(
             "could not durably reserve the task tool-call budget",
             code=ToolErrorCode.INTERNAL,
@@ -104,13 +107,21 @@ def _record_tool_acceptance(
     max_attempts: int,
     invocation_scope: _InvocationScope,
     working_set_update: Mapping[str, Any] | None = None,
+    receipt_request: ReceiptRequest | None = None,
+    operation_receipt: Mapping[str, Any] | None = None,
 ) -> None:
     """Linearize result acceptance before staged artifacts become visible."""
 
     def accept_current_epoch(_run: Any, _events: typing.Sequence[Any]) -> None:
         _assert_invocation_epoch_current(spec, ctx, invocation_scope)
+        if receipt_request is not None:
+            receipt_request.check(_run, _events)
 
-    required = invocation_scope.catalog_task or working_set_update is not None
+    required = (
+        invocation_scope.catalog_task
+        or working_set_update is not None
+        or receipt_request is not None
+    )
     event_path = record_tool_progress(
         ctx=ctx,
         tool_name=spec.mcp_name,
@@ -119,9 +130,12 @@ def _record_tool_acceptance(
         attempt=attempts,
         max_attempts=max_attempts,
         execution_scope=invocation_scope.as_dict(),
-        precondition=accept_current_epoch if invocation_scope.catalog_task else None,
+        precondition=(
+            accept_current_epoch if invocation_scope.catalog_task or receipt_request else None
+        ),
         required=required,
         working_set_update=working_set_update,
+        operation_receipt=operation_receipt,
     )
     if required and event_path is None:
         raise ToolExecutionError(
@@ -226,6 +240,7 @@ class ToolInvocation:
     supplied_idempotency_key: Any = None
     idempotency_key: str | None = None
     request_digest: str | None = None
+    receipt_request: ReceiptRequest | None = None
     reservation: _IdempotencyReservation | None = None
     session_view: dict[str, Any] | None = None
     attempts: int = 0
@@ -338,6 +353,13 @@ def begin_invocation(
     )
 
 
+def _bind_io_arguments(inv: ToolInvocation) -> None:
+    boundary = _enforce_read_boundary(inv.spec, inv.public_args, inv.ctx)
+    inv.session_view = boundary.session_state
+    inv.public_args = _enforce_write_boundary(inv.spec, boundary.arguments, inv.ctx)
+    inv.manifest_args = copy.deepcopy(inv.public_args)
+
+
 def prepare_invocation(inv: ToolInvocation) -> Admission:
     """Authorize, record the start, apply boundaries, and reserve idempotency.
 
@@ -352,6 +374,16 @@ def prepare_invocation(inv: ToolInvocation) -> Admission:
     )
     if inv.scope.catalog_task:
         ctx.run_context.verify_task_inputs(inv.scope.task_id)
+    if spec.manages_run_artifacts and inv.supplied_idempotency_key is not None:
+        if getattr(ctx, "run_context", None) is None:
+            raise ToolExecutionError("Run-native operation receipts require a workflow run")
+        _bind_io_arguments(inv)
+        inv.idempotency_key = _validate_idempotency_key(inv.supplied_idempotency_key, spec)
+        inv.request_digest = _request_digest(inv.public_args, spec.forces)
+        inv.manifest_args["idempotency_key"] = _idempotency_fingerprint(inv.idempotency_key)
+        inv.receipt_request = ReceiptRequest.scoped(inv)
+    # A durable reservation and the start of execution are the same event.
+    # A replay checks authorization, but consumes no second tool-call budget.
     _record_tool_start(
         spec=spec,
         ctx=ctx,
@@ -359,11 +391,11 @@ def prepare_invocation(inv: ToolInvocation) -> Admission:
         max_attempts=inv.max_attempts,
         invocation_scope=inv.scope,
         extra=inv.extra,
+        receipt_request=inv.receipt_request,
     )
-    read_boundary = _enforce_read_boundary(spec, inv.public_args, ctx)
-    inv.session_view = read_boundary.session_state
-    inv.public_args = _enforce_write_boundary(spec, read_boundary.arguments, ctx)
-    inv.manifest_args = copy.deepcopy(inv.public_args)
+    if inv.receipt_request is not None:
+        return Admission()
+    _bind_io_arguments(inv)
     inv.idempotency_key = _validate_idempotency_key(inv.supplied_idempotency_key, spec)
     if inv.idempotency_key is None:
         return Admission()
@@ -382,6 +414,23 @@ def prepare_invocation(inv: ToolInvocation) -> Admission:
     if not inv.reservation.owner:
         return Admission(wait_for=inv.reservation)
     return Admission()
+
+
+def complete_receipt_replay(inv: ToolInvocation, found: AcceptedReceipt) -> InvocationOutcome:
+    """Load replicas only after current scope and registered dependencies pass verification."""
+    try:
+        from cs_copilot.workflows.working_set import session_projection
+
+        _assert_invocation_epoch_current(inv.spec, inv.ctx, inv.scope)
+        shared = read_response(inv, found.receipt)
+        # A different client can have moved the active selection since the
+        # original reply. Rebuild the local view from the current ledger.
+        inv.ctx.session_state["working_set"] = session_projection(
+            inv.ctx.run_context.refresh().working_set
+        )
+        return InvocationOutcome(envelope=complete_from_shared(inv, shared), value=shared["data"])
+    except Exception as exc:
+        return InvocationOutcome(envelope=record_failure(inv, exc), error=exc)
 
 
 def complete_from_shared(inv: ToolInvocation, shared: Mapping[str, Any]) -> dict[str, Any]:
@@ -440,6 +489,8 @@ def revalidate_after_lock(inv: ToolInvocation) -> None:
     _assert_invocation_epoch_current(inv.spec, inv.ctx, inv.scope)
     if inv.scope.catalog_task:
         inv.ctx.run_context.verify_task_inputs(inv.scope.task_id)
+    if inv.receipt_request is not None:
+        inv.receipt_request.check(run_context.run, run_context.events)
 
 
 def begin_attempt(inv: ToolInvocation) -> None:
@@ -536,6 +587,15 @@ def commit_result(
             refs.update(aliases or ())
         for ref in refs:
             ctx.run_context.verify_artifact(artifact_id_for_ref(ref, ctx.run_context.layout.run_id))
+    receipt = None
+    if inv.receipt_request is not None:
+        # After an interrupted write, the returned resources may already have
+        # been registered by the original span. Keep their IDs in the receipt.
+        roots = [
+            ref.rsplit("/", 1)[1] for key, ref in accepted.coerced.items() if key.endswith("_ref")
+        ]
+        artifact_ids = list(dict.fromkeys([*artifact_ids, *roots]))
+        receipt = stage_response(inv, accepted, artifact_ids, artifact_warnings)
     _record_tool_acceptance(
         spec=spec,
         ctx=ctx,
@@ -544,6 +604,8 @@ def commit_result(
         max_attempts=inv.max_attempts,
         invocation_scope=inv.scope,
         working_set_update=patch,
+        receipt_request=inv.receipt_request,
+        operation_receipt=receipt,
     )
     if patch is not None:
         from cs_copilot.workflows.working_set import session_projection
@@ -687,7 +749,11 @@ def finalize_success(inv: ToolInvocation, committed: CommittedResult) -> dict[st
         artifact_ids=committed.artifact_ids,
         warnings=committed.warnings,
     )
-    if inv.idempotency_key is not None and inv.request_digest is not None:
+    if (
+        inv.idempotency_key is not None
+        and inv.request_digest is not None
+        and inv.receipt_request is None
+    ):
         _cache_store(
             ctx,
             spec=spec,
