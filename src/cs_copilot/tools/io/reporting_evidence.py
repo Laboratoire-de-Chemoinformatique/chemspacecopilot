@@ -9,6 +9,7 @@ from typing import Any
 
 import pandas as pd
 
+from cs_copilot.report_claims import population_counts
 from cs_copilot.storage import S3
 
 ID_COLUMNS = {
@@ -140,6 +141,15 @@ def write_dataset_evidence(
         if scaffold_nodes is not None:
             frame = frame.loc[frame["node_index"].isin(scaffold_nodes)]
         counts = coverage_counts(frame)
+        # Only an explicitly identified source row may supply an observation count.
+        scoped_counts = population_counts(frame, compound_rows=False)
+        for unit in ("compound", "observation"):
+            if unit in scoped_counts:
+                counts[f"distinct_{unit}s"] = {
+                    "value": scoped_counts[unit],
+                    "status": "verified",
+                    "method": f"distinct original {unit} IDs in this population",
+                }
         identifiers = {
             metric: sorted(atomic_ids(frame[columns[0]]))
             for metric, aliases in ID_COLUMNS.items()
@@ -150,8 +160,20 @@ def write_dataset_evidence(
             "label": label,
             "source": path,
             "coverage": counts,
+            "filter": (
+                {"node_index": sorted(set(scaffold_nodes))}
+                if scaffold_nodes is not None
+                else {"all": True}
+            ),
             "identifiers": identifiers,
         }
+        measurement_fields = ("compound_id", "observation_id", "relation", "value", "unit")
+        if set(measurement_fields) <= set(frame) and frame["observation_id"].is_unique:
+            population["measurements"] = {
+                str(row["observation_id"]): {field: str(row[field]) for field in measurement_fields}
+                for row in frame[list(measurement_fields)].dropna().to_dict("records")
+                if all(str(row[field]).strip() for field in measurement_fields)
+            }
         if name == "clean" or scaffold_nodes is not None:
             population["scaffolds"] = scaffold_summary(frame, nodes=scaffold_nodes)
             scaffolds = population["scaffolds"]
@@ -183,9 +205,15 @@ def write_dataset_evidence(
                     "reason": "clean and contributing identifier sets conflict",
                 }
     path = evidence_path or dataset_path + ".evidence.json"
-    with S3.open(path, "w") as handle:
-        json.dump(evidence, handle, sort_keys=True, allow_nan=False)
-    return {"dataset_version": version, "evidence_path": S3.path(path), "status": "verified"}
+    payload = json.dumps(evidence, sort_keys=True, allow_nan=False).encode("utf-8")
+    with S3.open(path, "wb") as handle:
+        handle.write(payload)
+    return {
+        "dataset_version": version,
+        "evidence_path": S3.path(path),
+        "status": "verified",
+        "evidence_sha256": hashlib.sha256(payload).hexdigest(),
+    }
 
 
 def get_report_evidence(
@@ -194,12 +222,16 @@ def get_report_evidence(
     population: str = "clean",
     offset: int = 0,
     limit: int = 10,
+    evidence_sha256: str | None = None,
+    observation_id: str | None = None,
 ) -> str:
     """Read scoped scientific facts without loading full evidence into agent context.
 
     Args:
         evidence_path: Evidence JSON artifact from dataset preparation or scaffold analysis.
         section: coverage, scaffolds, or identifiers (explicit audit only).
+        observation_id: Optional original measurement to include alongside coverage.
+        evidence_sha256: Optional expected digest from the saved evidence reference.
         population: Named population: clean, retained, retrieved, search, contributing, or selected.
         offset: Zero-based pagination offset for scaffolds or identifier details.
         limit: Maximum returned rows, 1 to 50. Totals always use the full population.
@@ -218,8 +250,12 @@ def get_report_evidence(
         "section": section,
     }
     try:
-        with S3.open(evidence_path, "r") as handle:
-            artifact = json.load(handle)
+        with S3.open(evidence_path, "rb") as handle:
+            raw = handle.read()
+        digest = hashlib.sha256(raw).hexdigest()
+        if evidence_sha256 is not None and digest != evidence_sha256:
+            raise ValueError("stale evidence digest")
+        artifact = json.loads(raw)
         if artifact.get("schema_version") != 1:
             raise ValueError("unsupported evidence schema")
         if (
@@ -247,6 +283,10 @@ def get_report_evidence(
         base.update(
             status="verified",
             dataset_version=artifact["dataset_version"],
+            evidence_sha256=digest,
+            source_sha256=artifact["sources"][data["source"]],
+            selection=data.get("filter")
+            or data.get("scaffolds", {}).get("selection", {"all": True}),
             population_label=data["label"],
             source=data["source"],
         )
@@ -266,6 +306,13 @@ def get_report_evidence(
                     ):
                         raise ValueError("coverage conflicts with supporting identifiers")
             base["coverage"] = coverage
+            if observation_id is not None:
+                measurement = data.get("measurements", {}).get(observation_id)
+                if measurement is None or measurement["observation_id"] != observation_id:
+                    raise ValueError(
+                        f"observation {observation_id!r} unavailable for this population"
+                    )
+                base["measurement"] = measurement
         else:
             if section == "scaffolds":
                 facts = data.get("scaffolds")
@@ -320,12 +367,26 @@ def evidence_report_section(request: dict[str, Any]) -> dict[str, Any]:
     title = f"Evidence: {facts.get('population_label', facts['population'])}"
     provenance = f"Source evidence: {facts['evidence_path']}"
     if facts["status"] == "unresolved":
-        return {"heading": title, "paragraphs": [f"Unresolved: {facts['reason']}", provenance]}
-    provenance += f"; source: {facts['source']}; dataset SHA-256: {facts['dataset_version']}"
+        return {
+            "heading": title,
+            "paragraphs": [f"Unresolved: {facts['reason']}", provenance],
+            "evidence_binding": {**request, "status": "unresolved"},
+        }
+    provenance += (
+        f"; evidence SHA-256: {facts['evidence_sha256']}; source: {facts['source']}; "
+        f"source SHA-256: {facts['source_sha256']}; dataset SHA-256: {facts['dataset_version']}; "
+        f"population: {facts['population']}; filter: {json.dumps(facts['selection'], sort_keys=True)}"
+    )
     if facts["section"] == "coverage":
         coverage = facts["coverage"]
         rows = [["Rows", coverage["row_count"], "rows in named population"]]
-        for metric in ("distinct_assays", "distinct_documents", "distinct_structures"):
+        for metric in (
+            "distinct_assays",
+            "distinct_documents",
+            "distinct_structures",
+            "distinct_compounds",
+            "distinct_observations",
+        ):
             if metric not in coverage:
                 continue
             value = coverage[metric]
@@ -337,6 +398,15 @@ def evidence_report_section(request: dict[str, Any]) -> dict[str, Any]:
                     metric.replace("_", " "),
                     value["value"] if value["status"] == "verified" else "Unresolved",
                     method,
+                ]
+            )
+        if "measurement" in facts:
+            row = facts["measurement"]
+            rows.append(
+                [
+                    row["observation_id"],
+                    f"{row['relation']} {row['value']} {row['unit']}",
+                    f"Original measurement for {row['compound_id']}",
                 ]
             )
         table = {"title": title, "columns": ["Metric", "Count", "Method"], "rows": rows}
@@ -356,4 +426,47 @@ def evidence_report_section(request: dict[str, Any]) -> dict[str, Any]:
             provenance += f"; partial table ({facts['offset']} onwards, {facts['total_rows']} total scaffolds)"
     else:
         raise ValueError("Report tables accept coverage or scaffolds; identifiers are for audits")
-    return {"heading": title, "paragraphs": [provenance], "tables": [table]}
+    return {
+        "heading": title,
+        "paragraphs": [provenance],
+        "tables": [table],
+        "evidence_binding": {
+            **request,
+            "evidence_sha256": facts["evidence_sha256"],
+            "status": "verified",
+        },
+    }
+
+
+def evidence_caption(request: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Render the figure's scoped denominators directly from verified evidence."""
+    request = dict(request)
+    if request.get("section", "coverage") != "coverage":
+        raise ValueError("A figure denominator requires coverage evidence")
+    facts = json.loads(get_report_evidence(**request))
+    if facts["status"] != "verified":
+        return f"Unresolved: {facts['reason']}.", {**request, "status": "unresolved"}
+    coverage = facts["coverage"]
+    counts = [f"Rows = {coverage['row_count']}"]
+    for metric, unit in (
+        ("distinct_compounds", "Compounds"),
+        ("distinct_observations", "Observations"),
+        ("distinct_structures", "Distinct structures"),
+    ):
+        if metric in coverage:
+            value = coverage[metric]
+            counts.append(
+                f"{unit} = {value['value'] if value['status'] == 'verified' else 'Unresolved'}"
+            )
+    if "measurement" in facts:
+        row = facts["measurement"]
+        counts.append(
+            f"{row['observation_id']} ({row['compound_id']}) {row['relation']} {row['value']} {row['unit']}"
+        )
+    scope = json.dumps(facts["selection"], sort_keys=True)
+    caption = (
+        f"{facts['population_label']}. {', '.join(counts)}. Filter: {scope}. "
+        f"Dataset SHA-256: {facts['dataset_version']}. Evidence: {facts['evidence_path']} "
+        f"(SHA-256: {facts['evidence_sha256']})."
+    )
+    return caption, {**request, "evidence_sha256": facts["evidence_sha256"], "status": "verified"}

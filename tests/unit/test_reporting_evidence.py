@@ -57,7 +57,7 @@ def test_selective_read_checks_sources_and_paginates_before_returning(tmp_path):
     reference = evidence.write_dataset_evidence(
         str(source), {"clean": (df, str(source), "All standardized molecules")}
     )
-    assert set(reference) == {"dataset_version", "evidence_path", "status"}
+    assert set(reference) == {"dataset_version", "evidence_path", "evidence_sha256", "status"}
     assert len(json.dumps(reference)) < 600
     result = json.loads(evidence.get_report_evidence(reference["evidence_path"]))
     assert result["coverage"]["distinct_assays"]["value"] == 2

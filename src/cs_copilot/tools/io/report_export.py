@@ -7,6 +7,7 @@ import datetime
 import hashlib
 import html
 import io
+import json
 import logging
 import re
 from pathlib import Path
@@ -532,6 +533,7 @@ def _normalize_figure(
     session_state: Optional[Dict[str, Any]] = None,
 ) -> dict[str, Any]:
     figure_metadata: dict[str, Any] = {}
+    evidence_binding = None
     figure_id = ""
     if isinstance(figure, str):
         image_path = _clean_text(figure)
@@ -565,6 +567,11 @@ def _normalize_figure(
         caption = _clean_text(
             figure.get("caption") or figure.get("description") or metadata_caption
         )
+        if figure.get("evidence_request") is not None:
+            from .reporting_evidence import evidence_caption
+
+            request = _pinned_evidence_request(figure["evidence_request"], session_state)
+            caption, evidence_binding = evidence_caption(request)
         name = _clean_text(
             figure.get("name") or figure.get("figure_name") or figure.get("title") or metadata_title
         )
@@ -626,6 +633,7 @@ def _normalize_figure(
         "name": name,
         "image_path": image_path,
         "caption": caption,
+        "evidence_binding": evidence_binding,
         "alt_text": alt_text,
         "artifact_path": artifact_path,
         "structure_smiles": structure_smiles,
@@ -1355,7 +1363,7 @@ def _apply_figure_metadata_text(figure: dict[str, Any]) -> bool:
         return False
 
     caption_facts = figure_caption_facts(metadata)
-    if caption_facts:
+    if caption_facts and not figure.get("evidence_binding"):
         caption = _clean_text(figure.get("caption"))
         if any(_sentence_mentions_visual_encoding(sentence) for sentence in caption_facts):
             caption = _remove_visual_encoding_sentences(caption)
@@ -2244,6 +2252,45 @@ def _normalize_formats(formats: Optional[list[str]]) -> list[str]:
     return normalized
 
 
+def _pinned_evidence_request(request: dict, session_state: dict | None) -> dict:
+    """Reuse the revision recorded by dataset preparation, including after restart."""
+    if not session_state or request.get("evidence_sha256"):
+        return request
+    datasets = (session_state.get("session_objects") or {}).get("datasets") or {}
+    for dataset in reversed(datasets.values()):
+        reference = dataset.get("reporting_evidence") or {}
+        if reference.get("evidence_path") == request.get("evidence_path") and reference.get(
+            "evidence_sha256"
+        ):
+            return {**request, "evidence_sha256": reference["evidence_sha256"]}
+    return request
+
+
+def _report_evidence_record(bindings, paths, session_state):
+    from .reporting_evidence import get_report_evidence, source_sha256
+
+    if not bindings:
+        # Legacy report calls can still be bound to the current clean population.
+        evidence_path = (session_state.get("data_file_paths") or {}).get("evidence_path")
+        if not evidence_path:
+            return {}
+        request = _pinned_evidence_request({"evidence_path": evidence_path}, session_state)
+        facts = json.loads(get_report_evidence(**request))
+        bindings = [
+            {
+                "evidence_path": evidence_path,
+                "population": "clean",
+                "status": facts["status"],
+                "evidence_sha256": facts.get("evidence_sha256"),
+            }
+        ]
+
+    return {
+        "evidence_bindings": bindings,
+        "export_sha256": {fmt: source_sha256(path) for fmt, path in paths.items()},
+    }
+
+
 def save_markdown_report(
     content: str,
     filename: Optional[str] = None,
@@ -2281,11 +2328,14 @@ def save_markdown_report(
     if not isinstance(content, str) or not content.strip():
         raise ValueError("content cannot be empty")
 
+    bindings = []
     if evidence_requests:
         from .reporting_evidence import evidence_report_section
 
         for request in evidence_requests:
-            section = _normalize_sections([evidence_report_section(request)])[0]
+            rendered = evidence_report_section(_pinned_evidence_request(request, session_state))
+            bindings.append(rendered["evidence_binding"])
+            section = _normalize_sections([rendered])[0]
             content += f"\n\n## {section['heading']}\n\n"
             content += "\n\n".join(section["paragraphs"]) + "\n\n"
             content += "\n\n".join(_markdown_table(table) for table in section["tables"])
@@ -2302,6 +2352,7 @@ def save_markdown_report(
                 {
                     "report_type": report_type or _DEFAULT_REPORT_TYPE,
                     "paths": {"Markdown": full_path},
+                    **_report_evidence_record(bindings, {"Markdown": full_path}, session_state),
                     "format": "markdown",
                 },
                 label=name,
@@ -2352,7 +2403,10 @@ def save_rich_report(
             file. A figure may alternatively include ``figure_id`` to resolve a
             registered session figure, or ``figure_metadata`` to drive image
             selection, title/caption facts, color semantics, overlays, and
-            report inclusion. Structure figures may include ``structure_smiles`` (or
+            report inclusion. Set a figure's ``evidence_request`` with an evidence
+            path, population and optional observation ID to generate its caption
+            from the original scoped counts, relation, value and unit.
+            Structure figures may include ``structure_smiles`` (or
             ``smiles``), ``structure_type``, ``structure_id``,
             ``structure_name``, ``node``, ``description``, and
             ``after_paragraph_index`` to generate and place a molecule/scaffold
@@ -2379,12 +2433,16 @@ def save_rich_report(
     if not isinstance(title, str) or not title.strip():
         raise ValueError("title cannot be empty")
 
+    bindings = []
     if evidence_requests:
         from .reporting_evidence import evidence_report_section
 
-        sections = list(sections or []) + [
-            evidence_report_section(request) for request in evidence_requests
+        rendered = [
+            evidence_report_section(_pinned_evidence_request(request, session_state))
+            for request in evidence_requests
         ]
+        bindings.extend(section["evidence_binding"] for section in rendered)
+        sections = list(sections or []) + rendered
     normalized_summary = _as_strings(summary)
     normalized_sections = _normalize_sections(sections, session_state=session_state)
     normalized_figures = _normalize_figures(figures, session_state=session_state)
@@ -2400,6 +2458,9 @@ def save_rich_report(
     normalized_sections, normalized_figures = _renumber_report_figures(
         normalized_sections, normalized_figures
     )
+
+    for report_figures in [normalized_figures, *(s["figures"] for s in normalized_sections)]:
+        bindings.extend(f["evidence_binding"] for f in report_figures if f.get("evidence_binding"))
 
     has_section_text = any(section["paragraphs"] for section in normalized_sections)
     has_section_figures = any(section["figures"] for section in normalized_sections)
@@ -2475,6 +2536,7 @@ def save_rich_report(
                 {
                     "report_type": report_type or _DEFAULT_REPORT_TYPE,
                     "paths": dict(saved_paths),
+                    **_report_evidence_record(bindings, dict(saved_paths), session_state),
                     "formats": [label for label, _path in saved_paths],
                     "figure_count": len(normalized_figures)
                     + sum(len(section["figures"]) for section in normalized_sections),
