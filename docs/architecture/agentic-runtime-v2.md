@@ -3,11 +3,9 @@
 ChemSpace Copilot 0.2 introduces explicit workflow-run contracts that can be
 used by the Agno team and external MCP clients. The language model chooses and
 coordinates work; deterministic tools, artifact storage, policy checks, and
-event replay remain ordinary Python infrastructure. Strict persisted task-DAG
-and task-contract enforcement is currently implemented as the
-`chembl-to-gtm-report` MCP pilot. Other catalog workflows retain their
-taskless, legacy execution shape while still benefiting from run and artifact
-contracts.
+event replay remain ordinary Python infrastructure. The MCP runtime enforces persisted task graphs for
+`chembl-to-gtm-report`, `dataset-normalization`, and `gtm-density-landscape`.
+Other catalog workflows use run and artifact contracts.
 
 ## Identity and lifecycle
 
@@ -129,8 +127,7 @@ One capability table (`src/cs_copilot/capabilities.py`) declares the role
 grants and profiles for both runtimes: the in-process role policies that
 enforce per-role toolkit allowlists for the coordinator and every specialist,
 and the roles and profiles of every MCP tool, are derived from it. For catalog
-workflows with a task DAG—currently the
-`chembl-to-gtm-report` pilot—the MCP adapter also requires an active running
+workflows with a task graph, the MCP adapter also requires an active running
 task and enforces its role, profile, and tool allowlist before domain
 execution. Tool contracts include read/write,
 destructive, open-world and idempotency annotations, execution limits, and

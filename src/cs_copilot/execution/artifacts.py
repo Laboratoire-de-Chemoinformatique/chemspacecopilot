@@ -44,7 +44,10 @@ def _register_result_artifacts(
     warnings: list[str] = []
     run_context = getattr(ctx, "run_context", None)
     run = getattr(run_context, "run", None)
-    if run_context is None or run is None:
+    # Workflow lifecycle responses are ledger snapshots. Contract names ending in
+    # "_path" map to artifact IDs there, and earlier registered paths retain their
+    # original producer. The control plane performs its own verified registration.
+    if run_context is None or run is None or spec.mcp_name.startswith("workflow_"):
         return artifact_ids, warnings
 
     existing_by_path = {
@@ -528,6 +531,8 @@ def _infer_artifact_type(
             return "activity_landscape_csv"
         if suffix in {".html", ".png", ".jpg", ".jpeg", ".svg", ".webp"}:
             return "activity_plot_path"
+    if spec.mcp_name == "gtm_save_density_plot" and suffix == ".csv":
+        return "density_matrix_path"
     if spec.mcp_name == "gtm_save_density_plot" and suffix in {
         ".html",
         ".png",

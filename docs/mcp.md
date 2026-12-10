@@ -349,11 +349,10 @@ first be registered inside the run and then referenced as
 `workflow_inputs` to reuse their pinned values; explicit empty mappings request
 an actual change and conflict with non-empty pinned values.
 
-Strict persisted task-DAG and task-contract enforcement is currently the
-`chembl-to-gtm-report` pilot. Other catalog workflows remain taskless/legacy:
-they still receive durable run, event, artifact, and pinned workflow contracts,
-but clients must not invent task records or task handoffs that the fetched
-contract does not declare.
+The MCP runtime persists and enforces the task graphs for `chembl-to-gtm-report`,
+`dataset-normalization`, and `gtm-density-landscape`. Follow the fetched task
+contracts when scheduling handoffs. The remaining catalog workflows use
+durable run, event, and artifact contracts without declaring tasks.
 
 The run's authoritative state is an immutable sequence of `events/*.jsonl`;
 `manifest.json` and `artifacts/index.json` are rebuildable snapshots. Tool calls
