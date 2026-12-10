@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from rdkit import Chem
 
-from cs_copilot.examples.explorer import inspect_reference
+from cs_copilot.examples.explorer import _unique_rows, inspect_reference
 
 ORACLE = Path(__file__).resolve().parents[1] / "fixtures" / "explorer_v1"
 
@@ -36,6 +36,12 @@ def test_reference_population():
     assert all((row["compound_id"], row["batch_id"]) in ids for row in assays)
     assert {r["compound_id"] for r in registry if Chem.MolFromSmiles(r["smiles"]) is None} == {"D"}
     mapped = inspect_reference()
+    assert mapped["input_sha256"] == projection["input_sha256"]
+    assert {r["compound_id"]: r["node"] for r in mapped["compounds"]} == {
+        "A": "N7",
+        "B": "N7",
+        "C": "N3",
+    }
     assert mapped["source_counts"] == expected["source_counts"]
     assert mapped["selection_counts"] == expected["mapped_counts"]
     assert mapped["exclusions"] == expected["excluded"]
@@ -90,12 +96,18 @@ def test_changed_sources_cannot_attach_bundled_projection(tmp_path):
         f.write("r01,A,A1,DEMO-1,IC50,=,10,nM\n")
     with pytest.raises(ValueError, match="assays.csv"):
         inspect_reference(directory=tmp_path)
-    # A newly signed input still has to meet referential and uniqueness constraints.
+    # Replacing the accompanying manifest must not authorize changed source bytes.
     path = tmp_path / "projection.json"
     projection = json.loads(path.read_text())
     projection["input_sha256"]["assays.csv"] = hashlib.sha256(
         (tmp_path / "assays.csv").read_bytes()
     ).hexdigest()
     path.write_text(json.dumps(projection))
-    with pytest.raises(ValueError, match="Duplicate observation_id.*r01"):
+    with pytest.raises(ValueError, match="does not match assays.csv"):
         inspect_reference(directory=tmp_path)
+
+
+def test_duplicate_observation_id_rejected():
+    data = b"observation_id,value\nr01,10\nr01,20\n"
+    with pytest.raises(ValueError, match="Duplicate observation_id.*r01"):
+        _unique_rows(data, "observation_id")

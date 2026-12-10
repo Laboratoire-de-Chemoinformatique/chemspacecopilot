@@ -20,7 +20,12 @@ def _print_map(view: dict) -> None:
 
     counts = view["selection_counts"]
     region = view["node"] or "All mapped nodes"
-    print(f"\n{region} · {counts['compounds']} compounds · {counts['observations']} observations")
+    compounds = counts["compounds"]
+    observations = counts["observations"]
+    print(
+        f"\n{region} · {compounds} compound{'s' if compounds != 1 else ''} · "
+        f"{observations} observation{'s' if observations != 1 else ''}"
+    )
     for compound in view["compounds"]:
         print(f"  {compound['compound_id']}  {compound['batch_id']}  {compound['smiles']}")
     if view["observations"]:

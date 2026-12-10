@@ -123,6 +123,18 @@ jobs:
           ).is_file()
           PY
 
+      - name: Inspect the packaged Explorer from outside the checkout
+        working-directory: /tmp
+        run: |
+          /tmp/cs-copilot-wheel-smoke/bin/cscopilot demo --node N7 --json > explorer-view.json
+          /tmp/cs-copilot-wheel-smoke/bin/python -I - <<'PYCODE'
+          import json
+          from pathlib import Path
+          view = json.loads(Path("explorer-view.json").read_text())
+          assert view["selection_counts"] == {"compounds": 2, "observations": 3}
+          assert [r["observation_id"] for r in view["observations"]] == ["r01", "r02", "r03"]
+          PYCODE
+
       - name: Smoke-test plugin MCP command
         env:
           USE_S3: "false"

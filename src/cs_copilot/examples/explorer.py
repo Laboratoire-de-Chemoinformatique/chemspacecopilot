@@ -21,10 +21,11 @@ def _unique_rows(data: bytes, key: str) -> dict[str, dict[str, str]]:
 
 
 def inspect_reference(node: str | None = None, *, directory: Traversable | None = None) -> dict:
-    """Return a node or the full mapped population from the pinned example."""
+    """Inspect the bundled projection. Optional source files must match its digests."""
+    packaged = files("cs_copilot.examples").joinpath("explorer_v1")
+    projection = json.loads(packaged.joinpath("projection.json").read_bytes())
     if directory is None:
-        directory = files("cs_copilot.examples").joinpath("explorer_v1")
-    projection = json.loads(directory.joinpath("projection.json").read_bytes())
+        directory = packaged
     inputs = {}
     for name in _INPUTS:
         data = directory.joinpath(name).read_bytes()
@@ -53,10 +54,11 @@ def inspect_reference(node: str | None = None, *, directory: Traversable | None 
             raise ValueError(f"Unknown projection node {assigned!r} for {identity}")
         node_counts[assigned] += 1
         if node is None or node == assigned:
-            selected[identity] = compounds[identity]
+            selected[identity] = {**compounds[identity], "node": assigned}
     rows = [row for row in observations.values() if row["compound_id"] in selected]
     return {
         "source": projection["source"],
+        "input_sha256": projection["input_sha256"],
         "description": projection["description"],
         "node": node,
         "grid": grid,
