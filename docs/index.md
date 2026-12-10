@@ -1,6 +1,6 @@
 # ChemSpace Copilot
 
-**LLM-powered agent system for chemical-space analysis**
+Open a chemical-space map, select a region, and follow its compounds back to the original structures and assay observations. A saved selection carries its map revision, membership checksum and source records across clients. Start with the [offline Explorer](getting-started/explorer.md).
 
 ChemSpace Copilot combines language-model coordination with deterministic
 cheminformatics tools. Its default Agno team coordinates seven specialists for
@@ -9,6 +9,8 @@ design, peptide design, and retrosynthesis. A separate robustness agent and a
 single-agent ablation baseline are registered outside the production team.
 
 ## How it works
+
+Claude Code and Codex can create and inspect selections through their plugins. MedChAImist can display a saved region in its own workbench. The standalone CPU command opens the same selection and exports SDF and CSV for other tools. See the [Explorer client compatibility guide](testing/explorer-clients.md).
 
 ```text
 Chainlit / CLI ──► Agno coordinator ──► specialist agents ──┐

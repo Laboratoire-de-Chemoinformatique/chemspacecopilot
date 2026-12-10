@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -48,7 +49,17 @@ def smoke(command: str, full_cli: str | None = None):
         assert "N7" in (first / "reference.html").read_text(encoding="utf-8")
         saved = run("save", "--map", mapped["map_ref"], "--node", "N7", "--name", "Stereo pair")
         ref = saved["selection_ref"]
+        # All writers have exited. Restore to a new root with the original path absent.
+        # This catches stored absolute filenames that a same-workspace restart would miss.
+        backup = root / "cold-backup"
+        Path(env["CHEMSPACE_WORKSPACE"]).rename(backup)
+        restored = root / "restored-workspace"
+        shutil.copytree(backup, restored)
+        env["CHEMSPACE_WORKSPACE"] = str(restored)
         resumed = run("get", "--selection", ref, "--html", "selection.html", cwd=second)
+        assert resumed["run_id"] == saved["run_id"] and resumed["selection_ref"] == ref
+        assert resumed["dataset_ref"] == dataset["dataset_ref"]
+        assert resumed["map_ref"] == mapped["map_ref"]
         assert resumed["membership_sha256"] == saved["membership_sha256"]
         bound = resumed["measurement_evidence"]["r02"]
         assert (bound["normalized_value"], bound["normalized_relation"]) == (8.0, ">")
@@ -73,7 +84,7 @@ def smoke(command: str, full_cli: str | None = None):
         assert [mol.GetProp("series_tag") for mol in mols] == ["pair-A", "pair-B"]
         assert len({Chem.MolToSmiles(mol) for mol in mols}) == 2
         print(
-            "Verified installed Explorer import, PNG, named selection, restart and CSV/SDF export."
+            "Verified installed Explorer import, PNG, named selection, cold restore and CSV/SDF export."
         )
 
 
