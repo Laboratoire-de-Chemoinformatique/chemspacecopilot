@@ -1716,7 +1716,12 @@ def test_figure_caption_uses_selected_records_and_pinned_original_measurement(
                 "image_path": stored_png,
                 "name": "Region",
                 "caption": "999 compounds and 50 µM",
-                "figure_metadata": {"figure_kind": "map", "caption_facts": ["999 compounds."]},
+                "figure_metadata": {
+                    "figure_kind": "map",
+                    "report_role": "inline_static",
+                    "paths": {"png": stored_png},
+                    "caption_facts": ["999 compounds."],
+                },
                 "evidence_request": request,
             }
         ],
