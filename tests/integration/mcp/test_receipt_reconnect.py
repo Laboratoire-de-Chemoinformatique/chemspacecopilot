@@ -59,7 +59,16 @@ def test_competing_processes_and_reconnect_replay_accepted_resource_refs(tmp_pat
     asyncio.run(_run(tmp_path))
 
 
-@pytest.mark.parametrize("checkpoint", ["before_bytes", "first_artifact", "after_acceptance"])
+@pytest.mark.parametrize(
+    "checkpoint",
+    [
+        "before_bytes",
+        "first_artifact",
+        "after_acceptance",
+        "pause_before_bytes",
+        "pause_at_registration",
+    ],
+)
 def test_terminated_writer_can_retry_its_operation_from_a_new_process(
     tmp_path, monkeypatch, checkpoint
 ):
@@ -67,9 +76,10 @@ def test_terminated_writer_can_retry_its_operation_from_a_new_process(
     import os
     import subprocess
     import sys
+    import time
 
     from cs_copilot.explorer.service import import_dataset, open_map
-    from cs_copilot.workflows import RunContext
+    from cs_copilot.workflows import InvalidTransitionError, RunContext
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("USE_S3", "false")
@@ -105,8 +115,23 @@ ctx.session_state["mcp_profile"] = "explorer"
 spec = next(s for s in SPECS if s.method == "save_selection")
 original_put = ExplorerStore.put
 original_accept = kernel._record_tool_acceptance
+original_append = RunContext.append_event
+
+def pause():
+    from pathlib import Path
+    ready = Path("ready")
+    if not ready.exists():
+        ready.touch()
+        assert sys.stdin.readline().strip() == "resume"
+
+def append(self, event_type, *a, **kw):
+    if event_type == "artifact_registered" and checkpoint == "pause_at_registration":
+        pause()
+    return original_append(self, event_type, *a, **kw)
 
 def save(self, *a, **kw):
+    if checkpoint == "pause_before_bytes":
+        pause()
     if checkpoint == "before_bytes":
         os._exit(73)
     result = original_put(self, *a, **kw)
@@ -119,23 +144,73 @@ def accept(*a, **kw):
     if checkpoint == "after_acceptance":
         os._exit(73)
 
+RunContext.append_event = append
 ExplorerStore.put = save
 kernel._record_tool_acceptance = accept
-asyncio.run(build_tool(spec, ExplorerFacade(), ctx)(**json.loads(args)))
+print(json.dumps(asyncio.run(build_tool(spec, ExplorerFacade(), ctx)(**json.loads(args)))), flush=True)
 """
-    child = subprocess.run(
-        [sys.executable, "-c", code, checkpoint, run.layout.run_id, json.dumps(args)],
-        env=dict(os.environ),
-        capture_output=True,
-        timeout=90,
-    )
-    assert child.returncode == 73, child.stderr.decode()
+    command = [sys.executable, "-c", code, checkpoint, run.layout.run_id, json.dumps(args)]
+    paused = checkpoint.startswith("pause")
 
     async def retry():
         async with _client(tmp_path, "explorer", run.layout.run_id) as client:
-            return await _call(client, "save_selection", **args)
+            result = await _call(client, "save_selection", **args)
+            if paused:
+                await _call(
+                    client,
+                    "save_selection",
+                    **{**args, "nodes": ["N3"], "idempotency_key": "newer"},
+                )
+            return result
 
-    recovered = asyncio.run(retry())
+    with subprocess.Popen(
+        command,
+        env=dict(os.environ),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as child:
+        try:
+            if paused:
+                deadline = time.monotonic() + 60
+                while not (tmp_path / "ready").exists():
+                    assert (
+                        child.poll() is None and time.monotonic() < deadline
+                    ), "worker failed to reach barrier"
+                    time.sleep(0.05)
+            else:
+                _, err = child.communicate(timeout=90)
+                assert child.returncode == 73, err.decode()
+            interrupted_spans = run.pending_tool_invocations()
+            assert len(interrupted_spans) == int(checkpoint != "after_acceptance")
+            if checkpoint == "first_artifact":
+                run.append_event(
+                    "tool_progress",
+                    {"stage": "started", "span_id": "other", "tool_name": "another_tool"},
+                )
+            recovered = asyncio.run(retry())
+            if checkpoint == "first_artifact":
+                assert run.pending_tool_invocations() == ("another_tool (other)",)
+                with pytest.raises(InvalidTransitionError, match="in flight"):
+                    run.complete()
+                run.abandon_tool_invocation(
+                    "other", reason="test supervisor confirmed interruption"
+                )
+            assert run.pending_tool_invocations() == ()
+            if paused:
+                memory = run.refresh().working_set
+                assert memory["current"]["selection"] != recovered["data"]["selection_ref"]
+                artifacts = set(run.run.artifacts)
+                run.complete()
+                response, err = child.communicate(b"resume\n", timeout=60)
+                assert child.returncode == 0, err.decode()
+                stale = json.loads(response)
+                assert stale["metrics"]["cached"] and stale["data"] == recovered["data"], stale
+                assert run.refresh().working_set == memory
+                assert set(run.run.artifacts) == artifacts
+        finally:
+            if child.poll() is None:
+                child.kill()
     assert recovered["metrics"]["cached"] == (checkpoint == "after_acceptance")
     selection_id = recovered["data"]["selection_ref"].split("/")[-1]
     assert selection_id in recovered["artifact_ids"]
@@ -145,4 +220,8 @@ asyncio.run(build_tool(spec, ExplorerFacade(), ctx)(**json.loads(args)))
         for e in run.events
         if e.payload.get("stage") == "result_accepted" and e.payload.get("operation_receipt")
     ]
-    assert len(receipts) == 1 and recovered["data"]["counts"]["assay_observations"] == 3
+    assert len(receipts) == (2 if paused else 1)
+    assert recovered["data"]["counts"]["assay_observations"] == 3
+    assert run.pending_tool_invocations() == ()
+    if not paused:
+        run.complete()

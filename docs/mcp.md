@@ -423,10 +423,13 @@ task scope returns the original result after a server restart. The server
 verifies the saved response and its scientific inputs and outputs before replay.
 The active selection stays where the most recent accepted operation put it.
 Changing the arguments under an existing key yields `invalid_input`.
-If the original server dies before acceptance, a retry can finish the operation
-and record its result. The interrupted span can still block workflow transitions.
-After confirming that its worker has stopped, a supervisor can reconcile that
-span with `workflow_abandon_tool_invocation` as described above.
+If the original process dies before acceptance, retry from the same scope with
+the same key and arguments. Once that retry is accepted, the ledger can close
+the interrupted invocation when all its registered outputs belong to the
+accepted response and the invocation performed no other work. A suspended
+worker that resumes later receives the verified result and cannot change the
+active selection. Other pending invocations, including spans with child work
+or additional outputs, still use supervisor recovery as described above.
 
 Other idempotent tools coalesce matching concurrent calls and cache successful
 results for the lifetime of the server process. Async tools and subprocess workers may declare

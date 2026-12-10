@@ -106,6 +106,9 @@ class ExplorerStore:
                 if not _is_pending_tool_span(
                     self.run.events, registration.span_id, authoritative_run=run
                 ):
+                    from cs_copilot.workflows.receipt_recovery import fence_superseded_span
+
+                    fence_superseded_span(run, self.run.events, registration.span_id)
                     raise ValueError("Explorer execution span is no longer active in this run")
                 provenance.update(registration="automatic", invocation_span_id=registration.span_id)
             for parent in parents:

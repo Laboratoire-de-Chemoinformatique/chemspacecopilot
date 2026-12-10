@@ -40,6 +40,7 @@ from cs_copilot.storage import (
     validate_identifier,
 )
 
+from .receipt_recovery import fence_superseded_span, superseding_receipts
 from .working_set import (
     apply_working_set_update,
     artifact_id_for_ref,
@@ -2726,6 +2727,8 @@ def _pending_tool_invocations(
             "result_accepted",
         }:
             pending.pop(key, None)
+    for span_id in superseding_receipts(authoritative_run, events, pending):
+        pending.pop(span_id)
     return sorted(f"{tool_name} ({span_id})" for span_id, tool_name in pending.items())
 
 
@@ -2766,7 +2769,7 @@ def _is_pending_tool_span(
             "result_accepted",
         }:
             pending = False
-    return pending
+    return pending and span_id not in superseding_receipts(authoritative_run, events, {span_id})
 
 
 def _authorize_artifact_registration(
@@ -2777,6 +2780,12 @@ def _authorize_artifact_registration(
     active_task_id: str | None,
 ) -> None:
     """Keep artifact publication attributable while domain calls are in flight."""
+
+    # A losing process may have passed its first span check before another
+    # process accepted the operation. Fence the actual registration commit.
+    registration_span = record.provenance.get("invocation_span_id")
+    if record.provenance.get("registration") == "automatic" and registration_span:
+        fence_superseded_span(run, events, registration_span)
 
     pending = _pending_tool_invocations(
         events,

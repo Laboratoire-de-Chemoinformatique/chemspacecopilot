@@ -187,3 +187,93 @@ def test_receipt_is_scoped_to_its_run(mapped):
     assert denied["status"] == "error" and not denied["metrics"]["cached"]
     other.refresh()
     assert not any(e.payload.get("stage") == "result_accepted" for e in other.events)
+
+
+def test_only_independently_proven_leaf_spans_are_superseded(mapped):
+    from dataclasses import replace
+
+    from cs_copilot.workflows.receipt_recovery import superseding_receipts
+    from cs_copilot.workflows.runtime import _is_pending_tool_span, _pending_tool_invocations
+
+    run, map_ref = mapped
+    args = {"map_ref": map_ref, "nodes": ["N7"], "idempotency_key": "scope"}
+    assert _select(_context(run), args)["status"] == "success"
+    assert (
+        _select(_context(run), {**args, "idempotency_key": "another", "nodes": ["N3"]})["status"]
+        == "success"
+    )
+    state = run.refresh()
+    accepted = next(e for e in run.events if e.payload.get("stage") == "result_accepted")
+    started = next(e for e in run.events if e.payload.get("span_id") == accepted.payload["span_id"])
+    receipt = started.payload["operation_receipt"]
+
+    # Rebuild a ledger prefix with independent interrupted reservations preceding
+    # the real winner. Only the matching leaf span may stop blocking transitions.
+    def start(span_id, **fields):
+        return replace(started, payload={**started.payload, "span_id": span_id, **fields})
+
+    variants = [
+        start("recoverable"),
+        start("different-key", operation_receipt={**receipt, "operation_id": "f" * 64}),
+        start("different-digest", operation_receipt={**receipt, "request_digest": "f" * 64}),
+        start("different-task", task_id="other"),
+        start("different-attempt", task_attempt=42),
+        start("different-handoff", handoff_id="another"),
+        start("different-session", session_id="different"),
+        start("different-run", run_id="different"),
+        start("different-tool", tool_name="explorer_open_map"),
+        start("unkeyed", operation_receipt=None),
+        start("delegates", delegates_execution=True),
+        start("nonleaf"),
+        start("child", parent_span_id="nonleaf", tool_name="unrelated", operation_receipt=None),
+        start("reused"),
+        start("reused", tool_name="another_owner", operation_receipt=None),
+        start("extra-output"),
+    ]
+    # Simulate an interruption with an additional registered artifact outside
+    # the winner's response lineage. Its operator still has to reconcile it.
+    record = state.artifacts[map_ref.rsplit("/", 1)[1]]
+    extra = replace(
+        record,
+        artifact_id="extra",
+        producer_tool=started.payload["tool_name"],
+        provenance={
+            **record.provenance,
+            "invocation_span_id": "extra-output",
+            "registration": "automatic",
+        },
+    )
+    state = replace(state, artifacts={**state.artifacts, "extra": extra})
+    events = [*variants, *run.events]
+    spans = {e.payload["span_id"] for e in variants}
+    match = superseding_receipts(state, events, spans)
+    assert match == {"recoverable": accepted.payload["operation_receipt"]}
+    assert {
+        s for s in spans if _is_pending_tool_span(events, s, authoritative_run=state)
+    } == spans - {"recoverable"}
+    pending = _pending_tool_invocations(events, authoritative_run=state)
+    assert len(pending) == len(spans) - 1
+    # A receipt without its winner's reservation or response artifact proves nothing.
+    assert not superseding_receipts(state, [e for e in events if e is not started], spans)
+    damaged = replace(
+        accepted,
+        payload={
+            **accepted.payload,
+            "operation_receipt": {**accepted.payload["operation_receipt"], "response_ref": map_ref},
+        },
+    )
+    assert not superseding_receipts(state, [damaged if e is accepted else e for e in events], spans)
+    # A valid response from the same tool and run still has to belong to this reservation.
+    other = next(
+        e.payload["operation_receipt"]["response_ref"]
+        for e in run.events
+        if e.payload.get("stage") == "result_accepted" and e is not accepted
+    )
+    foreign = replace(
+        accepted,
+        payload={
+            **accepted.payload,
+            "operation_receipt": {**accepted.payload["operation_receipt"], "response_ref": other},
+        },
+    )
+    assert not superseding_receipts(state, [foreign if e is accepted else e for e in events], spans)

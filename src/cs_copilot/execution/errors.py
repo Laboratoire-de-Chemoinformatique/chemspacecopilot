@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, Mapping
 
 
 class ToolErrorCode(str, Enum):
@@ -40,6 +40,14 @@ class NormalizedToolError:
             "message": self.message,
             "retryable": self.retryable,
         }
+
+
+class AcceptedReceipt(Exception):
+    """Raised by the ledger precondition when another invocation already committed."""
+
+    def __init__(self, receipt: Mapping[str, Any]):
+        super().__init__("Operation already accepted")
+        self.receipt = receipt
 
 
 class ToolExecutionError(RuntimeError):

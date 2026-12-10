@@ -17,15 +17,7 @@ if TYPE_CHECKING:
 
     from .kernel import AcceptedResult, ToolInvocation
 
-from .errors import ToolErrorCode, ToolExecutionError
-
-
-class AcceptedReceipt(Exception):
-    """Raised by the ledger precondition when another invocation already committed."""
-
-    def __init__(self, receipt: Mapping[str, Any]):
-        super().__init__("Operation already accepted")
-        self.receipt = receipt
+from .errors import AcceptedReceipt, ToolErrorCode, ToolExecutionError
 
 
 @dataclass(frozen=True)
