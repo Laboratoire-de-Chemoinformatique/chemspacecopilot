@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from dataclasses import dataclass, field
 from html import escape
 
@@ -116,6 +117,38 @@ def _intervals(edges: list) -> list[str]:
     ]
 
 
+def _dense_map(grid, counts, method, detail_nodes, targets):
+    from .figure import map_png
+
+    raster = base64.b64encode(map_png(grid, counts, method)).decode("ascii")
+    # The image covers every cell. A compact lookup keeps every exact count accessible
+    # without generating thousands of focusable controls and tables in a printed view.
+    lookup = [
+        [node, counts[node], x + 1, y + 1]
+        for y, row in enumerate(grid)
+        for x, node in enumerate(row)
+    ]
+    encoded = _text(json.dumps(lookup, separators=(",", ":")))
+    links = " ".join(
+        f'<a class="overview" href="#{targets[node]}" data-view="{targets[node]}">{_text(node)}</a>'
+        for node in detail_nodes
+    )
+    short_list = (
+        f'<p>Source previews for the most populated cells</p><div class="node-links">{links}</div>'
+        if links
+        else ""
+    )
+    return (
+        f'<img class="fitted-heatmap" alt="Fitted GTM grid of distinct source compound counts" '
+        f'src="data:image/png;base64,{raster}">'
+        f'<div id="node-lookup" data-counts="{encoded}">'
+        '<label for="lookup-id">Find a node by ID</label> '
+        '<input id="lookup-id" type="text" size="12" autocomplete="off"> '
+        '<button id="lookup-button" type="button">Inspect cell</button>'
+        '<p id="lookup-result" role="status"></p></div>' + short_list
+    )
+
+
 def render_view(
     map_doc: dict,
     rows: list[dict],
@@ -153,7 +186,12 @@ def render_view(
             overview.add_observation(row)
     method = map_doc["method"]
     reference = method["name"] == "illustrative-reference/v1"
-    map_title = "Illustrative reference map" if reference else "Chemical-space map"
+    fitted = method["name"] == "fitted-gtm/v1"
+    map_title = (
+        "Fitted GTM map"
+        if fitted
+        else ("Illustrative reference map" if reference else "Chemical-space map")
+    )
     overview_title = "Saved selection" if selected_keys is not None else "Mapped records"
     maximum = max((len(p.ids) for p in previews.values()), default=0)
     targets = {node: f"node-{i}" for i, node in enumerate(nodes)}
@@ -161,19 +199,35 @@ def render_view(
     ylabels = _intervals(method["y_edges"]) if "y_edges" in method else list(range(len(grid)))
     if len(xlabels) != len(grid[0]) or len(ylabels) != len(grid):
         raise ValueError("Axis intervals must match map dimensions")
-    cells = []
-    for y in reversed(range(len(grid))):  # Match the lower-left origin of the PNG.
-        cells.append(f'<span class="tick">{_text(ylabels[y])}</span>')
-        for node in grid[y]:
-            count = len(previews[node].ids)
-            shade = (4 * count + maximum - 1) // maximum if maximum else 0
-            cells.append(
-                f'<a class="cell shade-{shade}" href="#{targets[node]}" data-view="{targets[node]}" '
-                f'aria-label="{_text(node)}, {_quantity(count, "distinct compound")}">'
-                f"<b>{_text(node)}</b><span>{count}</span></a>"
-            )
-    cells.append("<span></span>")
-    cells.extend(f'<span class="tick">{_text(v)}</span>' for v in xlabels)
+    dense = fitted and max(len(grid), len(grid[0])) > 8
+    counts = {node: len(previews[node].ids) for node in nodes}
+    detail_nodes = nodes
+    if dense:
+        occupied = (node for node in nodes if counts[node])
+        detail_nodes = sorted(occupied, key=lambda node: -counts[node])[:_PREVIEW_LIMIT]
+        map_controls = _dense_map(grid, counts, method, detail_nodes, targets)
+    else:
+        cells = []
+        if fitted:
+            xlabels = range(1, len(grid[0]) + 1)
+            ylabels = range(1, len(grid) + 1)
+        for y in reversed(range(len(grid))):  # Match the lower-left origin of the PNG.
+            cells.append(f'<span class="tick">{_text(ylabels[y])}</span>')
+            for node in grid[y]:
+                count = len(previews[node].ids)
+                shade = (4 * count + maximum - 1) // maximum if maximum else 0
+                cells.append(
+                    f'<a class="cell shade-{shade}" href="#{targets[node]}" data-view="{targets[node]}" '
+                    f'aria-label="{_text(node)}, {_quantity(count, "distinct compound")}">'
+                    f"<b>{_text(node)}</b><span>{count}</span></a>"
+                )
+        cells.append("<span></span>")
+        cells.extend(f'<span class="tick">{_text(v)}</span>' for v in xlabels)
+        map_controls = (
+            f'<div class="axes"><span>Y · {_text(method.get("y", "Grid row"))}</span>'
+            f'<div class="grid" style="--cols:{len(grid[0])}">{"".join(cells)}</div>'
+            f'<span>X · {_text(method.get("x", "Grid column"))}</span></div>'
+        )
     evidence = [("Method", method["name"]), ("Map status", "Rendered from stored assignments")]
     for key, label in (
         ("run_id", "Run"),
@@ -182,34 +236,55 @@ def render_view(
         ("selection_ref", "Selection"),
         ("snapshot_sha256", "Source SHA-256"),
         ("excluded_records", "Source records excluded"),
+        ("projection_ref", "Fitted projection"),
+        ("model_ref", "Fitted model"),
+        ("model_sha256", "Model SHA-256"),
     ):
         if key in map_doc:
             evidence.append((label, map_doc[key]))
+    if fitted:
+        evidence.extend(
+            [
+                ("Descriptor", method["descriptor_type"]),
+                ("ChemographyKit", method["chemographykit_version"]),
+            ]
+        )
     if method.get("rdkit_version"):
         evidence.append(("RDKit", method["rdkit_version"]))
     evidence_rows = "".join(f"<dt>{_text(k)}</dt><dd>{_text(v)}</dd>" for k, v in evidence)
     description = method.get("description") or method.get("boundary") or ""
+    if fitted:
+        description = "Compounds are assigned to their highest-responsibility node. Exact ties use the lowest numeric node ID."
     caption = (
         "Cell counts reflect distinct compound IDs in the saved selection."
         if selected_keys is not None
         else "Cell counts reflect distinct mapped compound IDs."
     )
+    caption += (
+        " The heatmap covers every node. Use its ID to look up any count. "
+        "Use Explorer inspect for source rows outside the offline previews."
+        if dense
+        else " Select a cell to inspect its records."
+    )
+    if fitted:
+        caption += " Counts use hard assignments. Weighted GTM density is a separate measure."
     derived = map_doc.get("derived_observations", {})
     panels = [_panel("overview", overview_title, overview, derived)]
-    panels.extend(_panel(targets[node], f"Node {node}", previews[node], derived) for node in nodes)
+    panels.extend(
+        _panel(targets[node], f"Node {node}", previews[node], derived) for node in detail_nodes
+    )
     script_hash = base64.b64encode(hashlib.sha256(_SCRIPT.encode("utf-8")).digest()).decode("ascii")
+    image_policy = "img-src data:; " if dense else ""
     markup = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{script_hash}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; {image_policy}script-src 'sha256-{script_hash}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>{map_title} · ChemSpace Explorer</title><style>{_STYLE}</style></head><body>
 <header><div class="wrap">ChemSpace Copilot <span>/ Explorer</span></div></header>
 <main class="wrap"><h1>{map_title}</h1><p class="description">{_text(description)}</p>
 <div class="workspace"><section class="map card" aria-label="Compound map"><div class="toolbar"><h2>Compound map</h2>
 <a class="overview" href="#overview" data-view="overview">{overview_title}</a></div>
-<div class="axes"><span>Y · {_text(method.get("y", "Grid row"))}</span>
-<div class="grid" style="--cols:{len(grid[0])}">{"".join(cells)}</div>
-<span>X · {_text(method.get("x", "Grid column"))}</span></div>
-<p class="legend">{caption} Select a cell to inspect its records.</p></section>
+{map_controls}
+<p class="legend">{caption}</p></section>
 <aside class="card evidence"><h2>Evidence</h2><dl>{evidence_rows}</dl></aside>
 <div class="card populations" aria-label="Map selection records">
 <div id="announcement" role="status"></div>{"".join(panels)}</div></div></main>
@@ -221,7 +296,21 @@ _SCRIPT = """(() => {
   const links = Array.from(document.querySelectorAll('[data-view]'));
   const cells = Array.from(document.querySelectorAll('.cell'));
   const sections = Array.from(document.querySelectorAll('.records'));
-  const columns = Number(document.querySelector('.grid').style.getPropertyValue('--cols'));
+  const columns = Number(document.querySelector('.grid')?.style.getPropertyValue('--cols'));
+  const lookup = document.getElementById('node-lookup');
+  if (lookup) {
+    const counts = new Map(JSON.parse(lookup.dataset.counts).map(([node, n, x, y]) => [node, {n, x, y}]));
+    const input = document.getElementById('lookup-id');
+    const report = document.getElementById('lookup-result');
+    function inspect() {
+      const node = input.value.trim();
+      const cell = counts.get(node);
+      report.textContent = cell ? node + ' (' + cell.x + ', ' + cell.y + '): ' + cell.n +
+        ' distinct compound' + (cell.n === 1 ? '' : 's') + '.' : 'No such node on this map.';
+    }
+    document.getElementById('lookup-button').addEventListener('click', inspect);
+    input.addEventListener('keydown', event => { if (event.key === 'Enter') inspect(); });
+  }
   function activate(id) {
     const view = sections.find(section => section.id === id) || sections[0];
     for (const section of sections) section.hidden = section !== view;
@@ -257,6 +346,8 @@ main.wrap{padding-top:clamp(20px,4vh,42px);padding-bottom:32px}h1,h2,p,dl,dd{mar
 h2{font-size:clamp(20px,2vw,26px);letter-spacing:-.035em}.description,.counts,.legend,.axes>span,.empty{color:#506358;font-size:14px;line-height:1.45}
 .description{margin:8px 0 20px}.workspace{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(225px,1fr);grid-template-areas:"map facts" "rows facts";align-items:start;gap:14px}
 .card{background:#fff;border:1px solid #d1ddd2;border-radius:12px;padding:clamp(15px,2.2vw,26px);min-width:0}
+.fitted-heatmap{display:block;max-width:100%;height:auto;margin:auto}.node-links{display:flex;flex-wrap:wrap;gap:.4em;margin:.6em 0}
+#node-lookup{margin:.75em 0}#node-lookup button,#node-lookup input{font:inherit;padding:.25em .5em}#lookup-result{font-variant-numeric:tabular-nums}
 .map{grid-area:map}.evidence{grid-area:facts}.populations{grid-area:rows}
 .toolbar,.cell{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .overview{border:1px solid #a6bbab;padding:5px 9px;border-radius:5px;color:#1e5946;font-size:13px}

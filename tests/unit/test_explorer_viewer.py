@@ -154,3 +154,49 @@ def test_offline_keyboard_drilldown(reference):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not requests and not errors
         browser.close()
+
+
+@pytest.mark.parametrize("side", [2, 32])
+def test_fitted_view_keeps_native_node_coordinates_and_source_counts(reference, side):
+    import base64
+
+    from cs_copilot.explorer.figure import map_png
+
+    original, rows, assays = reference
+    # Native node IDs increase along y first, whereas grid rows render bottom to top.
+    grid = [[f"N{x * side + y + 1}" for x in range(side)] for y in range(side)]
+    method = {
+        "name": "fitted-gtm/v1",
+        "x": "GTM grid x",
+        "y": "GTM grid y",
+        "descriptor_type": "morgan",
+        "chemographykit_version": "0.2.0",
+    }
+    points = [dict(p, node=grid[i][0]) for i, p in enumerate(original["points"][:2])]
+    source = dict(
+        original,
+        grid=grid,
+        method=method,
+        points=points,
+        projection_ref="projection-123",
+        model_sha256="a" * 64,
+        model_ref="model-123",
+    )
+    doc = html.fromstring(render_view(source, rows, assays, selected_keys={("B", "B1")}).decode())
+    assert doc.xpath("string(//h1)") == "Fitted GTM map"
+    assert all(s in doc.text_content() for s in ("projection-123", "model-123", "a" * 64, "r03"))
+    assert "r01" not in doc.text_content()
+    counts = {node: int(node == "N2") for line in grid for node in line}
+    png = map_png(grid, counts, method)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    if side == 2:
+        # Top row is N2, N4 at y=2; N1/N3 form the lower row.
+        assert doc.xpath("//a[contains(@class,'cell')]/b/text()") == ["N2", "N4", "N1", "N3"]
+        assert doc.xpath("//a[@aria-label='N2, 1 distinct compound']")
+    else:
+        encoded = doc.xpath("//img[@class='fitted-heatmap']/@src")[0]
+        assert base64.b64decode(encoded.split(",", 1)[1]) == png
+        lookup = json.loads(doc.get_element_by_id("node-lookup").get("data-counts"))
+        assert len(lookup) == side * side and ["N2", 1, 1, 2] in lookup
+        assert lookup[-1] == [f"N{side * side}", 0, side, side]
+        assert len(doc.xpath("//section[@class='records']")) == 2
