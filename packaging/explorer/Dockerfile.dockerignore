@@ -1,0 +1,8 @@
+**
+!packaging/explorer/**
+!src/cs_copilot/**
+!workflow_catalog/**
+**/__pycache__/
+**/*.pyc
+**/dist/
+**/.venv/

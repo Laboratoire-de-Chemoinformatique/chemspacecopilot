@@ -15,9 +15,35 @@ This opens the bundled map. Run `chemspace-explorer doctor` for installation dia
 
 The examples below use the full application's `cscopilot explorer` command. For the standalone install use `chemspace-explorer` in its place. For example, `chemspace-explorer save --map "$map_ref" --node N7 --name "Stereo pair"` saves the same selection as the full application.
 
+## Run the standalone Explorer with Docker
+
+From the repository root, build the CPU image and import the example. Docker downloads the Python base image and package wheels during the build. The commands run offline afterward. A named volume keeps the workspace when each container exits.
+
+```sh
+docker build -f packaging/explorer/Dockerfile -t chemspace-explorer:local .
+docker run --rm --network none -v chemspace-explorer-work:/work chemspace-explorer:local import --reference
+```
+
+Paste the returned `dataset_ref` in the first command below. Open the resulting `map.html` in your browser. Run the other Explorer commands with the same volume to save and reopen selections.
+
+```sh
+docker run --rm --network none -v chemspace-explorer-work:/work chemspace-explorer:local map --dataset 'PASTE_DATASET_REF' --html map.html
+docker run --rm --network none -v chemspace-explorer-work:/work --entrypoint cat chemspace-explorer:local /work/map.html > map.html
+```
+
+To import local files, also mount their directory with `--mount "type=bind,src=$PWD,dst=/inputs,readonly"` and use paths such as `/inputs/registry.csv`. The image runs as user `explorer` (UID 10001). To use an organizational HTTPS proxy, pass `--secret id=pip_ca,src=/path/to/combined-ca-bundle.pem` to the build. Docker mounts the CA bundle only while pip downloads packages.
+
 ## Preview the example
 
 Use `cscopilot demo --node N7` to preview the bundled chemical-space map. To save a selection and take its original records into another tool, use the Explorer commands below. They work offline with the local storage backend and require no model credentials.
+
+## Save the demo as HTML
+
+```sh
+chemspace-explorer demo --html selection.html --workspace ./lab
+```
+
+Open the printed HTML path in a browser to inspect node N7, its two compounds and three observations. The command also prints the absolute workspace, session ID, run ID and saved selection reference for use in another client. Choose `--node N3` to save a different region, or add `--json` for the references, population counts and original rows. The full application accepts the same options with `cscopilot demo`. Each invocation creates a local run and requires a new output filename. To reopen one, use `chemspace-explorer get --workspace ./lab --session-id SESSION --selection SELECTION_REF` with the printed identifiers. Set `USE_S3=false` when reopening in a shell configured for remote storage.
 
 ## Save a selection
 

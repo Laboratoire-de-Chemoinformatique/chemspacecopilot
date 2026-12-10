@@ -26,3 +26,10 @@ jobs:
           explorer-venv/bin/python -m pip install explorer-dist/*.whl
           explorer-venv/bin/python -m pip check
           explorer-venv/bin/python -I "$GITHUB_WORKSPACE/packaging/explorer/smoke_install.py" --command "$RUNNER_TEMP/explorer-venv/bin/chemspace-explorer"
+      - name: Build and exercise the offline CPU container
+        if: runner.os == 'Linux'
+        run: |
+          docker build -f packaging/explorer/Dockerfile -t chemspace-explorer:check .
+          docker run --rm --network none chemspace-explorer:check doctor
+          docker run --rm --network none --entrypoint python chemspace-explorer:check -c 'import os; assert os.getuid() != 0'
+          docker run --rm --network none -i --entrypoint python chemspace-explorer:check -I - < packaging/explorer/smoke_install.py
