@@ -98,5 +98,12 @@ dataset readers also reopened the generated SDF and assay CSV. The two
 structures retained their opposite stereochemistry and custom SD properties.
 The three observations retained their original IDs, values, qualifiers and units.
 
-The same three host checks passed against the released 0.5.3 wheel. The compatibility workflow checks both that pinned source revision and the current `main` of AxelRolov/MedChAImist, logging the exact revision used by each job. The regression suite invokes the native backend functions. An interactive
-chat or browser session with a configured model is a separate test.
+The same three host checks passed against the released 0.5.3 wheel. The compatibility workflow checks both that pinned source revision and the current `main` of AxelRolov/MedChAImist, logging the exact revision used by each job.
+
+The headless Chromium check opens the released workbench, verifies the nine plotted cells, structure and assay rows, and membership checksum, then repeats after a server restart. A new profile normally requires model discovery to enter the workbench. The test supplies a loopback model catalog and verifies that it receives only discovery requests. Activate the full ChemSpace MCP environment, install Chromium and run the following from the checkout. The screenshot path is optional.
+
+```sh
+MEDCHAIMIST_UI_PYTHON=/path/to/installed/medchaimist/python \
+  CHEMSPACE_BROWSER_SCREENSHOT="$PWD/medchaimist.png" \
+  uv run --no-sync --with playwright --with pytest python -m pytest -q tests/integration/test_medchaimist_browser.py
+```
