@@ -2,6 +2,17 @@
 
 MedChAImist can inspect a saved ChemSpace selection through its native MCP tool loader. The selection stays in the local ChemSpace workspace. MedChAImist receives source compound and batch IDs, original isomeric SMILES, and individual assay observations. The integration was tested against the backend for MedChAImist 0.5.3 at commit `d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3`. [Tested upstream source](https://github.com/AxelRolov/MedChAImist/tree/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3) · [Native MCP loader](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/client.py)
 
+## Install the matching host
+
+The `v0.5.3` release tag and the checked `main` branch both point to `d0ac9eee`. For a new MedChAImist installation, download the wheel from the AxelRolov repository and install its MCP extra.
+
+```sh
+gh release download v0.5.3 --repo AxelRolov/MedChAImist --pattern 'medchaimist-0.5.3-py3-none-any.whl'
+uv tool install './medchaimist-0.5.3-py3-none-any.whl[mcp]'
+```
+
+The released wheel’s SHA-256 is `5262f9654de65a16f6c81af8057a54a9c0e2c574ae7207671f9086b7a4b21cea`. [MedChAImist 0.5.3 release](https://github.com/AxelRolov/MedChAImist/releases/tag/v0.5.3)
+
 ## Connect an existing selection
 
 Use a ChemSpace installation with its MCP extra and a MedChAImist installation with its MCP extra. The two applications can use separate Python environments. Use the workspace path, session ID, run ID and `selection_ref` from the local ChemSpace run. For a first example, import the bundled registry, map it and save node N7. Substitute the references printed by each command.
@@ -26,6 +37,17 @@ python examples/medchaimist/selection.py config \
 Add the printed `chemspace-explorer` entry to MedChAImist’s existing `mcp_servers.json` under its XDG data directory (usually `~/.local/share/medchaimist/`), or supply the printed JSON object as `MCP_SERVERS_JSON` to the MedChAImist process. The example pins the local workspace, session and run and selects the three read-only Explorer tools. The MedChAImist backend must be able to execute ChemSpace and read that same workspace. [MedChAImist configuration format](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/config.py)
 
 Start MedChAImist with this configuration. In **Settings → MCP servers**, check that `chemspace-explorer` connects. In Plan-Execute, ask “Use explorer_get_selection on SELECTION_REF and list each compound’s original isomeric SMILES, batch ID and the reported qualifier for each observation.” The pinned host code also accepts `agents: ["chemist"]` for its chemist specialist. [Host tool assignment](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/registry.py#L642-L658)
+
+## View the saved region
+
+MedChAImist 0.5.3 exposes the content of the Explorer MCP response as text. To see precisely the map underlying that response, use the selection reference from the same run to save a portable, offline view. Open `selection.html` in a browser. Its map, batch IDs and assay table refer to the saved selection.
+
+```sh
+cscopilot explorer get --workspace "$CHEMSPACE_WORKSPACE" --session-id lab \
+  --run-id RUN_ID --selection SELECTION_REF --html selection.html
+```
+
+MedChAImist also has a native scatter renderer. A future inline view can use that renderer with the saved Explorer coordinates and selection membership. The current handoff delivers the map as HTML and the observations through MCP. [Host MCP response adapter](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/adapter.py#L62-L90) · [Host scatter renderer](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/frontend/src/components/artifacts/Plot.tsx#L89-L131)
 
 ## Verify the handoff without a model
 
@@ -64,5 +86,6 @@ dataset readers also reopened the generated SDF and assay CSV. The two
 structures retained their opposite stereochemistry and custom SD properties.
 The three observations retained their original IDs, values, qualifiers and units.
 
-The regression suite invokes those native backend functions. An interactive
+The same three host checks passed against the released 0.5.3 wheel. The regression
+suite invokes those native backend functions. An interactive
 chat or browser session with a configured model is a separate test.
