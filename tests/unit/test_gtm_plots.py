@@ -758,6 +758,40 @@ def test_get_activity_column_requires_units_for_raw_potency():
         gtm_operations.get_activity_column(df)
 
 
+def test_raw_threshold_labels_use_only_exact_observations():
+    table = pd.DataFrame(
+        {
+            "molecule_chembl_id": ["same"] * 5 + ["other"],
+            "standard_type": ["Inhibition"] * 6,
+            "standard_value": [20, 20, 80, 80, 90, 90],
+            "standard_units": ["%", "%", "%", "%", "%", "nM"],
+            "standard_relation": ["=", "<", ">", "~", None, "="],
+        }
+    )
+    labels = gtm_operations.classify_activity_data(table)
+    assert labels is not None
+    assert labels.index.equals(table.index)
+    assert labels.dropna().to_dict() == {0: "inactive"}
+
+
+def test_bound_only_landscape_reports_missing_exact_data(monkeypatch):
+    table = pd.DataFrame(
+        {
+            "standard_type": ["IC50"],
+            "standard_units": ["nM"],
+            "standard_value": [10],
+            "standard_relation": ["<"],
+        }
+    )
+    monkeypatch.setattr(
+        gtm_operations,
+        "data_load_and_prep",
+        lambda *args, **kwargs: (None, table, None, np.ones((1, 2))),
+    )
+    with pytest.raises(ValueError, match="No valid activity data"):
+        gtm_operations.preprocess_gtm_activity_data("data.csv", "model.pkl.gz")
+
+
 def test_create_activity_landscapes_defaults_to_altair(monkeypatch):
     """Without a renderer arg, create_activity_landscapes_tool uses the Altair path."""
 

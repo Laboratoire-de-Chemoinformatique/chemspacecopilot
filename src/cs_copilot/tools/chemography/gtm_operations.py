@@ -2182,6 +2182,14 @@ def _parse_activity_comment(activity_comment: str) -> str | None:
     return "active"
 
 
+def _exact_activity_mask(df: pd.DataFrame) -> pd.Series:
+    """An absent qualifier column denotes a legacy scalar input; a blank field is unknown."""
+    for column in ("standard_relation", "relation", "operator", "activity_relation"):
+        if column in df:
+            return df[column].astype("string").str.strip().eq("=").fillna(False)
+    return pd.Series(True, index=df.index)
+
+
 def classify_activity_data(
     df: pd.DataFrame,
     target_column: str | None = None,
@@ -2231,8 +2239,11 @@ def classify_activity_data(
         )
         return None
 
-    # Create a copy to avoid modifying original
-    df_work = df.copy()
+    # Bounds cannot be classified by treating their boundary as the measured value.
+    # Filter before threshold selection and before molecule-label propagation.
+    df_work = df.loc[_exact_activity_mask(df)].copy()
+    if df_work.empty:
+        return None
 
     # Convert standard_value to numeric
     df_work["standard_value"] = pd.to_numeric(df_work["standard_value"], errors="coerce")
@@ -2247,7 +2258,10 @@ def classify_activity_data(
     labels = pd.Series([None] * len(df_work), index=df_work.index, dtype=object)
 
     # Process inhibition percentage data
-    inh_mask = df_work["standard_type"].str.contains("inhibition", case=False, na=False)
+    percent_units = df_work["standard_units"].astype("string").str.strip().str.lower()
+    inh_mask = df_work["standard_type"].str.contains("inhibition", case=False, na=False) & (
+        percent_units.isin(["%", "percent", "percentage"])
+    )
     if inh_mask.any():
         inh_values = pd.to_numeric(df_work.loc[inh_mask, "standard_value"], errors="coerce")
         # Inhibition % <= 50% → inactive
@@ -2344,7 +2358,7 @@ def classify_activity_data(
         f"{n_active} active, {n_inactive} inactive"
     )
 
-    return final_labels
+    return final_labels.reindex(df.index)
 
 
 def get_activity_column(
@@ -2516,9 +2530,18 @@ def preprocess_gtm_activity_data(
             activity_mapping.activity_column,
         )
 
-    # Determine which landscapes to create
-    create_regression = regression_column is not None
-    create_classification = classification_column is not None
+    # Keep quantitative bounds out of threshold-derived and mixed raw/comment
+    # landscapes. Rows with only explicitly qualitative observations remain usable.
+    if classification_column is not None and "standard_value" in df:
+        has_measurement = df["standard_value"].notna()
+        classification_column = classification_column.where(
+            ~has_measurement | _exact_activity_mask(df)
+        )
+
+    create_regression = regression_column is not None and regression_column.notna().any()
+    create_classification = (
+        classification_column is not None and classification_column.notna().any()
+    )
 
     if not create_regression and not create_classification:
         details = f"{activity_detection_error} " if activity_detection_error else ""

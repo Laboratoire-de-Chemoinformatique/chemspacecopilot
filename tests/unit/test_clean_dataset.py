@@ -3,6 +3,7 @@
 """Tests for clean molecular dataset artifact preparation."""
 
 import pandas as pd
+import pytest
 
 from cs_copilot.storage import S3
 from cs_copilot.storage import client as storage_client
@@ -49,8 +50,10 @@ def test_prepare_clean_dataset_merges_stereo_duplicates_and_writes_artifacts(
         assert "/01_chemical_space/standardization/" in result.standardization_report_path
 
         merged = clean.loc[clean["compound_ids"] == "cmp_a|cmp_b"].iloc[0]
-        assert merged["activity_final"] == 7.5
-        assert merged["activity_n"] == 2
+        assert pd.isna(merged["activity_final"])
+        assert merged["activity_summary_status"] == "multiple_measurement_contexts"
+        assert merged["activity_exact_n"] == 2
+        assert merged["activity_n"] == 0
         assert merged["assay_chembl_ids"] == "assay_1|assay_2"
 
         clean_from_disk = pd.read_csv(result.clean_dataset_path)
@@ -68,3 +71,52 @@ def test_prepare_clean_dataset_merges_stereo_duplicates_and_writes_artifacts(
         assert "Descriptor Parquet" in report
     finally:
         S3.set_session_prefix(old_prefix)
+
+
+def test_prepare_clean_dataset_exports_qualified_observations_and_comparable_counts(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(storage_client, "LOCAL_STORAGE_ROOT", tmp_path)
+    df = pd.DataFrame(
+        {
+            "smiles": ["CCO"] * 6 + ["CCC"] * 2,
+            "compound_id": ["ID-A"] * 6 + ["ID-C"] * 2,
+            "batch_id": ["one"] * 8,
+            "assay_id": ["experiment"] * 8,
+            "endpoint": ["IC50"] * 7 + ["Ki"],
+            "observation_id": [f"obs-{i}" for i in range(8)],
+            "value": [10, 0.1, 10, 40, 10, 30, 10, 10],
+            "unit": ["nM", "µM", "nM", "nM", None, "nM", "nM", "nM"],
+            "relation": ["=", "=", "<", ">=", "=", "~", "=", "="],
+        }
+    )
+    with S3.scoped_session_prefix("unit-observations"):
+        result = prepare_clean_dataset(df, source_name="qualified")
+    clean = result.clean_df.set_index("compound_ids")
+    a = clean.loc["ID-A"]
+    assert a["activity_final"] == pytest.approx(7.5)
+    assert a["activity_n"] == 2
+    assert [a[f"activity_{s}_n"] for s in ("exact", "censored", "missing", "excluded")] == [
+        2,
+        2,
+        1,
+        1,
+    ]
+    assert clean.loc["ID-C", "activity_summary_status"] == "multiple_measurement_contexts"
+    assert pd.isna(clean.loc["ID-C", "activity_final"])
+    contributing = pd.read_csv(next(tmp_path.rglob("*_contributing.csv"))).set_index(
+        "observation_id"
+    )
+    bound = contributing.loc["obs-2"]
+    assert bound["relation"] == "<"
+    assert bound["value"] == 10
+    assert bound["unit"] == "nM"
+    assert bound["normalized_relation"] == ">"
+    assert bound["normalized_value"] == 8
+    assert bound["measurement_status"] == "censored"
+    assert result.standardization_summary["measurement_counts"] == {
+        "exact": 4,
+        "censored": 2,
+        "missing": 1,
+        "excluded": 1,
+    }

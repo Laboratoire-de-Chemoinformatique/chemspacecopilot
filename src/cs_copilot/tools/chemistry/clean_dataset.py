@@ -20,6 +20,7 @@ from cs_copilot.tools.chemistry.activity_schema import (
     activity_series_for_landscape,
     find_smiles_column,
     infer_activity_mapping,
+    normalized_measurements,
 )
 from cs_copilot.tools.chemistry.descriptors import (
     DEFAULT_DESCRIPTOR_TYPE,
@@ -31,7 +32,8 @@ logger = logging.getLogger(__name__)
 
 RAW_SMILES_COLUMN = "raw_smiles"
 FINAL_ACTIVITY_COLUMN = "activity_final"
-ACTIVITY_MERGE_POLICY = "median_p_scale"
+ACTIVITY_MERGE_POLICY = "median_comparable_exact_p_scale"
+_MEASUREMENT_STATUSES = ("exact", "censored", "missing", "excluded")
 
 _HELPER_COLUMNS = {
     "_activity_final_row",
@@ -42,6 +44,8 @@ _MERGE_METADATA_COLUMNS = {
     "molecule_chembl_id",
     "parent_molecule_chembl_id",
     "compound_id",
+    "observation_id",
+    "batch_id",
     "molecule_id",
     "id",
     "activity_id",
@@ -191,6 +195,14 @@ def prepare_clean_dataset(
             "descriptor_parquet_path": descriptor_parquet_path,
         }
     )
+
+    if activity_kind == "regression":
+        standardization_summary["measurement_counts"] = {
+            status: int(clean_df[f"activity_{status}_n"].sum()) for status in _MEASUREMENT_STATUSES
+        }
+        standardization_summary["multiple_measurement_contexts"] = int(
+            clean_df.activity_summary_status.eq("multiple_measurement_contexts").sum()
+        )
 
     from cs_copilot.tools.io.reporting_evidence import write_dataset_evidence
 
@@ -342,6 +354,18 @@ def _add_row_activity(
     if activity_mapping.activity_column is None or activity_mapping.activity_kind is None:
         return working, None
 
+    if activity_mapping.activity_kind == "regression":
+        measurements = normalized_measurements(working, activity_mapping)
+        for column in measurements:
+            if column in working:
+                source_column = _unique_column_name(working.columns, f"source_{column}")
+                working[source_column] = working[column]
+            working[column] = measurements[column]
+        working["_activity_final_row"] = measurements.normalized_value.where(
+            measurements.measurement_status == "exact"
+        )
+        return working, "regression"
+
     try:
         values, activity_kind, _mapping = activity_series_for_landscape(working, activity_mapping)
     except ValueError as exc:
@@ -431,11 +455,37 @@ def _add_activity_record(
         )
         return
 
-    values = pd.to_numeric(group["_activity_final_row"], errors="coerce").dropna()
-    if values.empty:
-        record["activity_n"] = 0
+    counts = group["measurement_status"].value_counts()
+    for status in _MEASUREMENT_STATUSES:
+        record[f"activity_{status}_n"] = int(counts.get(status, 0))
+
+    exact = group.loc[group["measurement_status"] == "exact"]
+    record["activity_n"] = 0
+    record[FINAL_ACTIVITY_COLUMN] = np.nan
+    if exact.empty:
+        record["activity_summary_status"] = "no_exact_measurement"
         return
 
+    # A single analysis structure may represent several originals, batches,
+    # assays, targets or endpoints. A single scalar cannot describe those
+    # distinct contexts; their qualified values remain in the contributing CSV.
+    context_columns = (
+        activity_mapping.molecule_id_column or RAW_SMILES_COLUMN,
+        "batch_id",
+        activity_mapping.assay_column,
+        activity_mapping.target_column,
+        activity_mapping.endpoint_column,
+    )
+    if len(exact) > 1 and any(
+        exact[column].astype("string").nunique(dropna=False) > 1
+        for column in context_columns
+        if column in exact.columns
+    ):
+        record["activity_summary_status"] = "multiple_measurement_contexts"
+        return
+
+    record["activity_summary_status"] = "summarized"
+    values = exact["_activity_final_row"]
     median = float(values.median())
     record[FINAL_ACTIVITY_COLUMN] = median
     record["activity"] = median
@@ -658,6 +708,7 @@ def _format_report(summary: dict[str, Any]) -> str:
         pd.DataFrame(change_examples).to_markdown(index=False) if change_examples else "None"
     )
 
+    stereo_policy = "removed" if summary.get("stereochemistry_removed") else "retained"
     return (
         "# Dataset Standardization Report\n\n"
         "## Artifacts\n"
@@ -665,16 +716,20 @@ def _format_report(summary: dict[str, Any]) -> str:
         "## Procedure\n"
         "- Preserved the raw dataset for provenance.\n"
         "- Standardized molecules with RDKit cleanup, largest-fragment selection, uncharging, "
-        "tautomer canonicalization, canonical SMILES generation, and default stereochemistry "
-        "removal.\n"
+        f"tautomer canonicalization and canonical SMILES generation. Stereochemistry was {stereo_policy}.\n"
         "- Dropped rows with invalid or unstandardizable SMILES.\n"
-        "- Merged rows by final standardized achiral SMILES.\n"
-        "- Converted numeric potency activity to final higher-is-better p-scale values where "
-        "possible and merged replicates with the median p-scale policy.\n"
+        "- Merged rows by final standardized SMILES.\n"
+        "- Converted concentration values and inequality bounds to the p-scale. "
+        "Numeric medians use exact observations in one original compound, batch, "
+        "assay, target and endpoint context when those fields are supplied.\n"
         "- Wrote descriptors to Parquet, not into the clean CSV, while preserving final "
         "activity values in the Parquet file.\n\n"
         "## Counts\n"
         f"```json\n{json.dumps(counts, indent=2, sort_keys=True, default=str)}\n```\n\n"
+        "## Numeric measurements after structure standardization\n"
+        f"`{json.dumps(summary.get('measurement_counts', {}), sort_keys=True)}`\n\n"
+        f"Structures with multiple exact measurement contexts: "
+        f"{summary.get('multiple_measurement_contexts', 0)}\n\n"
         "## Activity\n"
         f"```json\n{json.dumps(summary.get('activity_mapping', {}), indent=2, sort_keys=True, default=str)}\n```\n\n"
         "## Final Activity\n"
