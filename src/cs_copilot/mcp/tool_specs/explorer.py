@@ -18,7 +18,11 @@ _OPERATIONS = (
         "Import registry CSV, assay CSV and optional SDF as UTF-8 attachments or verified current-run artifact references. Returns dataset_ref.",
         False,
     ),
-    ("open_map", "Build or reuse the map for a registered dataset_ref. Returns map_ref.", False),
+    (
+        "open_map",
+        "Build or reuse a map for dataset_ref. Supply projection_ref to open a registered native fitted GTM projection.",
+        False,
+    ),
     (
         "inspect_view",
         "Inspect a page of records on a map, optionally selecting nodes or compounds.",

@@ -82,10 +82,12 @@ class ExplorerFacade:
             _attachment_bytes(structures_sdf, store) if structures_sdf is not None else None,
         )
 
-    def open_map(self, dataset_ref: str, *, agent: Any = None) -> dict:
+    def open_map(
+        self, dataset_ref: str, projection_ref: str | None = None, *, agent: Any = None
+    ) -> dict:
         from cs_copilot.explorer import service
 
-        return _write(agent, service.open_map, dataset_ref)
+        return _write(agent, service.open_map, dataset_ref, projection_ref=projection_ref)
 
     def inspect_view(
         self,
