@@ -4,6 +4,7 @@ import argparse
 import json
 
 from cs_copilot.examples.explorer import inspect_reference
+from cs_copilot.explorer.cli import add_commands, execute
 
 
 def _print_map(view: dict) -> None:
@@ -49,6 +50,7 @@ def main(argv: list[str] | None = None) -> None:
         description="Open the interactive Agno agent, or explore the bundled reference map.",
     )
     commands = parser.add_subparsers(dest="command")
+    add_commands(commands)
     demo = commands.add_parser("demo", help="Explore the offline reference map.")
     demo.add_argument("--node", help="Inspect a grid node such as N7.")
     demo.add_argument(
@@ -59,6 +61,13 @@ def main(argv: list[str] | None = None) -> None:
         from cs_copilot.cli import main as run_interactive
 
         run_interactive()
+        return
+    if args.command in {"explorer", "doctor"}:
+        try:
+            result = execute(args)
+        except (OSError, ValueError, KeyError, RuntimeError) as error:
+            parser.exit(1, f"cscopilot: {error}\n")
+        print(json.dumps(result, ensure_ascii=False, indent=2))
         return
     try:
         view = inspect_reference(args.node)
