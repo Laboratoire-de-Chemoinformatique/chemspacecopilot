@@ -12,7 +12,9 @@ from importlib.resources import files
 from cs_copilot.workflows import RunContext
 
 from .artifacts import ExplorerStore
+from .measurements import derived_measurements
 from .registry import export_structures, parse_registry
+from .viewer import render_view
 
 
 def _json(data: dict) -> bytes:
@@ -43,6 +45,31 @@ def _scope(run):
     return {"run_id": run.layout.run_id, "session_id": run.layout.session_id}
 
 
+def working_set_patch(operation: str, result: dict, name: str | None = None) -> dict:
+    """Return the run-memory update shared by local and MCP result acceptance."""
+    current = {"dataset": result["dataset_ref"], "map": None, "selection": None}
+    if operation in {"open_map", "save_selection"}:
+        current["map"] = result["map_ref"]
+    if operation == "save_selection":
+        current["selection"] = result["selection_ref"]
+    if operation not in {"import_dataset", "open_map", "save_selection"}:
+        raise ValueError(f"Unsupported Explorer working-set update: {operation}")
+    patch = {"version": 1, "scope": "run", "current": current}
+    if name is not None:
+        patch["aliases"] = {name: [result["selection_ref"]]}
+    return patch
+
+
+def _remember(run, operation, result):
+    # MCP publishes these pointers only with the accepted tool result.
+    from cs_copilot.execution.tracing import current_tool_span_id
+
+    if current_tool_span_id() is None:
+        patch = working_set_patch(operation, result, result.get("name"))
+        run.update_working_set(current=patch["current"], aliases=patch.get("aliases"))
+    return result
+
+
 def import_dataset(
     run: RunContext, registry_csv: bytes, assays_csv: bytes, structures_sdf: bytes | None = None
 ) -> dict:
@@ -59,16 +86,26 @@ def import_dataset(
     hashes = {name: hashlib.sha256(data).hexdigest() for name, (data, _) in inputs.items()}
     snapshot = hashlib.sha256(_json(hashes)).hexdigest()
     counts = _counts(records["compounds"], records["observations"])
-    doc = {**records, "source_refs": refs, "source_sha256": hashes, "snapshot_sha256": snapshot}
-    ref = _publish(store, "explorer_dataset", doc, *refs.values())
-    return {
-        **_scope(run),
-        "dataset_ref": ref,
+    doc = {
+        **records,
+        "source_refs": refs,
+        "source_sha256": hashes,
         "snapshot_sha256": snapshot,
-        "counts": counts,
-        "excluded_records": len(records["exclusions"]),
-        "exclusions": records["exclusions"][:100],
+        "derived_observations": derived_measurements(records["observations"]),
     }
+    ref = _publish(store, "explorer_dataset", doc, *refs.values())
+    return _remember(
+        run,
+        "import_dataset",
+        {
+            **_scope(run),
+            "dataset_ref": ref,
+            "snapshot_sha256": snapshot,
+            "counts": counts,
+            "excluded_records": len(records["exclusions"]),
+            "exclusions": records["exclusions"][:100],
+        },
+    )
 
 
 def _counts(compounds, observations):
@@ -151,8 +188,24 @@ def open_map(run: RunContext, dataset_ref: str) -> dict:
         "node_counts": counts,
         "figure_ref": figure,
     }
-    ref = _publish(store, "explorer_map", {**header, "points": points}, dataset_ref, figure)
-    return {**_scope(run), **header, "map_ref": ref}
+    map_doc = {**header, "points": points}
+    view_context = {
+        **map_doc,
+        "run_id": run.layout.run_id,
+        "snapshot_sha256": dataset["snapshot_sha256"],
+        "excluded_records": len(dataset["exclusions"]),
+        "derived_observations": dataset.get("derived_observations", {}),
+    }
+    header["view_ref"] = store.put(
+        "explorer_view",
+        render_view(view_context, dataset["compounds"], dataset["observations"]),
+        mime_type="text/html",
+        parents=(dataset_ref, figure),
+    )
+    ref = _publish(
+        store, "explorer_map", {**header, "points": points}, dataset_ref, figure, header["view_ref"]
+    )
+    return _remember(run, "open_map", {**_scope(run), **header, "map_ref": ref})
 
 
 def _load_population(store, map_ref, *, nodes=None, compounds=None):
@@ -177,7 +230,7 @@ def _load_population(store, map_ref, *, nodes=None, compounds=None):
     return map_doc, dataset, rows, assays
 
 
-def _page(run, map_ref, map_doc, rows, assays, cursor, limit):
+def _page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset):
     if not 1 <= limit <= 500 or cursor < 0 or cursor > max(len(rows), len(assays)):
         raise ValueError("Invalid cursor or limit (limit must be between 1 and 500)")
     end = cursor + limit
@@ -189,6 +242,12 @@ def _page(run, map_ref, map_doc, rows, assays, cursor, limit):
         "counts": _counts(rows, assays),
         "compounds": rows[cursor:end],
         "observations": assays[cursor:end],
+        "measurement_evidence": {
+            r["observation_id"]: dataset["derived_observations"][r["observation_id"]]
+            for r in assays[cursor:end]
+            if r["observation_id"] in dataset.get("derived_observations", {})
+        },
+        "view_ref": map_doc.get("view_ref"),
         "next_cursor": end if end < max(len(rows), len(assays)) else None,
     }
 
@@ -202,10 +261,10 @@ def inspect_view(
     cursor: int = 0,
     limit: int = 100,
 ) -> dict:
-    map_doc, _, rows, assays = _load_population(
+    map_doc, dataset, rows, assays = _load_population(
         ExplorerStore(run), map_ref, nodes=nodes, compounds=compounds
     )
-    return _page(run, map_ref, map_doc, rows, assays, cursor, limit)
+    return _page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset)
 
 
 def _membership(snapshot, rows, assays):
@@ -220,9 +279,14 @@ def save_selection(
     run: RunContext,
     map_ref: str,
     *,
+    name: str | None = None,
     nodes: list[str] | None = None,
     compounds: list[str] | None = None,
 ) -> dict:
+    if name is not None and (not name.strip() or len(name.strip()) > 100):
+        raise ValueError("A selection name must contain between 1 and 100 characters")
+    if name is not None:
+        name = name.strip()
     store = ExplorerStore(run)
     map_doc, dataset, rows, assays = _load_population(
         store, map_ref, nodes=nodes, compounds=compounds
@@ -234,22 +298,48 @@ def save_selection(
         if nodes is not None
         else {"compounds": sorted(set(compounds))} if compounds is not None else {}
     )
+    selected_view = {
+        **map_doc,
+        "map_ref": map_ref,
+        "run_id": run.layout.run_id,
+        "snapshot_sha256": dataset["snapshot_sha256"],
+        "derived_observations": dataset.get("derived_observations", {}),
+    }
+    view_ref = store.put(
+        "explorer_selection_view",
+        render_view(
+            selected_view,
+            dataset["compounds"],
+            dataset["observations"],
+            selected_keys={_key(row) for row in rows},
+        ),
+        mime_type="text/html",
+        parents=(map_ref,),
+    )
     ref = _publish(
         store,
         "explorer_selection",
         {
             "map_ref": map_ref,
+            "view_ref": view_ref,
             "selector": selector,
             "membership": membership,
             "membership_sha256": digest,
         },
         map_ref,
+        view_ref,
     )
-    return {
-        **_page(run, map_ref, map_doc, rows, assays, 0, 100),
-        "selection_ref": ref,
-        "membership_sha256": digest,
-    }
+    return _remember(
+        run,
+        "save_selection",
+        {
+            **_page(run, map_ref, map_doc, rows, assays, 0, 100, dataset),
+            "view_ref": view_ref,
+            "selection_ref": ref,
+            "name": name,
+            "membership_sha256": digest,
+        },
+    )
 
 
 def _saved(store, ref):
@@ -269,9 +359,10 @@ def _saved(store, ref):
 def get_selection(
     run: RunContext, selection_ref: str, *, cursor: int = 0, limit: int = 100
 ) -> dict:
-    selection, map_doc, _, rows, assays = _saved(ExplorerStore(run), selection_ref)
+    selection, map_doc, dataset, rows, assays = _saved(ExplorerStore(run), selection_ref)
     return {
-        **_page(run, selection["map_ref"], map_doc, rows, assays, cursor, limit),
+        **_page(run, selection["map_ref"], map_doc, rows, assays, cursor, limit, dataset),
+        "view_ref": selection.get("view_ref"),
         "selection_ref": selection_ref,
         "membership_sha256": selection["membership_sha256"],
     }

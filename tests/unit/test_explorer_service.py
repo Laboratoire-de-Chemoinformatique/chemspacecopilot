@@ -48,7 +48,7 @@ def test_save_restart_and_export(run, tmp_path, monkeypatch):
     assert mapped["method"]["name"] == "illustrative-reference/v1"
     assert ExplorerStore(run).read(mapped["figure_ref"]).startswith(b"\x89PNG\r\n")
     assert open_map(run, dataset["dataset_ref"])["map_ref"] == mapped["map_ref"]
-    saved = save_selection(run, mapped["map_ref"], nodes=["N7"])
+    saved = save_selection(run, mapped["map_ref"], nodes=["N7"], name="Stereo pair")
     assert saved["counts"] == {
         "source_compounds": 2,
         "structure_records": 2,
@@ -62,8 +62,12 @@ def test_save_restart_and_export(run, tmp_path, monkeypatch):
     other.mkdir()
     monkeypatch.chdir(other)
     reopened = RunContext.resume(run.layout.run_id, session_id="lab")
+    assert reopened.resolve_working_reference("Stereo pair")["ref"] == saved["selection_ref"]
     observed = get_selection(reopened, saved["selection_ref"], limit=2)
     assert observed["membership_sha256"] == saved["membership_sha256"]
+    assert observed["measurement_evidence"]["r02"]["normalized_relation"] == ">"
+    assert observed["measurement_evidence"]["r02"]["normalized_value"] == pytest.approx(8.0)
+    assert ExplorerStore(reopened).describe(observed["view_ref"])["mime_type"] == "text/html"
     assert observed["next_cursor"] == 2
     assert (
         get_selection(reopened, saved["selection_ref"], cursor=2)["observations"][0][
