@@ -8,6 +8,7 @@ remains the reasoning layer.
 from __future__ import annotations
 
 import logging
+from importlib.resources import files
 from typing import Any, Callable
 from urllib.parse import quote
 
@@ -18,6 +19,10 @@ logger = logging.getLogger(__name__)
 
 _LOCAL_ALLOWED_HOSTS = ("127.0.0.1:*", "localhost:*", "[::1]:*")
 _LOCAL_ALLOWED_ORIGINS = ("http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*")
+_EXPLORER_UI_URI = "ui://chemspace/explorer/v1"
+_EXPLORER_UI_MIME = "text/html;profile=mcp-app"
+_EXPLORER_UI_TOOLS = {"explorer_inspect_view", "explorer_get_selection"}
+_EXPLORER_UI_META = {"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}}
 
 SERVER_INSTRUCTIONS = (
     "cs_copilot MCP: external MCP client is the reasoning layer/supervisor. "
@@ -86,9 +91,12 @@ def build_server(
     from mcp.server.lowlevel.helper_types import ReadResourceContents
     from mcp.server.transport_security import TransportSecuritySettings
     from mcp.types import Resource as MCPResource
+    from mcp.types import Tool as MCPTool
     from mcp.types import ToolAnnotations
 
     from . import resources as _resources
+
+    ui_tools: set[str] = set()
 
     def run_scope() -> str | None:
         if selected_profile.name in EXPLORER_INSTRUCTIONS:
@@ -101,10 +109,45 @@ def build_server(
             self._cs_include_resources = include_resources
             self._cs_profile = selected_profile.name
 
+        def _supports_explorer_ui(self) -> bool:
+            if not ui_tools:
+                return False
+            # Negotiate per connection. Stateful HTTP can serve native and UI clients together.
+            try:
+                params = self._mcp_server.request_context.session.client_params
+            except LookupError:
+                return False
+            extensions = getattr(getattr(params, "capabilities", None), "extensions", None)
+            ui = (
+                extensions.get("io.modelcontextprotocol/ui")
+                if isinstance(extensions, dict)
+                else None
+            )
+            formats = ui.get("mimeTypes") if isinstance(ui, dict) else None
+            return isinstance(formats, list) and _EXPLORER_UI_MIME in formats
+
+        async def list_tools(self) -> list[MCPTool]:
+            tools = await super().list_tools()
+            if self._supports_explorer_ui():
+                for tool in tools:
+                    if tool.name in ui_tools:
+                        tool.meta = {**(tool.meta or {}), "ui": {"resourceUri": _EXPLORER_UI_URI}}
+            return tools
+
         async def list_resources(self) -> list[MCPResource]:  # type: ignore[override]
             registered = await super().list_resources()
             if not self._cs_include_resources:
                 return registered
+            if self._supports_explorer_ui():
+                registered.append(
+                    MCPResource(
+                        uri=_EXPLORER_UI_URI,
+                        name="ChemSpace Explorer",
+                        description="Render the current map region and its original evidence.",
+                        mimeType=_EXPLORER_UI_MIME,
+                        _meta=_EXPLORER_UI_META,
+                    )
+                )
             return registered + [
                 MCPResource(
                     uri=entry.uri,  # type: ignore[arg-type]
@@ -117,6 +160,17 @@ def build_server(
 
         async def read_resource(self, uri: Any):  # type: ignore[override]
             uri_str = str(uri)
+            if uri_str == _EXPLORER_UI_URI and self._supports_explorer_ui():
+                html = (
+                    files("cs_copilot.mcp")
+                    .joinpath("explorer_app.html")
+                    .read_text(encoding="utf-8")
+                )
+                return [
+                    ReadResourceContents(
+                        content=html, mime_type=_EXPLORER_UI_MIME, meta=_EXPLORER_UI_META
+                    )
+                ]
             if not self._cs_include_resources or not uri_str.startswith(_resources.URI_PREFIX):
                 return await super().read_resource(uri)
             allowed_run = run_scope()
@@ -191,13 +245,15 @@ def build_server(
     if include_tools:
         if include_chatgpt_compat:
             _register_chatgpt_compat_tools(server, ToolAnnotations, run_scope)
-        _register_tools(
+        registered = _register_tools(
             server,
             ctx,
             ToolAnnotations,
             profile=selected_profile.name,
             opt_in_groups=("agno",) if enable_agno_team_tool else (),
         )
+        if include_resources:
+            ui_tools.update(registered & _EXPLORER_UI_TOOLS)
     if include_prompts:
         _register_prompts(server, Prompt)
 
@@ -211,7 +267,7 @@ def _register_tools(
     *,
     profile: str,
     opt_in_groups: tuple[str, ...] = (),
-) -> None:
+) -> set[str]:
     from .tool_adapter import build_tool
     from .tools_registry import iter_specs
 
@@ -250,6 +306,7 @@ def _register_tools(
         )
         registered.add(spec.mcp_name)
     logger.info("Registered %d MCP tools for profile %s", len(registered), profile)
+    return registered
 
 
 def _dedupe(values: tuple[str, ...] | list[str]) -> list[str]:
