@@ -14,7 +14,9 @@ from cs_copilot.workflows import RunContext
 from .artifacts import ExplorerStore
 from .measurements import derived_measurements
 from .registry import export_structures, parse_registry
-from .viewer import render_view
+from .viewer import _intervals, render_view
+
+_MAX_INLINE_MAP_CELLS = 256
 
 
 def _json(data: dict) -> bytes:
@@ -230,11 +232,51 @@ def _load_population(store, map_ref, *, nodes=None, compounds=None):
     return map_doc, dataset, rows, assays
 
 
+def _map_summary(map_doc, rows):
+    """Describe the full selection in the source map's lower-left grid coordinates."""
+    grid = map_doc.get("grid")
+    method = map_doc.get("method") or {}
+    if not grid or not grid[0] or sum(map(len, grid)) > _MAX_INLINE_MAP_CELLS:
+        return None
+    if method.get("name") not in {"illustrative-reference/v1", "rdkit-descriptor-grid/v1"}:
+        return None
+    totals = map_doc["node_counts"]
+    selected = {node: set() for node in totals}
+    keys = {_key(row) for row in rows}
+    for point in map_doc["points"]:
+        if _key(point) in keys:
+            selected[point["node"]].add(point["compound_id"])
+
+    def axis(name, fallback, size):
+        edges = method.get(f"{name}_edges")
+        ticks = _intervals(edges) if edges is not None else [str(i) for i in range(size)]
+        return {"label": method.get(name, fallback), "ticks": ticks}
+
+    return {
+        "method": method["name"],
+        "origin": "lower-left",
+        "count_unit": "distinct_source_compounds",
+        "x": axis("x", "Grid column", len(grid[0])),
+        "y": axis("y", "Grid row", len(grid)),
+        "cells": [
+            {
+                "node": node,
+                "x": x,
+                "y": y,
+                "selected_compounds": len(selected[node]),
+                "total_compounds": totals[node],
+            }
+            for y, line in enumerate(grid)
+            for x, node in enumerate(line)
+        ],
+    }
+
+
 def _page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset):
     if not 1 <= limit <= 500 or cursor < 0 or cursor > max(len(rows), len(assays)):
         raise ValueError("Invalid cursor or limit (limit must be between 1 and 500)")
     end = cursor + limit
-    return {
+    result = {
         **_scope(run),
         "dataset_ref": map_doc["dataset_ref"],
         "map_ref": map_ref,
@@ -250,6 +292,10 @@ def _page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset):
         "view_ref": map_doc.get("view_ref"),
         "next_cursor": end if end < max(len(rows), len(assays)) else None,
     }
+    summary = _map_summary(map_doc, rows)
+    if summary is not None:
+        result["map_summary"] = summary
+    return result
 
 
 def inspect_view(

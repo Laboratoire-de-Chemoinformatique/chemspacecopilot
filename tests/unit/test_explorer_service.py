@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 from importlib.resources import files
 
 import pytest
@@ -107,3 +108,80 @@ def test_arbitrary_input_computes_descriptor_map(run):
     ]
     with pytest.raises(ValueError, match="Invalid cursor"):
         inspect_view(run, mapped["map_ref"], limit=0)
+
+
+def test_reference_summary_reopens_with_full_membership_on_every_page(run):
+    imported = import_dataset(run, *source())
+    mapped = open_map(run, imported["dataset_ref"])
+    saved = save_selection(run, mapped["map_ref"], compounds=["A"])
+    summary = saved["map_summary"]
+    assert summary["method"] == "illustrative-reference/v1"
+    assert summary["origin"] == "lower-left"
+    assert summary["count_unit"] == "distinct_source_compounds"
+    assert summary["x"] == {"label": "Grid column", "ticks": ["0", "1", "2"]}
+    assert summary["y"] == {"label": "Grid row", "ticks": ["0", "1", "2"]}
+    assert [
+        (cell["x"], cell["y"], cell["node"], cell["selected_compounds"], cell["total_compounds"])
+        for cell in summary["cells"]
+    ] == [
+        (x, y, node, int(node == "N7"), {"N3": 1, "N7": 2}.get(node, 0))
+        for y, line in enumerate(mapped["grid"])
+        for x, node in enumerate(line)
+    ]
+    later = get_selection(run, saved["selection_ref"], cursor=1, limit=1)
+    assert later["compounds"] == []
+    assert later["map_summary"] == summary
+    assert inspect_view(run, mapped["map_ref"], compounds=["A"], limit=1)["map_summary"] == summary
+
+
+def test_descriptor_summary_counts_distinct_compounds_in_each_selected_cell(run):
+    registry = b"compound_id,batch_id,smiles\nA,1,CCO\nA,2,CCO\nA,3,CCCCCCCC\nB,1,CCO\n"
+    assays = source()[1].splitlines(keepends=True)[0]
+    dataset = import_dataset(run, registry, assays)
+    mapped = open_map(run, dataset["dataset_ref"])
+    result = inspect_view(run, mapped["map_ref"], nodes=["N0"], limit=1)
+    assert result["counts"] == {
+        "source_compounds": 2,
+        "structure_records": 3,
+        "assay_observations": 0,
+    }
+    summary = result["map_summary"]
+    assert summary["method"] == "rdkit-descriptor-grid/v1"
+    assert summary["x"] == {
+        "label": "molecular weight (Da)",
+        "ticks": ["< 200", "[200, 400)", "≥ 400"],
+    }
+    assert summary["y"] == {"label": "Crippen logP", "ticks": ["< 1", "[1, 3)", "≥ 3"]}
+    assert len(summary["cells"]) == 9
+    populated = {
+        cell["node"]: (cell["selected_compounds"], cell["total_compounds"])
+        for cell in summary["cells"]
+        if cell["total_compounds"]
+    }
+    assert populated == {"N0": (2, 2), "N6": (0, 1)}
+    empty = inspect_view(run, mapped["map_ref"], nodes=[])["map_summary"]
+    assert all(cell["selected_compounds"] == 0 for cell in empty["cells"])
+
+
+@pytest.mark.parametrize("legacy", ["large", "unknown_method"])
+def test_maps_without_supported_inline_geometry_still_return_rows_and_figures(run, legacy):
+    imported = import_dataset(run, *source())
+    mapped = open_map(run, imported["dataset_ref"])
+    store = ExplorerStore(run)
+    doc = json.loads(store.read(mapped["map_ref"]))
+    if legacy == "large":
+        doc["grid"] = [[f"N{i}" for i in range(257)]]
+        doc["node_counts"].update({f"N{i}": 0 for i in range(9, 257)})
+    else:
+        doc["method"] = {"name": "prior-layout"}
+    ref = store.put(
+        "explorer_map",
+        json.dumps(doc).encode(),
+        mime_type="application/json",
+        parents=(mapped["dataset_ref"], mapped["figure_ref"], mapped["view_ref"]),
+    )
+    page = inspect_view(run, ref, nodes=["N7"], limit=1)
+    assert "map_summary" not in page
+    assert page["counts"]["source_compounds"] == 2
+    assert page["figure_ref"] == mapped["figure_ref"]
+    assert page["next_cursor"] == 1
