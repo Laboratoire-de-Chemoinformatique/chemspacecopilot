@@ -1,0 +1,45 @@
+# Open a ChemSpace selection in MedChAImist
+
+MedChAImist can inspect a saved ChemSpace selection through its native MCP tool loader. The selection stays in the local ChemSpace workspace. MedChAImist receives source compound and batch IDs, original isomeric SMILES, and individual assay observations. The integration was tested against the backend for MedChAImist 0.5.3 at commit `d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3`. [Tested upstream source](https://github.com/AxelRolov/MedChAImist/tree/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3) · [Native MCP loader](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/client.py)
+
+## Connect an existing selection
+
+Use a ChemSpace installation with its MCP extra and a MedChAImist installation with its MCP extra. The two applications can use separate Python environments. Use the workspace path, session ID, run ID and `selection_ref` from the local ChemSpace run. For a first example, import the bundled registry, map it and save node N7. Substitute the references printed by each command.
+
+```sh
+export CHEMSPACE_WORKSPACE="$PWD/chemspace-workspace"
+export SESSION_ID=lab
+export USE_S3=false
+cscopilot explorer import --reference
+cscopilot explorer map --dataset DATASET_REF
+cscopilot explorer save --map MAP_REF --node N7 --name "Stereo pair"
+```
+
+From the ChemSpace checkout, print the server definition. Use the absolute path of the ChemSpace executable if its environment is separate.
+
+```sh
+python examples/medchaimist/selection.py config \
+  --workspace "$CHEMSPACE_WORKSPACE" --session-id lab --run-id RUN_ID \
+  --command /absolute/path/to/cscopilot-mcp
+```
+
+Add the printed `chemspace-explorer` entry to MedChAImist’s existing `mcp_servers.json` under its XDG data directory (usually `~/.local/share/medchaimist/`), or supply the printed JSON object as `MCP_SERVERS_JSON` to the MedChAImist process. The example pins the local workspace, session and run and selects the three read-only Explorer tools. The MedChAImist backend must be able to execute ChemSpace and read that same workspace. [MedChAImist configuration format](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/config.py)
+
+Start MedChAImist with this configuration. In **Settings → MCP servers**, check that `chemspace-explorer` connects. In Plan-Execute, ask “Use explorer_get_selection on SELECTION_REF and list each compound’s original isomeric SMILES, batch ID and the reported qualifier for each observation.” The pinned host code also accepts `agents: ["chemist"]` for its chemist specialist. [Host tool assignment](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/registry.py#L642-L658)
+
+## Verify the handoff without a model
+
+Run the following with the **MedChAImist Python interpreter** and the same configuration. It calls the host’s registered tool directly. For larger selections, use the returned `next_cursor` with `--cursor` to request the next page.
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py read SELECTION_REF --limit 3
+```
+
+For the bundled N7 selection, expect compounds A/A1 and B/B1 with opposite stereochemistry, observations r01 (`= 10 nM`), r02 (`< 10 nM`) and r03 (`= 20 nM`), and the same `membership_sha256` printed by ChemSpace. For file exchange, use `cscopilot explorer export --selection SELECTION_REF --output-dir NEW_DIRECTORY` and attach `structures.sdf` and `observations.csv` using the MedChAImist composer. Its SDF reader extracts the SD properties and isomeric SMILES. [Host file reader](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/datasets.py#L104-L133)
+
+Run the native regression from the ChemSpace development environment.
+
+```sh
+MEDCHAIMIST_PYTHON=/path/to/medchaimist/python \
+  python -m pytest -q tests/integration/test_medchaimist_handoff.py
+```
