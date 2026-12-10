@@ -83,9 +83,10 @@ def build_server(
             self._cs_profile = selected_profile.name
 
         async def list_resources(self) -> list[MCPResource]:  # type: ignore[override]
+            registered = await super().list_resources()
             if not self._cs_include_resources:
-                return await super().list_resources()
-            return [
+                return registered
+            return registered + [
                 MCPResource(
                     uri=entry.uri,  # type: ignore[arg-type]
                     name=entry.name,
@@ -96,9 +97,9 @@ def build_server(
             ]
 
         async def read_resource(self, uri: Any):  # type: ignore[override]
-            if not self._cs_include_resources:
-                return await super().read_resource(uri)
             uri_str = str(uri)
+            if not self._cs_include_resources or not uri_str.startswith(_resources.URI_PREFIX):
+                return await super().read_resource(uri)
             mime = _resources.resource_mime(uri_str)
             if _resources.is_text_resource(uri_str) or mime == "application/json":
                 return [ReadResourceContents(content=_resources.read_text(uri_str), mime_type=mime)]
@@ -147,6 +148,21 @@ def build_server(
             disable_dns_rebinding_protection=disable_dns_rebinding_protection,
         ),
     )
+
+    if include_resources:
+        from cs_copilot.examples.explorer import inspect_reference
+
+        example_uri = "cscopilot://examples/explorer-v1"
+
+        @server.resource(example_uri, mime_type="application/json")
+        def explorer_reference_map() -> dict:
+            """Read the bundled illustrative Explorer map and its synthetic source rows."""
+            return inspect_reference()
+
+        @server.resource(example_uri + "/nodes/{node}", mime_type="application/json")
+        def explorer_reference_node(node: str) -> dict:
+            """Read the original compounds and assay observations for one reference node."""
+            return inspect_reference(node)
 
     if include_tools:
         if include_chatgpt_compat:

@@ -83,6 +83,12 @@ The demo uses an illustrative frozen grid and runs offline after installation.
 It needs no model key or database. JSON output includes the selected source rows
 and the reasons for exclusions. Launch `cscopilot` on its own for the Agno chat.
 
+MCP clients with resource support can read the same example using the existing
+`cscopilot-mcp --profile bootstrap` server. Discover the map with
+`resources/list` and its node template with `resources/templates/list`. Read
+`cscopilot://examples/explorer-v1/nodes/N7` with `resources/read` to obtain
+the same view as the CLI JSON output.
+
 
 ### Option 1: Docker (Recommended)
 
