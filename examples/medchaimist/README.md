@@ -44,6 +44,16 @@ MEDCHAIMIST_PYTHON=/path/to/medchaimist/python \
   python -m pytest -q tests/integration/test_medchaimist_handoff.py
 ```
 
+To test the installed Codex plugin as the producer, use a Codex CLI with plugin
+and app-server support. The test installs the local marketplace into a temporary
+Codex profile, saves N7 through the plugin, and reopens it in MedChAImist. It
+uses a loopback provider with no credentials or model turns. On Linux, set
+`CHEMSPACE_TEST_BWRAP=1` to additionally disable host networking with bubblewrap.
+
+```sh
+CHEMSPACE_TEST_CODEX=codex MEDCHAIMIST_PYTHON=/path/to/medchaimist/python \
+  python -m pytest -q -rs tests/integration/test_codex_medchaimist.py
+```
 
 ## Verified application boundary
 

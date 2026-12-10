@@ -31,6 +31,7 @@ def config(workspace, session, run_id, server):
         check=True,
         capture_output=True,
         text=True,
+        timeout=15,
     )
     return json.loads(output.stdout)
 
@@ -75,17 +76,25 @@ def test_native_medchaimist_reopens_existing_selection(tmp_path, monkeypatch):
     )
     mapped = open_map(run, dataset["dataset_ref"])
     saved = save_selection(run, mapped["map_ref"], nodes=["N7"])
+    verify_native_readback(tmp_path, workspace, saved, environment=os.environ)
+
+
+def verify_native_readback(tmp_path, workspace, saved, *, environment, command_prefix=()):
+    """Read through the real host loader and verify the original N7 source records."""
+    interpreter = shutil.which(os.environ["MEDCHAIMIST_PYTHON"])
+    assert interpreter, "MEDCHAIMIST_PYTHON must point to the MedChAImist interpreter"
     server = shutil.which("cscopilot-mcp", path=str(Path(sys.executable).parent))
     assert server, "Install the ChemSpace wheel or editable package in the test interpreter"
     host_config = config(workspace, saved["session_id"], saved["run_id"], server)
     host_env = {
-        **os.environ,
+        **environment,
         "MCP_SERVERS_JSON": json.dumps(host_config),
         "XDG_DATA_HOME": str(tmp_path / "host-data"),
     }
     output = subprocess.run(
         [
-            os.environ["MEDCHAIMIST_PYTHON"],
+            *command_prefix,
+            os.path.abspath(interpreter),
             str(EXAMPLE),
             "read",
             saved["selection_ref"],
@@ -100,6 +109,8 @@ def test_native_medchaimist_reopens_existing_selection(tmp_path, monkeypatch):
     )
     assert output.returncode == 0, output.stderr
     readback = json.loads(output.stdout)
+    assert readback["session_id"] == saved["session_id"]
+    assert readback["run_id"] == saved["run_id"]
     assert readback["selection_ref"] == saved["selection_ref"]
     assert readback["membership_sha256"] == saved["membership_sha256"]
     assert [(r["compound_id"], r["batch_id"], r["smiles"]) for r in readback["compounds"]] == [
