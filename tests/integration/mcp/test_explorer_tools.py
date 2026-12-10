@@ -43,8 +43,8 @@ async def _client(directory, profile, run_id=None, *, compatibility=False):
         yield session
 
 
-async def _call(client, name, *, success=True, **args):
-    response = await client.call_tool(f"explorer_{name}", args)
+async def _call(client, operation, *, success=True, **args):
+    response = await client.call_tool(f"explorer_{operation}", args)
     assert not response.isError, response.content
     envelope = response.structuredContent
     assert envelope["status"] == ("success" if success else "error"), envelope

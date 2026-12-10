@@ -9,7 +9,9 @@ Run with::
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import secrets
 import socket
 import sys
 from pathlib import Path
@@ -138,3 +140,77 @@ async def _run_streamable_http_smoke(tmp_path: Path) -> None:
 
 def test_streamable_http_search_fetch(tmp_path: Path):
     asyncio.run(_run_streamable_http_smoke(tmp_path))
+
+
+async def _check_readonly_auth(tmp_path: Path, selected_run: str, other_run: str) -> None:
+    import httpx
+    from mcp.shared.exceptions import McpError
+
+    token = secrets.token_urlsafe(32)
+    port = _free_port()
+    url = f"http://127.0.0.1:{port}/mcp"
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "cs_copilot.mcp",
+        "--transport",
+        "streamable-http",
+        "--port",
+        str(port),
+        "--profile",
+        "explorer-readonly",
+        "--session-id",
+        "readonly",
+        "--run-id",
+        selected_run,
+        cwd=tmp_path,
+        env={**os.environ, "CS_COPILOT_MCP_AUTH_TOKEN": token},
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        async with httpx.AsyncClient() as client:
+            for _ in range(40):
+                try:
+                    status = (await client.post(url)).status_code
+                    break
+                except httpx.ConnectError as exc:
+                    if proc.returncode is not None:
+                        raise AssertionError("MCP server exited during startup") from exc
+                    await asyncio.sleep(0.25)
+            else:
+                pytest.fail("MCP HTTP server did not start")
+            assert status == 401
+            for auth in ("Bearer incorrect", "Basic dGVzdDp0ZXN0"):
+                assert (await client.post(url, headers={"Authorization": auth})).status_code == 401
+
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as client:
+            async with (
+                streamable_http_client(url, http_client=client) as (read, write, _),
+                ClientSession(read, write) as session,
+            ):
+                await session.initialize()
+                tools = (await session.list_tools()).tools
+                assert len(tools) == 5 and all(tool.annotations.readOnlyHint for tool in tools)
+                own = f"cscopilot://runs/{selected_run}/manifest.json"
+                foreign = f"cscopilot://runs/{other_run}/manifest.json"
+                uris = {str(item.uri) for item in (await session.list_resources()).resources}
+                assert own in uris and foreign not in uris
+                [manifest] = (await session.read_resource(own)).contents
+                assert json.loads(manifest.text)["run_id"] == selected_run
+                with pytest.raises(McpError):
+                    await session.read_resource(foreign)
+                assert (await session.call_tool("explorer_import_dataset", {})).isError
+    finally:
+        await _terminate_process(proc)
+
+
+def test_readonly_http_profile_authenticates_and_limits_reads_to_bound_run(tmp_path, monkeypatch):
+    from cs_copilot.workflows import RunContext
+
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(tmp_path / "workspace"))
+    selected, other = [
+        RunContext.create("mcp-session", session_id="readonly").layout.run_id for _ in range(2)
+    ]
+    asyncio.run(_check_readonly_auth(tmp_path, selected, other))
