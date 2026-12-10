@@ -121,6 +121,7 @@ def write_dataset_evidence(
     *,
     evidence_path: str | None = None,
     scaffold_nodes: list[int] | None = None,
+    source_provenance: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Persist full facts and ID sets; return only a small versioned reference.
 
@@ -137,6 +138,15 @@ def write_dataset_evidence(
         "sources": sources,
         "populations": {},
     }
+    if source_provenance is not None:
+        # This digest covers the exact published result of acquisition, before
+        # curation and normalization. It is distinct from the upstream release.
+        source_path = populations["retrieved"][1]
+        evidence["source_provenance"] = {
+            **source_provenance,
+            "retrieved_rows_path": source_path,
+            "retrieved_rows_sha256": sources[source_path],
+        }
     for name, (frame, path, label) in populations.items():
         if scaffold_nodes is not None:
             frame = frame.loc[frame["node_index"].isin(scaffold_nodes)]
@@ -204,7 +214,8 @@ def write_dataset_evidence(
                     "status": "unresolved",
                     "reason": "clean and contributing identifier sets conflict",
                 }
-    path = evidence_path or dataset_path + ".evidence.json"
+    dataset_key = S3.session_relative(dataset_path) or dataset_path
+    path = evidence_path or dataset_key + ".evidence.json"
     payload = json.dumps(evidence, sort_keys=True, allow_nan=False).encode("utf-8")
     with S3.open(path, "wb") as handle:
         handle.write(payload)

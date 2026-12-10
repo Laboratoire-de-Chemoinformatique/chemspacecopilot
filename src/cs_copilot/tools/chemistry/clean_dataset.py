@@ -103,6 +103,7 @@ def prepare_clean_dataset(
     remove_stereochemistry: bool = True,
     save_raw: bool = True,
     report_appendix: Optional[str] = None,
+    source_provenance: Optional[dict[str, Any]] = None,
     session_state: Optional[dict[str, Any]] = None,
     coverage_populations: Optional[dict[str, tuple[pd.DataFrame, str]]] = None,
 ) -> CleanDatasetResult:
@@ -243,7 +244,16 @@ def prepare_clean_dataset(
             ),
         )
         populations[name] = (frame, path, label)
-    evidence_reference = write_dataset_evidence(clean_dataset_path, populations)
+    if source_provenance is not None:
+        source_provenance = {
+            **source_provenance,
+            "invalid_structure_rows": standardization_summary["invalid_smiles_rows"],
+            "normalized_measurements": standardization_summary.get("measurement_counts", {}),
+        }
+        standardization_summary["source_provenance"] = source_provenance
+    evidence_reference = write_dataset_evidence(
+        clean_dataset_path, populations, source_provenance=source_provenance
+    )
     standardization_summary["reporting_evidence"] = evidence_reference
     if session_state is not None:
         session_state.setdefault("data_file_paths", {})["evidence_path"] = evidence_reference[
@@ -724,7 +734,13 @@ def _format_report(summary: dict[str, Any]) -> str:
         "assay, target and endpoint context when those fields are supplied.\n"
         "- Wrote descriptors to Parquet, not into the clean CSV, while preserving final "
         "activity values in the Parquet file.\n\n"
-        "## Counts\n"
+        + (
+            "## Source provenance\n"
+            f"```json\n{json.dumps(summary['source_provenance'], indent=2, sort_keys=True)}\n```\n\n"
+            if "source_provenance" in summary
+            else ""
+        )
+        + "## Counts\n"
         f"```json\n{json.dumps(counts, indent=2, sort_keys=True, default=str)}\n```\n\n"
         "## Numeric measurements after structure standardization\n"
         f"`{json.dumps(summary.get('measurement_counts', {}), sort_keys=True)}`\n\n"

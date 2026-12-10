@@ -42,6 +42,21 @@ services:
       # Database Configuration (for Chainlit history)
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/chainlit
 
+      # ChEMBL source selection. docker-start.sh mounts the configured SQLite file.
+      - CHEMBL_BACKEND
+      - CHEMBL_SOURCE_POLICY
+      - CHEMBL_EXPECTED_RELEASE
+      - CHEMBL_PG_HOST
+      - CHEMBL_PG_PORT
+      - CHEMBL_PG_DATABASE
+      - CHEMBL_PG_USER
+      - CHEMBL_PG_PASSWORD
+      - CHEMBL_MYSQL_HOST
+      - CHEMBL_MYSQL_PORT
+      - CHEMBL_MYSQL_DATABASE
+      - CHEMBL_MYSQL_USER
+      - CHEMBL_MYSQL_PASSWORD
+
       # Chainlit storage client (MinIO) – required for persistent file/image elements
       # These mirror the MinIO credentials above but use the env var names that
       # Chainlit's ChainlitDataLayer reads (APP_AWS_* / DEV_AWS_ENDPOINT / BUCKET_NAME).
