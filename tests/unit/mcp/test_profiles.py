@@ -26,6 +26,8 @@ EXPECTED_PROFILES = (
     "peptide-design",
     "retrosynthesis",
     "robustness",
+    "explorer",
+    "explorer-readonly",
 )
 
 

@@ -103,12 +103,14 @@ def _record_tool_acceptance(
     attempts: int,
     max_attempts: int,
     invocation_scope: _InvocationScope,
+    working_set_update: Mapping[str, Any] | None = None,
 ) -> None:
     """Linearize result acceptance before staged artifacts become visible."""
 
     def accept_current_epoch(_run: Any, _events: typing.Sequence[Any]) -> None:
         _assert_invocation_epoch_current(spec, ctx, invocation_scope)
 
+    required = invocation_scope.catalog_task or working_set_update is not None
     event_path = record_tool_progress(
         ctx=ctx,
         tool_name=spec.mcp_name,
@@ -118,9 +120,10 @@ def _record_tool_acceptance(
         max_attempts=max_attempts,
         execution_scope=invocation_scope.as_dict(),
         precondition=accept_current_epoch if invocation_scope.catalog_task else None,
-        required=invocation_scope.catalog_task,
+        required=required,
+        working_set_update=working_set_update,
     )
-    if invocation_scope.catalog_task and event_path is None:
+    if required and event_path is None:
         raise ToolExecutionError(
             "could not durably accept the task tool result",
             code=ToolErrorCode.INTERNAL,
@@ -174,7 +177,9 @@ def _tool_write_scope(spec: ToolSpec, ctx: ExecutionContext, *, commit_policy: s
         # layout the boundary was derived from so the two cannot disagree.
         stack.enter_context(active_output_context(output_context))
         stack.enter_context(S3.confine_artifact_reads(verified_reads))
-        if spec.write_scope == "session" and not spec.read_only:
+        if spec.write_scope == "session" and not spec.read_only and not spec.manages_run_artifacts:
+            # A run-native writer registers its immutable bytes within the call.
+            # Staging them until return would hide them from RunContext's verifier.
             stack.enter_context(
                 S3.confine_writes(
                     layout.run_root,
@@ -487,7 +492,16 @@ def commit_result(
         **(dict(deferred.publications) if deferred is not None else {}),
     }
     register_all = inv.publication_policy == "all_published"
-    if spec.delegates_execution:
+    if spec.manages_run_artifacts:
+        # RunContext already validated provenance at registration. Read the
+        # ledger to report precisely the artifacts published by this call.
+        artifact_ids = [
+            record.artifact_id
+            for record in ctx.run_context.run.artifacts.values()
+            if record.provenance.get("invocation_span_id") == inv.trace["span_id"]
+        ]
+        artifact_warnings = []
+    elif spec.delegates_execution:
         # The delegated calls registered their own outputs.
         artifact_ids, artifact_warnings = _artifact_ids(accepted.coerced), []
     else:
@@ -512,6 +526,16 @@ def commit_result(
             artifact_warnings = list(dict.fromkeys([*artifact_warnings, *published_warnings]))
         else:
             _rollback_unregistered_publications(ctx, publication_leases)
+    patch = None
+    if spec.working_set_update is not None:
+        from cs_copilot.workflows.working_set import artifact_id_for_ref
+
+        patch = spec.working_set_update(spec.mcp_name, inv.public_args, accepted.coerced)
+        refs = {ref for ref in patch.get("current", {}).values() if ref is not None}
+        for aliases in patch.get("aliases", {}).values():
+            refs.update(aliases or ())
+        for ref in refs:
+            ctx.run_context.verify_artifact(artifact_id_for_ref(ref, ctx.run_context.layout.run_id))
     _record_tool_acceptance(
         spec=spec,
         ctx=ctx,
@@ -519,7 +543,12 @@ def commit_result(
         attempts=inv.attempts,
         max_attempts=inv.max_attempts,
         invocation_scope=inv.scope,
+        working_set_update=patch,
     )
+    if patch is not None:
+        from cs_copilot.workflows.working_set import session_projection
+
+        ctx.session_state["working_set"] = session_projection(ctx.run_context.run.working_set)
     return CommittedResult(
         raw=accepted.raw,
         coerced=accepted.coerced,

@@ -126,6 +126,7 @@ def record_tool_progress(
     precondition: Callable[[Any, Sequence[Any]], None] | None = None,
     required: bool = False,
     extra: Mapping[str, Any] | None = None,
+    working_set_update: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Append an observational execution-progress event for one tool invocation."""
 
@@ -162,6 +163,10 @@ def record_tool_progress(
     if message:
         payload["message"] = _short_text(message, max_chars=1000)
     _merge_extra(payload, extra)
+    if working_set_update is not None:
+        # Scientific reference names and URIs must replay exactly, independently
+        # of the redaction and truncation applied to observational metadata.
+        payload["working_set_update"] = dict(working_set_update)
 
     span_id = str(payload.get("span_id") or "")
     try:

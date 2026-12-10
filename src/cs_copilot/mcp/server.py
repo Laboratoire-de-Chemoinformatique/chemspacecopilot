@@ -8,7 +8,7 @@ remains the reasoning layer.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 
 from .context import MCPAgentContext
@@ -28,6 +28,20 @@ SERVER_INSTRUCTIONS = (
     "never infer targets/datasets. Use run resources, session_*, llm_* for "
     "needs_external_llm, chembl_retrieval_judge. Review write actions."
 )
+
+EXPLORER_INSTRUCTIONS = {
+    "explorer": (
+        "Explore the active run using explorer_import_dataset then explorer_open_map. "
+        "Pass each input as {text: UTF-8 content} or {artifact_ref: current-run URI}. "
+        "Use explorer_inspect_view to retrieve source records and page with cursor and limit. "
+        "Save, reopen, compare or export selections using the canonical references in data."
+    ),
+    "explorer-readonly": (
+        "Inspect the active run with explorer_inspect_view, explorer_get_selection and "
+        "explorer_compare_selections. Use the current run's canonical map or selection "
+        "references. Page through original records with cursor and limit."
+    ),
+}
 
 
 def build_server(
@@ -76,6 +90,11 @@ def build_server(
 
     from . import resources as _resources
 
+    def run_scope() -> str | None:
+        if selected_profile.name in EXPLORER_INSTRUCTIONS:
+            return ctx.run_context.layout.run_id
+        return None
+
     class _CsCopilotFastMCP(FastMCP):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
@@ -93,13 +112,18 @@ def build_server(
                     description=f"cs_copilot run artifact ({entry.mime_type}).",
                     mimeType=entry.mime_type,
                 )
-                for entry in _resources.list_entries()
+                for entry in _resources.list_entries(run_scope())
             ]
 
         async def read_resource(self, uri: Any):  # type: ignore[override]
             uri_str = str(uri)
             if not self._cs_include_resources or not uri_str.startswith(_resources.URI_PREFIX):
                 return await super().read_resource(uri)
+            allowed_run = run_scope()
+            if allowed_run is not None and not uri_str.startswith(
+                f"{_resources.URI_PREFIX}{allowed_run}/"
+            ):
+                raise ValueError("Explorer resources must belong to the active run")
             mime = _resources.resource_mime(uri_str)
             if _resources.is_text_resource(uri_str) or mime == "application/json":
                 return [ReadResourceContents(content=_resources.read_text(uri_str), mime_type=mime)]
@@ -128,7 +152,7 @@ def build_server(
 
     server = _CsCopilotFastMCP(
         name="cs_copilot",
-        instructions=SERVER_INSTRUCTIONS,
+        instructions=EXPLORER_INSTRUCTIONS.get(selected_profile.name, SERVER_INSTRUCTIONS),
         host=host,
         port=port,
         mount_path=mount_path,
@@ -166,7 +190,7 @@ def build_server(
 
     if include_tools:
         if include_chatgpt_compat:
-            _register_chatgpt_compat_tools(server, ToolAnnotations)
+            _register_chatgpt_compat_tools(server, ToolAnnotations, run_scope)
         _register_tools(
             server,
             ctx,
@@ -277,8 +301,12 @@ def _endpoint_url(*, host: str, port: int, path: str) -> str:
     return f"http://{connect_host}:{port}{quoted_path}"
 
 
-def _register_chatgpt_compat_tools(server: Any, tool_annotations_cls: Any) -> None:
-    from .chatgpt_compat import fetch, search
+def _register_chatgpt_compat_tools(
+    server: Any, tool_annotations_cls: Any, run_scope: Callable[[], str | None]
+) -> None:
+    from .chatgpt_compat import bind_search_fetch
+
+    search, fetch = bind_search_fetch(run_scope)
 
     server.add_tool(
         search,

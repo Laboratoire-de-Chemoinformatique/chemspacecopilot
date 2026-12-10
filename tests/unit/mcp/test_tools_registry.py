@@ -147,6 +147,7 @@ def test_direct_mcp_parity_tool_names_are_present():
 
 def test_every_spec_has_discoverability_group():
     expected_groups = {
+        "explorer",
         "chembl",
         "gtm",
         "chem",

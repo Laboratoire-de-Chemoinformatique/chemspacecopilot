@@ -102,6 +102,7 @@ GROUPS: Mapping[str, CapabilityGroup] = MappingProxyType(
             _group("llm", "llm_"),
             # MCP-only, opt-in: delegation into the in-process Agno team.
             _group("agno", "agno_"),
+            _group("explorer", "explorer_"),
             _group("robustness", "robustness_", ("RobustnessAnalysisToolkit",)),
             _group("skills", "skill_", ("SkillToolkit",)),
             _group("pandas", "pandas_", ("PointerPandasTools",)),
@@ -175,7 +176,7 @@ ROLES: Mapping[str, RoleCapabilities] = MappingProxyType(
                 COORDINATOR_ROLE,
                 "standard",
                 ("session", "skills"),
-                mcp_groups=("workflow", "agno"),
+                mcp_groups=("workflow", "agno", "explorer"),
             ),
             _role(
                 "chembl_downloader",
@@ -328,6 +329,20 @@ PROFILES: Mapping[str, CapabilityProfile] = MappingProxyType(
                 "robustness",
                 "Robustness result analysis, tabular data, and report export.",
                 CORE_GROUPS | {"robustness", "pandas", "report"},
+            ),
+            _profile(
+                "explorer",
+                "Import a dataset, open its map, inspect records, and save, compare or export selections.",
+                ("explorer",),
+            ),
+            _profile(
+                "explorer-readonly",
+                "Inspect existing Explorer maps and selections in the current run.",
+                tools=(
+                    "explorer_inspect_view",
+                    "explorer_get_selection",
+                    "explorer_compare_selections",
+                ),
             ),
         )
     }
