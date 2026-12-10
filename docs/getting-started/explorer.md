@@ -43,7 +43,15 @@ Use `cscopilot demo --node N7` to preview the bundled chemical-space map. To sav
 chemspace-explorer demo --html selection.html --workspace ./lab
 ```
 
-Open the printed HTML path in a browser to inspect node N7, its two compounds and three observations. The command also prints the absolute workspace, session ID, run ID and saved selection reference for use in another client. Choose `--node N3` to save a different region, or add `--json` for the references, population counts and original rows. The full application accepts the same options with `cscopilot demo`. Each invocation creates a local run and requires a new output filename. To reopen one, use `chemspace-explorer get --workspace ./lab --session-id SESSION --selection SELECTION_REF` with the printed identifiers. Set `USE_S3=false` when reopening in a shell configured for remote storage.
+Open the printed HTML path in a browser to inspect node N7, its two compounds and three observations. Choose `--node N3` to save a different region, or add `--json` for the references, population counts and original rows. The full application accepts the same options with `cscopilot demo`.
+
+Each invocation creates a local run and requires a new output filename. The command prints the absolute workspace, session ID, run ID and saved selection reference for handoff. To reopen the selection in a new process, replace `SESSION` and `SELECTION_REF` with those values.
+
+```sh
+chemspace-explorer get --workspace ./lab --session-id SESSION --selection SELECTION_REF
+```
+
+Set `USE_S3=false` when reopening in a shell configured for remote storage.
 
 ## Save a selection
 

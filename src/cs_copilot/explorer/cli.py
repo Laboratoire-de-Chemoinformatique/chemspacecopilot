@@ -100,16 +100,20 @@ def add_commands(commands):
 
 
 @contextmanager
-def _workspace_scope(path: Path):
-    previous = os.environ.get("CHEMSPACE_WORKSPACE")
-    os.environ["CHEMSPACE_WORKSPACE"] = str(path)
+def _workspace_scope(path: Path, *, local: bool = False):
+    settings = {"CHEMSPACE_WORKSPACE": str(path)}
+    if local:
+        settings["USE_S3"] = "false"
+    previous = {name: os.environ.get(name) for name in settings}
+    os.environ.update(settings)
     try:
         yield
     finally:
-        if previous is None:
-            os.environ.pop("CHEMSPACE_WORKSPACE", None)
-        else:
-            os.environ["CHEMSPACE_WORKSPACE"] = previous
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def _run_from_refs(args):
@@ -142,15 +146,19 @@ def _run_from_refs(args):
     return next(iter(identifiers), None)
 
 
+def _reference_inputs():
+    directory = files("cs_copilot.examples").joinpath("explorer_v1")
+    return tuple(
+        directory.joinpath(name).read_bytes()
+        for name in ("registry.csv", "assays.csv", "structures.sdf")
+    )
+
+
 def _inputs(args):
     if args.reference:
         if args.assays or args.sdf:
             raise ValueError("--reference supplies the registry, assays and SDF together")
-        directory = files("cs_copilot.examples").joinpath("explorer_v1")
-        return tuple(
-            directory.joinpath(name).read_bytes()
-            for name in ("registry.csv", "assays.csv", "structures.sdf")
-        )
+        return _reference_inputs()
     if not args.assays:
         raise ValueError("--assays is required with --registry")
     return (
@@ -230,7 +238,15 @@ def execute(args, *, distribution="cs-copilot") -> dict:
         if not configured.is_absolute():
             raise ValueError("CHEMSPACE_WORKSPACE must be an absolute data directory")
     root = configured.expanduser().resolve()
-    with _workspace_scope(root):
+    demo = args.command == "demo"
+    if demo:
+        from cs_copilot.examples.explorer import inspect_reference
+
+        if os.path.lexists(args.html.expanduser()):
+            raise FileExistsError(f"Output already exists: {args.html}")
+        node = args.node if args.node is not None else "N7"
+        inspect_reference(node)
+    with _workspace_scope(root, local=demo):
         if args.command == "doctor":
             return _doctor(root, distribution)
 
@@ -250,6 +266,21 @@ def execute(args, *, distribution="cs-copilot") -> dict:
                 if run_id
                 else RunContext.create("mcp-session", session_id=session)
             )
+            if demo:
+                from rdkit import rdBase
+
+                # The fixture includes one invalid structure. Its reason is reported below.
+                with rdBase.BlockLogs():
+                    dataset = service.import_dataset(run, *_reference_inputs())
+                mapped = service.open_map(run, dataset["dataset_ref"])
+                result = service.save_selection(run, mapped["map_ref"], nodes=[node])
+                result.update(
+                    node=node,
+                    workspace=str(root),
+                    storage_backend="local",
+                    exclusions=dataset["exclusions"],
+                )
+                return _with_downloads(run, result, {"view_ref": args.html})
             if args.action == "import":
                 return service.import_dataset(run, *inputs)
             if args.action == "map":

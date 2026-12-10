@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from pathlib import Path
 
 from cs_copilot.examples.explorer import inspect_reference
 from cs_copilot.explorer.cli import add_commands, execute
@@ -54,7 +55,16 @@ def main(
     commands = parser.add_subparsers(dest="command")
     add_commands(commands)
     demo = commands.add_parser("demo", help="Explore the offline reference map.")
+    demo.set_defaults(action="demo")
     demo.add_argument("--node", help="Inspect a grid node such as N7.")
+    demo.add_argument(
+        "--html",
+        type=Path,
+        metavar="FILE",
+        help="Save a durable selection and write its offline HTML to a new file (default node: N7).",
+    )
+    demo.add_argument("--workspace", type=Path, help="Local workspace for the saved HTML demo.")
+    demo.add_argument("--session-id", help="Owning session for the saved HTML demo.")
     demo.add_argument(
         "--json", action="store_true", help="Print the map and selected rows as JSON."
     )
@@ -64,13 +74,27 @@ def main(
 
         run_interactive()
         return
-    if args.command in {"explorer", "doctor"}:
+    if args.command in {"explorer", "doctor"} or args.html is not None:
         try:
             result = execute(args, distribution=distribution)
         except (OSError, ValueError, KeyError, RuntimeError) as error:
             parser.exit(1, f"{program}: {error}\n")
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        if args.command == "demo" and not args.json:
+            print(f"Saved illustrative reference selection {result['node']}")
+            print(f"Compounds  {result['counts']['source_compounds']}")
+            print(f"Assays     {result['counts']['assay_observations']} observations")
+            for row in result["exclusions"]:
+                print(f"Excluded   {row['compound_id']}/{row['batch_id']} ({row['reason']})")
+            print(f"HTML       {result['downloaded']['view_ref']}")
+            print(f"Workspace  {result['workspace']}")
+            print(f"Session    {result['session_id']}")
+            print(f"Run        {result['run_id']}")
+            print(f"Selection  {result['selection_ref']}")
+        else:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
         return
+    if args.workspace is not None or args.session_id is not None:
+        demo.error("Use --html FILE to save a demo in a workspace or session.")
     try:
         view = inspect_reference(args.node)
     except ValueError as error:
