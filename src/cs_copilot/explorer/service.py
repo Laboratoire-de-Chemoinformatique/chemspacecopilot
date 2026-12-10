@@ -468,8 +468,32 @@ def export_selection(run: RunContext, selection_ref: str) -> dict:
         mime_type="chemical/x-mdl-sdfile",
         parents=(selection_ref,),
     )
+    excluded_keys = {_key(record) for record in dataset["exclusions"]}
+    mapped_keys = {_key(point) for point in map_doc["points"]}
+    outside_keys = mapped_keys.difference(_key(record) for record in rows)
+
+    def population_counts(keys):
+        return {
+            "source_compounds": len({compound_id for compound_id, _ in keys}),
+            "structure_records": len(keys),
+            "assay_observations": sum(_key(row) in keys for row in dataset["observations"]),
+        }
+
     manifest = {
         "selection_ref": selection_ref,
+        "population_accounting": {
+            "source_counts": _counts(dataset["compounds"], dataset["observations"]),
+            "dataset_exclusions": {
+                "counts": population_counts(excluded_keys),
+                "dataset_ref": map_doc["dataset_ref"],
+                "records_pointer": "/exclusions",
+            },
+            "mapped_outside_selection": {
+                "counts": population_counts(outside_keys),
+                "map_ref": selection["map_ref"],
+                "selection_ref": selection_ref,
+            },
+        },
         "map_ref": selection["map_ref"],
         "dataset_ref": map_doc["dataset_ref"],
         "membership_sha256": selection["membership_sha256"],
