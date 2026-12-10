@@ -43,3 +43,16 @@ Run the native regression from the ChemSpace development environment.
 MEDCHAIMIST_PYTHON=/path/to/medchaimist/python \
   python -m pytest -q tests/integration/test_medchaimist_handoff.py
 ```
+
+
+## Verified application boundary
+
+The cloud check used MedChAImist main at `d0ac9eee` (package version 0.5.3).
+Its own MCP tool loader reopened a selection created by the installed Codex
+plugin and returned the same membership digest. Its workspace upload and
+dataset readers also reopened the generated SDF and assay CSV. The two
+structures retained their opposite stereochemistry and custom SD properties.
+The three observations retained their original IDs, values, qualifiers and units.
+
+The regression suite invokes those native backend functions. An interactive
+chat or browser session with a configured model is a separate test.

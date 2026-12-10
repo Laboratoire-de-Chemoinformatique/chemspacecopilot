@@ -206,6 +206,8 @@ def audit(dist_dir: Path) -> None:
             "plugins/chemspace-copilot/.claude-plugin/plugin.json",
             "plugins/chemspace-copilot/skills/chemspace-explorer/SKILL.md",
             ".env.example",
+            "examples/medchaimist/README.md",
+            "examples/medchaimist/selection.py",
             "Dockerfile",
             "Dockerfile.minio",
             "docker-compose.yml",

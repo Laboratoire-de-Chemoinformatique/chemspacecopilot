@@ -1,0 +1,37 @@
+name: MedChAImist compatibility
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/cs_copilot/explorer/**'
+      - 'src/cs_copilot/mcp/**'
+      - 'examples/medchaimist/**'
+      - 'tests/integration/test_medchaimist_handoff.py'
+      - '.github/workflows/medchaimist-compat.yml'
+permissions:
+  contents: read
+jobs:
+  handoff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: AxelRolov/MedChAImist
+          ref: d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3
+          path: .host-source
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v8.0.0
+      - run: uv sync --frozen --extra mcp
+      - name: Provision the native host MCP and upload readers
+        run: |
+          uv venv "$RUNNER_TEMP/medchaimist-client"
+          uv pip install --python "$RUNNER_TEMP/medchaimist-client/bin/python" langchain-mcp-adapters==0.3.2 langchain-core==1.9.3 mcp==1.30.0 pydantic-settings python-dotenv rdkit==2025.9.4
+      - name: Reopen a selection and read the exported records in MedChAImist
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/.host-source/backend"
+          export MEDCHAIMIST_PYTHON="$RUNNER_TEMP/medchaimist-client/bin/python"
+          uv run --no-sync pytest tests/integration/test_medchaimist_handoff.py -q

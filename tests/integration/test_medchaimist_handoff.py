@@ -110,3 +110,74 @@ def test_native_medchaimist_reopens_existing_selection(tmp_path, monkeypatch):
         (r["observation_id"], r["relation"], r["value"], r["unit"])
         for r in readback["observations"]
     ] == [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM"), ("r03", "=", "20", "nM")]
+
+
+@pytest.mark.skipif(
+    not os.getenv("MEDCHAIMIST_PYTHON"),
+    reason="Set MEDCHAIMIST_PYTHON to a MedChAImist interpreter with RDKit",
+)
+def test_medchaimist_upload_reader_preserves_exported_source_data(tmp_path, monkeypatch):
+    from cs_copilot.explorer.artifacts import ExplorerStore
+    from cs_copilot.explorer.service import (
+        export_selection,
+        import_dataset,
+        open_map,
+        save_selection,
+    )
+    from cs_copilot.workflows import RunContext
+
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(tmp_path / "chemspace"))
+    run = RunContext.create("mcp-session", session_id="lab")
+    fixture = files("cs_copilot.examples").joinpath("explorer_v1")
+    dataset = import_dataset(
+        run,
+        *(
+            fixture.joinpath(n).read_bytes()
+            for n in ("registry.csv", "assays.csv", "structures.sdf")
+        ),
+    )
+    mapped = open_map(run, dataset["dataset_ref"])
+    saved = save_selection(run, mapped["map_ref"], nodes=["N7"])
+    exported = export_selection(run, saved["selection_ref"])
+    store = ExplorerStore(run)
+    for name, ref in (
+        ("structures.sdf", exported["sdf_ref"]),
+        ("observations.csv", exported["csv_ref"]),
+    ):
+        (tmp_path / name).write_bytes(store.read(ref))
+    program = """
+import json
+from pathlib import Path
+from medchaimist.session.context import session_scope
+from medchaimist.session.workspace import save_upload
+from medchaimist.tools.datasets import read_dataset_snapshot
+result = {}
+with session_scope('chemspace-exchange'):
+    for name in ('structures.sdf', 'observations.csv'):
+        entry = save_upload('chemspace-exchange', name, Path(name).read_bytes())
+        _, rows, digest = read_dataset_snapshot(entry.path)
+        result[name] = {'rows': rows, 'sha256': digest}
+print(json.dumps(result))
+"""
+    output = subprocess.run(
+        [os.environ["MEDCHAIMIST_PYTHON"], "-c", program],
+        env={**os.environ, "XDG_DATA_HOME": str(tmp_path / "host-data")},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    data = json.loads(output.stdout)
+    structures = data["structures.sdf"]
+    observations = data["observations.csv"]
+    assert structures["sha256"] == exported["output_sha256"]["sdf"]
+    assert observations["sha256"] == exported["output_sha256"]["csv"]
+    assert [(r["compound_id"], r["series_tag"], r["smiles"]) for r in structures["rows"]] == [
+        ("A", "pair-A", "C[C@H](O)C(=O)O"),
+        ("B", "pair-B", "C[C@@H](O)C(=O)O"),
+    ]
+    assert [
+        (r["observation_id"], r["relation"], r["value"], r["unit"]) for r in observations["rows"]
+    ] == [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM"), ("r03", "=", "20", "nM")]
