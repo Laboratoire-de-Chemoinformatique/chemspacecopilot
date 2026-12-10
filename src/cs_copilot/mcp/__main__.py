@@ -165,7 +165,7 @@ def _parse_args(
     )
     parser.add_argument(
         "--run-id",
-        default=None,
+        default=os.getenv("CS_COPILOT_RUN_ID") or None,
         help="Resume an existing v2 workflow run instead of creating a new run.",
     )
     parser.add_argument(

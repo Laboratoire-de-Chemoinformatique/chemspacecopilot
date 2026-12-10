@@ -33,6 +33,17 @@ logger = logging.getLogger(__name__)
 LOCAL_STORAGE_ROOT = Path("data")
 
 
+def local_storage_root() -> Path:
+    """Use an explicit absolute workspace across processes, or the legacy local root."""
+    value = os.environ.get("CHEMSPACE_WORKSPACE")
+    if not value:
+        return LOCAL_STORAGE_ROOT
+    root = Path(value).expanduser()
+    if not root.is_absolute():
+        raise ValueError("CHEMSPACE_WORKSPACE must be an absolute data directory")
+    return root
+
+
 def _normalize_storage_prefix(value: str) -> str:
     """Return a safe backend-relative storage prefix."""
 
@@ -1582,7 +1593,7 @@ class S3(metaclass=_S3Meta):
                 session_root = cls._local_session_path("").absolute()
                 return cls._normalize_relative_path(local_path.relative_to(session_root).as_posix())
             expanded_prefix = PurePosixPath(
-                LOCAL_STORAGE_ROOT.as_posix(),
+                local_storage_root().as_posix(),
                 cls.current_prefix(),
             )
             candidate_path = PurePosixPath(candidate)
@@ -1719,7 +1730,7 @@ class S3(metaclass=_S3Meta):
 
     @classmethod
     def _local_session_path(cls, rel: str) -> Path:
-        session_root = LOCAL_STORAGE_ROOT / Path(cls.current_prefix().strip("/"))
+        session_root = local_storage_root() / Path(cls.current_prefix().strip("/"))
         candidate = Path(rel)
         try:
             candidate.relative_to(session_root)

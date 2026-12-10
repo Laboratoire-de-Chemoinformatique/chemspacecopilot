@@ -1,0 +1,349 @@
+"""Explorer operations shared by native Python, command line and MCP clients."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+from bisect import bisect_right
+from importlib.resources import files
+
+from cs_copilot.workflows import RunContext
+
+from .artifacts import ExplorerStore
+from .registry import export_structures, parse_registry
+
+
+def _json(data: dict) -> bytes:
+    return json.dumps(
+        data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
+
+
+def _publish(store, kind, doc, *parents):
+    return store.put(
+        kind,
+        _json({"schema_version": 1, **doc}),
+        mime_type="application/json",
+        parents=tuple(parents),
+    )
+
+
+def _document(store, ref, kind):
+    if store.describe(ref)["kind"] != kind:
+        raise ValueError(f"Expected a {kind} artifact")
+    doc = json.loads(store.read(ref))
+    if doc.get("schema_version") != 1:
+        raise ValueError(f"Unsupported {kind} schema")
+    return doc
+
+
+def _scope(run):
+    return {"run_id": run.layout.run_id, "session_id": run.layout.session_id}
+
+
+def import_dataset(
+    run: RunContext, registry_csv: bytes, assays_csv: bytes, structures_sdf: bytes | None = None
+) -> dict:
+    """Validate source records before publishing any inputs or derived metadata."""
+    records = parse_registry(registry_csv, assays_csv, structures_sdf)
+    inputs = {"registry.csv": (registry_csv, "text/csv"), "assays.csv": (assays_csv, "text/csv")}
+    if structures_sdf is not None:
+        inputs["structures.sdf"] = (structures_sdf, "chemical/x-mdl-sdfile")
+    store = ExplorerStore(run)
+    refs = {
+        name: store.put("explorer_source", data, mime_type=mime)
+        for name, (data, mime) in inputs.items()
+    }
+    hashes = {name: hashlib.sha256(data).hexdigest() for name, (data, _) in inputs.items()}
+    snapshot = hashlib.sha256(_json(hashes)).hexdigest()
+    counts = _counts(records["compounds"], records["observations"])
+    doc = {**records, "source_refs": refs, "source_sha256": hashes, "snapshot_sha256": snapshot}
+    ref = _publish(store, "explorer_dataset", doc, *refs.values())
+    return {
+        **_scope(run),
+        "dataset_ref": ref,
+        "snapshot_sha256": snapshot,
+        "counts": counts,
+        "excluded_records": len(records["exclusions"]),
+        "exclusions": records["exclusions"][:100],
+    }
+
+
+def _counts(compounds, observations):
+    return {
+        "source_compounds": len({r["compound_id"] for r in compounds}),
+        "structure_records": len(compounds),
+        "assay_observations": len(observations),
+    }
+
+
+def _key(row):
+    return row["compound_id"], row["batch_id"]
+
+
+def _make_projection(dataset):
+    from rdkit import Chem, rdBase
+    from rdkit.Chem import Crippen, Descriptors
+
+    reference = json.loads(
+        files("cs_copilot.examples").joinpath("explorer_v1", "projection.json").read_bytes()
+    )
+    grid = reference["grid"]
+    fixture = dataset["source_sha256"] == reference["input_sha256"]
+    method = (
+        {"name": "illustrative-reference/v1", "description": reference["description"]}
+        if fixture
+        else {
+            "name": "rdkit-descriptor-grid/v1",
+            "rdkit_version": rdBase.rdkitVersion,
+            "x": "molecular weight (Da)",
+            "x_edges": [200, 400],
+            "y": "Crippen logP",
+            "y_edges": [1, 3],
+            "boundary": "A value equal to an edge enters the higher bin.",
+        }
+    )
+    excluded = {_key(row) for row in dataset["exclusions"]}
+    points = []
+    for row in dataset["compounds"]:
+        if _key(row) in excluded:
+            continue
+        point = {"compound_id": row["compound_id"], "batch_id": row["batch_id"]}
+        if fixture:
+            point["node"] = reference["assignments"][row["compound_id"]]
+        else:
+            mol = Chem.MolFromSmiles(row["smiles"])
+            weight, logp = Descriptors.MolWt(mol), Crippen.MolLogP(mol)
+            point.update(
+                node=grid[bisect_right(method["y_edges"], logp)][
+                    bisect_right(method["x_edges"], weight)
+                ],
+                molecular_weight=weight,
+                logp=logp,
+            )
+        points.append(point)
+    return grid, method, points
+
+
+def open_map(run: RunContext, dataset_ref: str) -> dict:
+    """Open the pinned reference or compute a fixed descriptor grid for a new dataset."""
+    from .figure import map_png
+
+    store = ExplorerStore(run)
+    dataset = _document(store, dataset_ref, "explorer_dataset")
+    grid, method, points = _make_projection(dataset)
+    identities = {node: set() for row in grid for node in row}
+    for point in points:
+        identities[point["node"]].add(point["compound_id"])
+    counts = {node: len(ids) for node, ids in identities.items()}
+    figure = store.put(
+        "explorer_figure",
+        map_png(grid, counts, method),
+        mime_type="image/png",
+        parents=(dataset_ref,),
+    )
+    header = {
+        "dataset_ref": dataset_ref,
+        "grid": grid,
+        "method": method,
+        "node_counts": counts,
+        "figure_ref": figure,
+    }
+    ref = _publish(store, "explorer_map", {**header, "points": points}, dataset_ref, figure)
+    return {**_scope(run), **header, "map_ref": ref}
+
+
+def _load_population(store, map_ref, *, nodes=None, compounds=None):
+    if nodes is not None and compounds is not None:
+        raise ValueError("Choose nodes or compound IDs for one selector")
+    map_doc = _document(store, map_ref, "explorer_map")
+    dataset = _document(store, map_doc["dataset_ref"], "explorer_dataset")
+    points = map_doc["points"]
+    if nodes is not None:
+        wanted = set(nodes)
+        if unknown := wanted.difference(map_doc["node_counts"]):
+            raise ValueError(f"Unknown map nodes: {sorted(unknown)}")
+        points = [p for p in points if p["node"] in wanted]
+    elif compounds is not None:
+        wanted = set(compounds)
+        if unknown := wanted.difference(p["compound_id"] for p in points):
+            raise ValueError(f"Unknown or excluded compound IDs: {sorted(unknown)}")
+        points = [p for p in points if p["compound_id"] in wanted]
+    keys = {_key(p) for p in points}
+    rows = [r for r in dataset["compounds"] if _key(r) in keys]
+    assays = [r for r in dataset["observations"] if _key(r) in keys]
+    return map_doc, dataset, rows, assays
+
+
+def _page(run, map_ref, map_doc, rows, assays, cursor, limit):
+    if not 1 <= limit <= 500 or cursor < 0 or cursor > max(len(rows), len(assays)):
+        raise ValueError("Invalid cursor or limit (limit must be between 1 and 500)")
+    end = cursor + limit
+    return {
+        **_scope(run),
+        "dataset_ref": map_doc["dataset_ref"],
+        "map_ref": map_ref,
+        "figure_ref": map_doc["figure_ref"],
+        "counts": _counts(rows, assays),
+        "compounds": rows[cursor:end],
+        "observations": assays[cursor:end],
+        "next_cursor": end if end < max(len(rows), len(assays)) else None,
+    }
+
+
+def inspect_view(
+    run: RunContext,
+    map_ref: str,
+    *,
+    nodes: list[str] | None = None,
+    compounds: list[str] | None = None,
+    cursor: int = 0,
+    limit: int = 100,
+) -> dict:
+    map_doc, _, rows, assays = _load_population(
+        ExplorerStore(run), map_ref, nodes=nodes, compounds=compounds
+    )
+    return _page(run, map_ref, map_doc, rows, assays, cursor, limit)
+
+
+def _membership(snapshot, rows, assays):
+    return {
+        "source_snapshot": snapshot,
+        "structure_records": sorted([*_key(r)] for r in rows),
+        "observations": sorted(r["observation_id"] for r in assays),
+    }
+
+
+def save_selection(
+    run: RunContext,
+    map_ref: str,
+    *,
+    nodes: list[str] | None = None,
+    compounds: list[str] | None = None,
+) -> dict:
+    store = ExplorerStore(run)
+    map_doc, dataset, rows, assays = _load_population(
+        store, map_ref, nodes=nodes, compounds=compounds
+    )
+    membership = _membership(dataset["snapshot_sha256"], rows, assays)
+    digest = hashlib.sha256(_json(membership)).hexdigest()
+    selector = (
+        {"nodes": sorted(set(nodes))}
+        if nodes is not None
+        else {"compounds": sorted(set(compounds))} if compounds is not None else {}
+    )
+    ref = _publish(
+        store,
+        "explorer_selection",
+        {
+            "map_ref": map_ref,
+            "selector": selector,
+            "membership": membership,
+            "membership_sha256": digest,
+        },
+        map_ref,
+    )
+    return {
+        **_page(run, map_ref, map_doc, rows, assays, 0, 100),
+        "selection_ref": ref,
+        "membership_sha256": digest,
+    }
+
+
+def _saved(store, ref):
+    selection = _document(store, ref, "explorer_selection")
+    map_doc, dataset, rows, assays = _load_population(
+        store, selection["map_ref"], **selection["selector"]
+    )
+    membership = _membership(dataset["snapshot_sha256"], rows, assays)
+    if (
+        membership != selection["membership"]
+        or hashlib.sha256(_json(membership)).hexdigest() != selection["membership_sha256"]
+    ):
+        raise ValueError("Saved membership differs from the versioned source records")
+    return selection, map_doc, dataset, rows, assays
+
+
+def get_selection(
+    run: RunContext, selection_ref: str, *, cursor: int = 0, limit: int = 100
+) -> dict:
+    selection, map_doc, _, rows, assays = _saved(ExplorerStore(run), selection_ref)
+    return {
+        **_page(run, selection["map_ref"], map_doc, rows, assays, cursor, limit),
+        "selection_ref": selection_ref,
+        "membership_sha256": selection["membership_sha256"],
+    }
+
+
+def compare_selections(run: RunContext, left_ref: str, right_ref: str) -> dict:
+    store = ExplorerStore(run)
+    left, right = (_document(store, r, "explorer_selection") for r in (left_ref, right_ref))
+    if left["map_ref"] != right["map_ref"]:
+        raise ValueError("Select a common reference map before comparing memberships")
+    result = {}
+
+    def members(doc, kind):
+        records = doc["membership"][kind]
+        return (
+            {tuple(record) for record in records} if kind == "structure_records" else set(records)
+        )
+
+    for key in ("structure_records", "observations"):
+        a, b = members(left, key), members(right, key)
+        result[key] = {
+            k: {"count": len(v), "preview": sorted(v)[:100]}
+            for k, v in (("both", a & b), ("left_only", a - b), ("right_only", b - a))
+        }
+    return {
+        **_scope(run),
+        "map_ref": left["map_ref"],
+        "left_ref": left_ref,
+        "right_ref": right_ref,
+        **result,
+    }
+
+
+def export_selection(run: RunContext, selection_ref: str) -> dict:
+    store = ExplorerStore(run)
+    selection, map_doc, dataset, rows, assays = _saved(store, selection_ref)
+    sources = dataset["source_refs"]
+    header = next(
+        csv.reader(io.StringIO(store.read(sources["assays.csv"]).decode("utf-8-sig"), newline=""))
+    )
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=header, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(assays)
+    sdf = export_structures(
+        rows, store.read(sources["structures.sdf"]) if "structures.sdf" in sources else None
+    )
+    csv_ref = store.put(
+        "explorer_assay_export",
+        output.getvalue().encode("utf-8"),
+        mime_type="text/csv",
+        parents=(selection_ref,),
+    )
+    sdf_ref = store.put(
+        "explorer_structure_export",
+        sdf,
+        mime_type="chemical/x-mdl-sdfile",
+        parents=(selection_ref,),
+    )
+    manifest = {
+        "selection_ref": selection_ref,
+        "map_ref": selection["map_ref"],
+        "dataset_ref": map_doc["dataset_ref"],
+        "membership_sha256": selection["membership_sha256"],
+        "source_sha256": dataset["source_sha256"],
+        "sdf_ref": sdf_ref,
+        "csv_ref": csv_ref,
+        "counts": _counts(rows, assays),
+        "output_sha256": {
+            "sdf": store.describe(sdf_ref)["sha256"],
+            "csv": store.describe(csv_ref)["sha256"],
+        },
+    }
+    ref = _publish(store, "explorer_export", manifest, selection_ref, csv_ref, sdf_ref)
+    return {**_scope(run), **manifest, "manifest_ref": ref}
