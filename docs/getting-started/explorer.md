@@ -1,5 +1,22 @@
 # Explorer command line
 
+## Install the standalone CPU application
+
+On Linux with Python 3.12, open a terminal at the repository root and run
+
+```sh
+python3.12 -m venv .venv-explorer
+. .venv-explorer/bin/activate
+python -m pip install ./packaging/explorer
+chemspace-explorer
+```
+
+This opens the bundled map. Run `chemspace-explorer doctor` for installation diagnostics or `chemspace-explorer import --reference` to start saving work. An administrator can build the redistributable wheel with `uv build packaging/explorer --out-dir dist/explorer`. The wheel has six direct dependencies. It installs a dedicated command and can share a workspace with the full application's MCP server.
+
+The examples below use the full application's `cscopilot explorer` command. For the standalone install use `chemspace-explorer` in its place. For example, `chemspace-explorer save --map "$map_ref" --node N7 --name "Stereo pair"` saves the same selection as the full application.
+
+## Preview the example
+
 Use `cscopilot demo --node N7` to preview the bundled chemical-space map. To save a selection and take its original records into another tool, use the Explorer commands below. They work offline with the local storage backend and require no model credentials.
 
 ## Save a selection
@@ -13,12 +30,12 @@ cscopilot doctor --profile explorer
 
 cscopilot explorer import --reference > dataset.json
 dataset_ref=$(python -c 'import json; print(json.load(open("dataset.json"))["dataset_ref"])')
-cscopilot explorer map --dataset "$dataset_ref" --figure map.png > map.json
+cscopilot explorer map --dataset "$dataset_ref" --figure map.png --html map.html > map.json
 map_ref=$(python -c 'import json; print(json.load(open("map.json"))["map_ref"])')
 cscopilot explorer inspect --map "$map_ref" --node N7
-cscopilot explorer save --map "$map_ref" --node N7 > selection.json
+cscopilot explorer save --map "$map_ref" --node N7 --name "Stereo pair" > selection.json
 selection_ref=$(python -c 'import json; print(json.load(open("selection.json"))["selection_ref"])')
-cscopilot explorer get --selection "$selection_ref"
+cscopilot explorer get --selection "$selection_ref" --html selected.html
 cscopilot explorer export --selection "$selection_ref" --output-dir selected-records
 ```
 

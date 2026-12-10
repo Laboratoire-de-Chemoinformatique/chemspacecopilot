@@ -7,7 +7,7 @@ from cs_copilot.examples.explorer import inspect_reference
 from cs_copilot.explorer.cli import add_commands, execute
 
 
-def _print_map(view: dict) -> None:
+def _print_map(view: dict, program: str) -> None:
     print(f"ChemSpace Explorer · {view['source']}")
     print(view["description"])
     print("\nMap · each cell shows node:compound count")
@@ -40,13 +40,15 @@ def _print_map(view: dict) -> None:
     for compound_id, reason in view["exclusions"].items():
         print(f"\nExcluded from map: {compound_id} ({reason})")
     if view["node"] is None:
-        print("\nInspect a region with: cscopilot demo --node N7")
+        print(f"\nInspect a region with: {program} demo --node N7")
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(
+    argv: list[str] | None = None, *, program: str = "cscopilot", distribution: str = "cs-copilot"
+) -> None:
     """Run the original interactive agent by default, or inspect the demo."""
     parser = argparse.ArgumentParser(
-        prog="cscopilot",
+        prog=program,
         description="Open the interactive Agno agent, or explore the bundled reference map.",
     )
     commands = parser.add_subparsers(dest="command")
@@ -64,9 +66,9 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.command in {"explorer", "doctor"}:
         try:
-            result = execute(args)
+            result = execute(args, distribution=distribution)
         except (OSError, ValueError, KeyError, RuntimeError) as error:
-            parser.exit(1, f"cscopilot: {error}\n")
+            parser.exit(1, f"{program}: {error}\n")
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return
     try:
@@ -76,7 +78,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.json:
         print(json.dumps(view, ensure_ascii=False, indent=2))
     else:
-        _print_map(view)
+        _print_map(view, program)
 
 
 if __name__ == "__main__":

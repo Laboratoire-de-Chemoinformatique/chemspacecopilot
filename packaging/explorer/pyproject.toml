@@ -1,0 +1,32 @@
+[project]
+name = "cs-copilot-explorer"
+version = "0.4.0"
+description = "Local CPU-based chemical-space maps, saved selections and registry exports"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "fsspec>=2025.9,<2027",
+    "matplotlib>=3.8,<4",
+    "numpy>=2,<3",
+    "pandas>=2.2,<3",
+    "PyYAML>=6,<7",
+    "rdkit>=2025.9.1,<2027",
+]
+
+[project.scripts]
+chemspace-explorer = "chemspace_explorer:main"
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/hatch_build.py", "/smoke_install.py", "/pyproject.toml", "/README.md", "/LICENSE"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chemspace_explorer"]

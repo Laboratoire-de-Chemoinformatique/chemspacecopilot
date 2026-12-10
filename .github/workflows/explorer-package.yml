@@ -1,0 +1,28 @@
+name: Standalone Explorer package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  installed-workflow:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v8.0.0
+      - name: Build the standalone wheel from its source archive
+        run: uv build packaging/explorer --out-dir "$RUNNER_TEMP/explorer-dist"
+      - name: Install and exercise the wheel outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv explorer-venv
+          explorer-venv/bin/python -m pip install explorer-dist/*.whl
+          explorer-venv/bin/python -m pip check
+          explorer-venv/bin/python -I "$GITHUB_WORKSPACE/packaging/explorer/smoke_install.py" --command "$RUNNER_TEMP/explorer-venv/bin/chemspace-explorer"

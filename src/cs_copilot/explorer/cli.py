@@ -4,7 +4,7 @@ import argparse
 import os
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from importlib.metadata import version
 from importlib.resources import files
 from importlib.util import find_spec
@@ -55,6 +55,7 @@ def add_commands(commands):
     )
     inspector = actions.add_parser("inspect", help="Inspect a map or a subset of it.")
     saver = actions.add_parser("save", help="Save a selection on a map.")
+    saver.add_argument("--name", help="Name the saved selection.")
     for command in (inspector, saver):
         command.add_argument("--map", required=True, help="Map artifact reference.")
         selector = command.add_mutually_exclusive_group()
@@ -69,6 +70,10 @@ def add_commands(commands):
         )
     getter = actions.add_parser("get", help="Read a saved selection.")
     getter.add_argument("--selection", required=True)
+    for command in (mapper, saver, getter):
+        command.add_argument(
+            "--html", type=Path, help="Save the interactive offline view as a new HTML file."
+        )
     for command in (inspector, getter):
         command.add_argument("--cursor", type=int, default=0)
         command.add_argument("--limit", type=int, default=100)
@@ -155,19 +160,24 @@ def _inputs(args):
     )
 
 
-def _download(run, result, output_dir: Path, names: dict[str, str]) -> dict:
+def _with_downloads(run, result, paths: dict[str, Path | None]) -> dict:
     from cs_copilot.explorer.artifacts import ExplorerStore
 
     store = ExplorerStore(run)
-    output_dir = output_dir.expanduser().resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output_dir) as temp_dir:
+    with ExitStack() as cleanup:
         linked = []
-        for key, name in names.items():
-            Path(temp_dir, name).write_bytes(store.read(result[key]))
+        staged = {}
+        for key, path in paths.items():
+            if path is None:
+                continue
+            destination = path.expanduser().absolute()
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            temp_dir = cleanup.enter_context(tempfile.TemporaryDirectory(dir=destination.parent))
+            source = Path(temp_dir, "download")
+            source.write_bytes(store.read(result[key]))
+            staged[key] = (source, destination)
         try:
-            for name in names.values():
-                source, dest = Path(temp_dir, name), output_dir / name
+            for source, dest in staged.values():
                 # Hard-linking a complete file in the same filesystem atomically refuses collisions.
                 os.link(source, dest)
                 linked.append((source, dest))
@@ -176,10 +186,12 @@ def _download(run, result, output_dir: Path, names: dict[str, str]) -> dict:
                 if dest.exists() and dest.samefile(source):
                     dest.unlink()
             raise
-    return {key: str(output_dir / name) for key, name in names.items()}
+    if staged:
+        result["downloaded"] = {key: str(dest) for key, (_, dest) in staged.items()}
+    return result
 
 
-def _doctor(root: Path) -> dict:
+def _doctor(root: Path, distribution: str) -> dict:
     from cs_copilot.storage import get_s3_config
 
     backend = get_s3_config().storage_backend()
@@ -192,10 +204,11 @@ def _doctor(root: Path) -> dict:
     fixes = []
     if not rdkit_installed or not matplotlib_installed:
         fixes.append("Install the Explorer runtime dependencies for chemistry and map rendering.")
-    if not mcp_installed:
+    if not mcp_installed and distribution == "cs-copilot":
         fixes.append("Install the MCP extra to connect an external client.")
     return {
-        "version": version("cs-copilot"),
+        "distribution": distribution,
+        "version": version(distribution),
         "executable": sys.executable,
         "workspace": str(root),
         "storage_backend": backend,
@@ -207,7 +220,7 @@ def _doctor(root: Path) -> dict:
     }
 
 
-def execute(args) -> dict:
+def execute(args, *, distribution="cs-copilot") -> dict:
     """Resolve CLI state for this invocation and delegate to the shared Explorer service."""
     configured = getattr(args, "workspace", None)
     if configured is None:
@@ -219,7 +232,7 @@ def execute(args) -> dict:
     root = configured.expanduser().resolve()
     with _workspace_scope(root):
         if args.command == "doctor":
-            return _doctor(root)
+            return _doctor(root, distribution)
 
         from cs_copilot.explorer import service
         from cs_copilot.storage import S3, validate_identifier
@@ -241,12 +254,9 @@ def execute(args) -> dict:
                 return service.import_dataset(run, *inputs)
             if args.action == "map":
                 result = service.open_map(run, args.dataset)
-                if args.figure:
-                    figure = args.figure.expanduser()
-                    result["downloaded"] = _download(
-                        run, result, figure.parent, {"figure_ref": figure.name}
-                    )
-                return result
+                return _with_downloads(
+                    run, result, {"figure_ref": args.figure, "view_ref": args.html}
+                )
             if args.action == "inspect":
                 return service.inspect_view(
                     run,
@@ -257,13 +267,15 @@ def execute(args) -> dict:
                     limit=args.limit,
                 )
             if args.action == "save":
-                return service.save_selection(
-                    run, args.map, nodes=args.nodes, compounds=args.compounds
+                result = service.save_selection(
+                    run, args.map, nodes=args.nodes, compounds=args.compounds, name=args.name
                 )
+                return _with_downloads(run, result, {"view_ref": args.html})
             if args.action == "get":
-                return service.get_selection(
+                result = service.get_selection(
                     run, args.selection, cursor=args.cursor, limit=args.limit
                 )
+                return _with_downloads(run, result, {"view_ref": args.html})
             if args.action == "compare":
                 return service.compare_selections(run, args.left, args.right)
             result = service.export_selection(run, args.selection)
@@ -273,5 +285,7 @@ def execute(args) -> dict:
                     "sdf_ref": "structures.sdf",
                     "csv_ref": "observations.csv",
                 }
-                result["downloaded"] = _download(run, result, args.output_dir, names)
+                return _with_downloads(
+                    run, result, {key: args.output_dir / name for key, name in names.items()}
+                )
             return result
