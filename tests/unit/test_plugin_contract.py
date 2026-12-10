@@ -15,13 +15,20 @@ def test_repo_plugin_manifest_and_mcp_profile_are_thin_and_versioned():
     mcp = json.loads((PLUGIN / ".mcp.json").read_text())
 
     assert manifest["name"] == "chemspace-copilot"
-    assert manifest["version"] == "0.4.0"
+    assert manifest["version"] == "0.4.1"
     assert manifest["skills"] == "./skills/"
-    assert manifest["mcpServers"] == "./.mcp.json"
     assert "apps" not in manifest
     server = mcp["mcpServers"]["chemspace-copilot"]
     assert server["command"] == "cscopilot-mcp"
     assert server["args"] == ["--profile", "standard"]
+    # Codex filters its MCP child environment. Forward optional run coordinates
+    # while keeping the same server executable and profile as Claude Code.
+    assert manifest["mcpServers"] == {
+        "chemspace-copilot": {
+            **server,
+            "env_vars": ["CHEMSPACE_WORKSPACE", "SESSION_ID", "CS_COPILOT_RUN_ID"],
+        }
+    }
 
 
 def test_bridge_skill_has_no_scientific_procedure_copy():

@@ -39,4 +39,6 @@ Use the same data directory for both clients. Start the second client with the
 session and run IDs that created the selection set in `SESSION_ID` and
 `CS_COPILOT_RUN_ID` respectively. Supply the saved selection URI to the skill.
 A run on a different machine requires shared authorized storage. Keep the run
-variable unset to start a fresh run.
+variable unset to start a fresh run. Codex forwards these optional IDs and
+`CHEMSPACE_WORKSPACE` from its environment when it starts the MCP server.
+Restart the client after changing the variables.

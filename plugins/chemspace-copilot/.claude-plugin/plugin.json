@@ -1,6 +1,6 @@
 {
   "name": "chemspace-copilot",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Explore chemical-space maps, save selections and inspect the original assay records through ChemSpace Copilot.",
   "author": {"name": "Laboratoire de Chemoinformatique"},
   "homepage": "https://github.com/Laboratoire-de-Chemoinformatique/chemspacecopilot",
