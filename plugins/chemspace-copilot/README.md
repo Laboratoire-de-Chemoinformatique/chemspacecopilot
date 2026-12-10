@@ -1,0 +1,42 @@
+# ChemSpace Copilot for Claude Code and Codex
+
+Both clients use the same stdio MCP server and Explorer skill. Install the
+ChemSpace Copilot checkout with its MCP extra first. From the checkout on a
+POSIX system, run the commands below and start the client from that shell.
+Set a private directory for the shared local data. The server executable must
+remain on the client's PATH when the plugin is used.
+
+```sh
+uv sync --frozen --extra mcp
+export PATH="$PWD/.venv/bin:$PATH"
+export CHEMSPACE_WORKSPACE="$HOME/.local/share/chemspace-copilot"
+```
+
+## Claude Code
+
+```sh
+claude plugin marketplace add "$PWD"
+claude plugin install chemspace-copilot@chemspace
+```
+
+Start Claude Code and invoke `/chemspace-copilot:chemspace-explorer`.
+Ask it to show the original observations in N7 of the bundled example.
+
+## Codex
+
+```sh
+codex plugin marketplace add "$PWD"
+codex plugin add chemspace-copilot@personal
+```
+
+The existing Codex marketplace is named `personal`. Start Codex and ask it to
+use the ChemSpace Explorer skill to inspect N7. Expect two compounds and three
+observations, including one bounded value. The bundled grid is illustrative.
+
+## Continue a saved selection in another client
+
+Use the same data directory for both clients. Start the second client with the
+session and run IDs that created the selection set in `SESSION_ID` and
+`CS_COPILOT_RUN_ID` respectively. Supply the saved selection URI to the skill.
+A run on a different machine requires shared authorized storage. Keep the run
+variable unset to start a fresh run.

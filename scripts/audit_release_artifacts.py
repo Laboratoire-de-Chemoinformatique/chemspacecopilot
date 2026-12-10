@@ -202,6 +202,9 @@ def audit(dist_dir: Path) -> None:
         required={
             *(f"src/{path}" for path in explorer_files),
             ".agents/plugins/marketplace.json",
+            ".claude-plugin/marketplace.json",
+            "plugins/chemspace-copilot/.claude-plugin/plugin.json",
+            "plugins/chemspace-copilot/skills/chemspace-explorer/SKILL.md",
             ".env.example",
             "Dockerfile",
             "Dockerfile.minio",

@@ -92,3 +92,16 @@ def test_release_archive_auditor_rejects_runtime_paths_and_key_signatures():
         b"sk-" + b"svcacct-" + b"1234567890abcdefghijklmnop",
     ):
         assert any(pattern.search(token) for pattern in module.STRONG_SECRET_PATTERNS)
+
+
+def test_claude_and_codex_install_the_same_explorer_skill_and_server():
+    marketplace = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
+    [entry] = marketplace["plugins"]
+    assert ROOT / entry["source"] == PLUGIN
+    claude = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
+    codex = json.loads((PLUGIN / ".codex-plugin/plugin.json").read_text())
+    assert claude["name"] == codex["name"] == entry["name"]
+    assert claude["version"] == codex["version"]
+    assert (PLUGIN / ".mcp.json").is_file()
+    skill = (PLUGIN / "skills/chemspace-explorer/SKILL.md").read_text()
+    assert "explorer_save_selection" in skill and "explorer_get_selection" in skill

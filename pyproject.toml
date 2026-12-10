@@ -80,6 +80,7 @@ packages = ["src/cs_copilot"]
 [tool.hatch.build.targets.sdist]
 only-include = [
     ".agents",
+    ".claude-plugin",
     ".chainlitignore",
     ".dockerignore",
     ".env.example",

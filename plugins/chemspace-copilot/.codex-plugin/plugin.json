@@ -14,7 +14,7 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "ChemSpace Copilot",
-    "shortDescription": "Agentic chemical-space analysis in Codex.",
+    "shortDescription": "Explore maps, assays and saved selections in Codex.",
     "longDescription": "Plan and execute reproducible ChEMBL, GTM, chemoinformatics, molecular-design, peptide-design, and reporting workflows through a profile-restricted MCP server.",
     "developerName": "Laboratoire de Chemoinformatique",
     "category": "Productivity",
@@ -22,7 +22,7 @@
     "websiteURL": "https://github.com/Laboratoire-de-Chemoinformatique/chemspacecopilot",
     "defaultPrompt": [
       "Build a ChEMBL-to-GTM report for my target.",
-      "Analyze this molecular dataset in chemical space.",
+      "Open my saved Explorer selection and export its original assay rows.",
       "Design and assess candidate molecules."
     ]
   },

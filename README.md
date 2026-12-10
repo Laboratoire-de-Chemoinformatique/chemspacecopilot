@@ -67,6 +67,12 @@ External client ──► MCP profiles and adapters ─────────�
 
 ## Quick Start
 
+### Claude Code and Codex plugins
+
+Install the ChemSpace Copilot plugin in either client to inspect chemical-space maps
+and original assay records. Both plugins use the same server, skills and saved
+references. [Install and use the plugins](plugins/chemspace-copilot/README.md)
+
 ### Explore a reference map
 
 From a checkout with `uv`, open the bundled example and inspect its stereoisomer pair.
