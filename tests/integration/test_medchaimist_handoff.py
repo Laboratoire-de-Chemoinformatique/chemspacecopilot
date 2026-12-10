@@ -79,8 +79,7 @@ def test_native_medchaimist_reopens_existing_selection(tmp_path, monkeypatch):
     verify_native_readback(tmp_path, workspace, saved, environment=os.environ)
 
 
-def verify_native_readback(tmp_path, workspace, saved, *, environment, command_prefix=()):
-    """Read through the real host loader and verify the original N7 source records."""
+def native_host(tmp_path, workspace, saved, environment):
     interpreter = shutil.which(os.environ["MEDCHAIMIST_PYTHON"])
     assert interpreter, "MEDCHAIMIST_PYTHON must point to the MedChAImist interpreter"
     server = shutil.which("cscopilot-mcp", path=str(Path(sys.executable).parent))
@@ -91,16 +90,12 @@ def verify_native_readback(tmp_path, workspace, saved, *, environment, command_p
         "MCP_SERVERS_JSON": json.dumps(host_config),
         "XDG_DATA_HOME": str(tmp_path / "host-data"),
     }
+    return os.path.abspath(interpreter), host_env
+
+
+def run_host_command(tmp_path, interpreter, host_env, arguments, command_prefix=()):
     output = subprocess.run(
-        [
-            *command_prefix,
-            os.path.abspath(interpreter),
-            str(EXAMPLE),
-            "read",
-            saved["selection_ref"],
-            "--limit",
-            "3",
-        ],
+        [*command_prefix, interpreter, *arguments],
         env=host_env,
         cwd=tmp_path,
         capture_output=True,
@@ -108,7 +103,19 @@ def verify_native_readback(tmp_path, workspace, saved, *, environment, command_p
         timeout=120,
     )
     assert output.returncode == 0, output.stderr
-    readback = json.loads(output.stdout)
+    return json.loads(output.stdout)
+
+
+def verify_native_readback(tmp_path, workspace, saved, *, environment, command_prefix=()):
+    """Read through the real host loader and verify the original N7 source records."""
+    interpreter, host_env = native_host(tmp_path, workspace, saved, environment)
+    readback = run_host_command(
+        tmp_path,
+        interpreter,
+        host_env,
+        [str(EXAMPLE), "read", saved["selection_ref"], "--limit", "3"],
+        command_prefix,
+    )
     assert readback["session_id"] == saved["session_id"]
     assert readback["run_id"] == saved["run_id"]
     assert readback["selection_ref"] == saved["selection_ref"]
@@ -121,6 +128,53 @@ def verify_native_readback(tmp_path, workspace, saved, *, environment, command_p
         (r["observation_id"], r["relation"], r["value"], r["unit"])
         for r in readback["observations"]
     ] == [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM"), ("r03", "=", "20", "nM")]
+
+    shown = run_host_command(
+        tmp_path,
+        interpreter,
+        host_env,
+        [str(EXAMPLE), "show", saved["selection_ref"]],
+        command_prefix,
+    )
+    assert shown["selection_ref"] == saved["selection_ref"]
+    assert shown["membership_sha256"] == saved["membership_sha256"]
+    # Reload using the workbench's reader in a new process. Only persisted artifact
+    # events appear in its Artifacts panel.
+    load_session = """
+import json, sys
+from medchaimist.session import store
+session = store.load(sys.argv[1])
+assert len(session.turns) == 1
+print(json.dumps([event["data"] for event in session.turns[0].events if event["type"] == "artifact"]))
+"""
+    artifacts = run_host_command(
+        tmp_path,
+        interpreter,
+        host_env,
+        ["-c", load_session, shown["thread_id"]],
+        command_prefix,
+    )
+    (plot,) = [a["data"] for a in artifacts if a["kind"] == "plot"]
+    assert plot["chart"] == "scatter"
+    nodes = {point["node"]: point for point in plot["points"]}
+    assert set(nodes) == {f"N{i}" for i in range(9)}
+    assert (nodes["N7"]["x"], nodes["N7"]["y"]) == (1, 2)
+    counts = {n: (p["selected_compounds"], p["total_compounds"]) for n, p in nodes.items()}
+    assert counts["N7"] == (2, 2) and counts["N3"] == (0, 1)
+    assert all(counts[n] == (0, 0) for n in counts.keys() - {"N7", "N3"})
+    tables = [a["data"]["rows"] for a in artifacts if a["kind"] == "table"]
+    (assays,) = [rows for rows in tables if rows and "observation_id" in rows[0]]
+    assert [(r["observation_id"], r["relation"], r["value"], r["unit"]) for r in assays] == [
+        ("r01", "=", "10", "nM"),
+        ("r02", "<", "10", "nM"),
+        ("r03", "=", "20", "nM"),
+    ]
+    (compounds,) = [rows for rows in tables if rows and "smiles" in rows[0]]
+    assert [(r["compound_id"], r["batch_id"], r["smiles"]) for r in compounds] == [
+        ("A", "A1", "C[C@H](O)C(=O)O"),
+        ("B", "B1", "C[C@@H](O)C(=O)O"),
+    ]
+    assert any(saved["membership_sha256"] in row.values() for table in tables for row in table)
 
 
 @pytest.mark.skipif(

@@ -38,16 +38,28 @@ Add the printed `chemspace-explorer` entry to MedChAImist’s existing `mcp_serv
 
 Start MedChAImist with this configuration. In **Settings → MCP servers**, check that `chemspace-explorer` connects. In Plan-Execute, ask “Use explorer_get_selection on SELECTION_REF and list each compound’s original isomeric SMILES, batch ID and the reported qualifier for each observation.” The pinned host code also accepts `agents: ["chemist"]` for its chemist specialist. [Host tool assignment](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/registry.py#L642-L658)
 
-## View the saved region
+## Open the saved region in the workbench
 
-MedChAImist 0.5.3 exposes the content of the Explorer MCP response as text. To see precisely the map underlying that response, use the selection reference from the same run to save a portable, offline view. Open `selection.html` in a browser. Its map, batch IDs and assay table refer to the saved selection.
+From the ChemSpace checkout, run the import with the **MedChAImist interpreter** and the MCP configuration above. Use the same operating-system user and XDG data directory as the MedChAImist application.
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py show SELECTION_REF
+```
+
+Open MedChAImist, choose the new **ChemSpace selection import** session in the sidebar, and open **Artifacts**. Each import creates a new local session and prints its title and thread ID. The import itself requires no model call. A fresh MedChAImist workbench asks you to configure a model at first launch.
+
+The scatter plot has one point per original map cell. Hover over N7 in the example to see **2 of 2** distinct source compounds selected. N3 shows **0 of 1**. Point positions are grid indices. The original map method and bin labels accompany the plotted cells. The source tables retain the original batch IDs, isomeric structures and measurement qualifiers. The provenance table identifies the dataset, map, selection and membership checksum.
+
+For large selections the plot counts cover the entire selection. Each native table previews up to 50 records and shows how many records it represents. Use the returned cursor with the `read` command for additional rows, or export the full CSV and SDF. If a saved map cannot supply grid coordinates, the workbench keeps the source tables and marks the plot unavailable.
+
+The import uses the native MCP loader, session store and plot/table format of the installed MedChAImist. The ordinary MCP tool response in a chat remains available as text. [Host MCP response adapter](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/adapter.py#L62-L90) · [Host scatter renderer](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/frontend/src/components/artifacts/Plot.tsx#L89-L131)
+
+For a portable view to open outside the workbench, run the following in ChemSpace and open `selection.html` in a browser.
 
 ```sh
 cscopilot explorer get --workspace "$CHEMSPACE_WORKSPACE" --session-id lab \
   --run-id RUN_ID --selection SELECTION_REF --html selection.html
 ```
-
-MedChAImist also has a native scatter renderer. A future inline view can use that renderer with the saved Explorer coordinates and selection membership. The current handoff delivers the map as HTML and the observations through MCP. [Host MCP response adapter](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/adapter.py#L62-L90) · [Host scatter renderer](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/frontend/src/components/artifacts/Plot.tsx#L89-L131)
 
 ## Verify the handoff without a model
 
