@@ -4,6 +4,7 @@
 
 from types import SimpleNamespace
 
+import pytest
 from agno.agent import Agent
 from agno.models.base import Model
 
@@ -240,3 +241,28 @@ def test_agent_factory_merges_defaults_into_shared_session_state():
     assert shared_state["data_file_paths"]["clean_dataset_path"] == "clean.csv"
     assert shared_state["data_file_paths"]["dataset_path"] is None
     assert shared_state["agent_only"] == {"enabled": True}
+
+
+def test_requested_team_constructs_only_its_members(monkeypatch):
+    _patch_lightweight_team_dependencies(monkeypatch)
+    created = []
+    make = teams.create_agent
+
+    def record(role, **kwargs):
+        created.append(role)
+        return make(role, **kwargs)
+
+    monkeypatch.setattr(teams, "create_agent", record)
+    model = _ConstructionModel(id="test-model", provider="test")
+    roles = ["report_generator", "gtm_agent"]
+    team = teams.get_cs_copilot_agent_team(model, specialists=roles, enable_memory=False)
+    assert created == roles
+    state = team.session_state
+    assert list(state["agentic_contracts"]["member_roles"].values()) == roles
+    assert all(member.session_state is state for member in team.members)
+    assert "peptide_designer" not in state["agentic_contracts"]["role_profiles"]
+    assert "Peptide Designer" not in team.description
+    for invalid in ([], ["gtm_agent", "gtm_agent"], ["unknown"], "gtm_agent"):
+        with pytest.raises(ValueError):
+            teams.get_cs_copilot_agent_team(model, specialists=invalid, enable_memory=False)
+    assert created == roles

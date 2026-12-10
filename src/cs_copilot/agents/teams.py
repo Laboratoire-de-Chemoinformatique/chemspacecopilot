@@ -6,6 +6,7 @@ Team coordination functionality for multi-agent workflows.
 
 import logging
 import uuid
+from collections.abc import Sequence
 from typing import Any, List, Tuple
 
 from agno.db.sqlite import SqliteDb  # ✅ v2.1.x style DB import
@@ -48,6 +49,7 @@ def get_cs_copilot_agent_team(
     enable_mlflow_tracking: bool = True,
     run_context: Any = None,
     execution_mode: ExecutionMode | str | None = None,
+    specialists: Sequence[str] | None = None,
 ) -> Team:
     """
     Create a coordinated team of cs_copilot agents using Agno.
@@ -68,6 +70,8 @@ def get_cs_copilot_agent_team(
                      team's tool calls are routed through the execution kernel
                      immediately; otherwise ``ensure_agno_session_run`` attaches
                      the chat's run before the first message.
+        specialists: Scientific data analysis roles to instantiate, in the requested order.
+                     The default constructs the full production team.
         execution_mode: ``off``, ``observe``, or ``enforce``. Defaults to
                      ``CS_COPILOT_AGNO_EXECUTION`` (``enforce`` when unset).
 
@@ -86,8 +90,7 @@ def get_cs_copilot_agent_team(
     db = None
     if enable_memory:
         db = SqliteDb(
-            db_file=db_file
-            or CS_COPILOT_MEMORY_DB
+            db_file=db_file or CS_COPILOT_MEMORY_DB
             # NOTE: CS_COPILOT_MEMORY_TABLE is not required by SqliteDb.
             # Agno manages its own tables for sessions/memories. Kept import for compat.
         )
@@ -166,6 +169,28 @@ def get_cs_copilot_agent_team(
         # Note: Robustness Evaluator excluded from main team (invoked separately for testing)
     ]
 
+    if specialists is not None:
+        data_roles = {"chembl_downloader", "gtm_agent", "chemoinformatician", "report_generator"}
+        names = {role: name for role, name in agents_config if role in data_roles}
+        if (
+            isinstance(specialists, str)
+            or not specialists
+            or len(set(specialists)) != len(specialists)
+        ):
+            raise ValueError("specialists must be a non-empty sequence of distinct role keys")
+        unknown = set(specialists).difference(names)
+        if unknown:
+            raise ValueError(
+                f"Unsupported data specialist(s): {', '.join(sorted(unknown))}. "
+                f"Available roles: {', '.join(sorted(names))}"
+            )
+        agents_config = [(role, names[role]) for role in specialists]
+        agentic_contracts["role_profiles"] = {
+            role: profile
+            for role, profile in agentic_contracts["role_profiles"].items()
+            if role == COORDINATOR_ROLE or role in specialists
+        }
+
     agents = []
     failures = []
 
@@ -218,7 +243,11 @@ def get_cs_copilot_agent_team(
         tools=coordinator_tools,
         # Prompting
         description=(
-            "You are an intelligent coordinator orchestrating a team of specialized cheminformatics agents. "
+            "Coordinate the available scientific specialists: "
+            + ", ".join(f"{name} ({role})" for role, name in agents_config)
+            + ". Assign work only to these members and explain when a required role is unavailable."
+            if specialists is not None
+            else "You are an intelligent coordinator orchestrating a team of specialized cheminformatics agents. "
             "Your role is to understand user requests, select the appropriate agent(s) or workflows, "
             "and chain multiple agents when needed to complete complex analyses.\n\n"
             "• ChEMBL Downloader: Download bioactivity data from ChEMBL database\n"
@@ -230,14 +259,22 @@ def get_cs_copilot_agent_team(
             "• SynPlanner: Retrosynthetic planning for target molecules\n\n"
             # Routing prose is generated from the workflow/skill catalog keywords
             # so it can never drift from the deterministic MCP bootstrap routing.
-            + render_routing_rules() + "\n\n"
+            + render_routing_rules()
+            + "\n\n"
             "When coordinating: (1) Assess if a predefined workflow covers the request, (2) Select and chain "
             "specialized agents for multi-step tasks (GTM → Chemoinformatician → Report Generator is common), "
             "(3) For analysis requests, automatically add Report Generator unless user explicitly requests raw data only, "
             "(4) For ambiguous opening requests, apply the INITIAL CLARIFICATION FLOW (peptides vs molecules, then exploratory vs generative), (5) Synthesize insights from agent outputs into coherent analyses."
         ),
         instructions=[
-            *AGENT_TEAM_INSTRUCTIONS,
+            *(
+                AGENT_TEAM_INSTRUCTIONS
+                if specialists is None
+                else [
+                    "Delegate only to the member roles present in agentic_contracts.member_roles.",
+                    "Use registered run artifacts and source IDs when reporting scientific results.",
+                ]
+            ),
             (
                 "For multi-step scientific workflows, consult the Skills tools "
                 "(`list_skills`, `search_skills`, `fetch_skill`) before routing "

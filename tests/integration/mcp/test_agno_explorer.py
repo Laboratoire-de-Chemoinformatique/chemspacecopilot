@@ -1,0 +1,34 @@
+"""Native Agno MCPTools and direct scientific execution must agree across restarts."""
+
+import asyncio
+import runpy
+from pathlib import Path
+
+from cs_copilot.explorer.service import get_selection
+from cs_copilot.storage import S3
+from cs_copilot.workflows import RunContext
+
+
+def test_agno_mcp_reopens_exact_scientific_membership(tmp_path, monkeypatch):
+    example = Path(__file__).resolve().parents[3] / "examples" / "agno" / "explorer.py"
+    explore = runpy.run_path(str(example))["explore"]
+    saved = asyncio.run(explore(tmp_path, "agno-interop"))
+    resumed = asyncio.run(
+        explore(
+            tmp_path, "agno-interop", run_id=saved["run_id"], selection_ref=saved["selection_ref"]
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    with S3.scoped_session_prefix("sessions/agno-interop"):
+        run = RunContext.resume(saved["run_id"], session_id="agno-interop")
+        direct = get_selection(run, saved["selection_ref"])
+    for result in (saved, resumed, direct):
+        assert result["membership_sha256"] == saved["membership_sha256"]
+        assert [(r["compound_id"], r["batch_id"]) for r in result["compounds"]] == [
+            ("A", "A1"),
+            ("B", "B1"),
+        ]
+        assert [
+            (r["observation_id"], r["relation"], r["value"], r["unit"])
+            for r in result["observations"]
+        ] == [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM"), ("r03", "=", "20", "nM")]
