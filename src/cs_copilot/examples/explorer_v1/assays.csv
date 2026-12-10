@@ -1,0 +1,6 @@
+observation_id,compound_id,batch_id,assay_id,endpoint,relation,value,unit
+r01,A,A1,DEMO-1,IC50,=,10,nM
+r02,A,A1,DEMO-1,IC50,<,10,nM
+r03,B,B1,DEMO-1,IC50,=,20,nM
+r04,C,C1,DEMO-1,IC50,=,0.05,µM
+r05,D,D1,DEMO-1,IC50,=,30,nM

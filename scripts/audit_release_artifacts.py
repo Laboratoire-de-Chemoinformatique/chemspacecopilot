@@ -176,10 +176,22 @@ def audit(dist_dir: Path) -> None:
     version = _project_version()
     wheel = _one_archive(dist_dir, f"*-{version}-*.whl")
     sdist = _one_archive(dist_dir, f"*-{version}.tar.gz")
+    explorer_files = {
+        f"cs_copilot/examples/explorer_v1/{name}"
+        for name in (
+            "registry.csv",
+            "assays.csv",
+            "structures.sdf",
+            "projection.json",
+            "NOTICE.txt",
+            "README.md",
+        )
+    }
     wheel_paths = _validate_entries(
         _zip_entries(wheel),
         archive_name=wheel.name,
         required={
+            *explorer_files,
             "cs_copilot/skills/catalog/chembl-to-gtm-report/SKILL.md",
             "cs_copilot/workflows/catalog/chembl-to-gtm-report/WORKFLOW.md",
         },
@@ -188,6 +200,7 @@ def audit(dist_dir: Path) -> None:
         _tar_entries(sdist),
         archive_name=sdist.name,
         required={
+            *(f"src/{path}" for path in explorer_files),
             ".agents/plugins/marketplace.json",
             ".env.example",
             "Dockerfile",
