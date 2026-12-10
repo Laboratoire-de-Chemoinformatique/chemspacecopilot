@@ -172,7 +172,7 @@ exclude = [
 ]
 
 [project.scripts]
-cscopilot = "cs_copilot.cli:main"
+cscopilot = "cs_copilot.commands:main"
 cscopilot-mcp = "cs_copilot.mcp.__main__:main"
 cscopilot-mcp-serve = "cs_copilot.mcp.__main__:serve_main"
 cscopilot-mcp-check = "cs_copilot.mcp.check:main"

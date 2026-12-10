@@ -67,6 +67,23 @@ External client ──► MCP profiles and adapters ─────────�
 
 ## Quick Start
 
+### Explore a reference map
+
+From a checkout with `uv`, open the bundled example and inspect its stereoisomer pair.
+
+```bash
+uv run --frozen cscopilot demo
+uv run --frozen cscopilot demo --node N7
+uv run --frozen cscopilot demo --node N7 --json
+```
+
+Each cell displays its count of original compounds. N7 contains two stereoisomers
+and three synthetic assay observations, including both `= 10 nM` and `< 10 nM`.
+The demo uses an illustrative frozen grid and runs offline after installation.
+It needs no model key or database. JSON output includes the selected source rows
+and the reasons for exclusions. Launch `cscopilot` on its own for the Agno chat.
+
+
 ### Option 1: Docker (Recommended)
 
 ```bash
