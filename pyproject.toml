@@ -106,6 +106,7 @@ only-include = [
     "mkdocs.yml",
     "models",
     "package.json",
+    "packaging/explorer",
     "plugins",
     "prisma",
     "public",
