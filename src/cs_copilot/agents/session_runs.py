@@ -47,6 +47,19 @@ _TERMINAL_STAGES = frozenset(
 _TEAM_OWNED_KEYS = ("resource_profile", "agentic_contracts")
 
 
+class ChatRunRecoveryError(RuntimeError):
+    """An identified chat run needs inspection before another turn can use it."""
+
+    def __init__(self, session_id: str, run_id: str):
+        super().__init__(
+            f"Could not verify saved run {run_id} in session {session_id}. "
+            "Inspect the saved run events and artifacts, then retry this chat after recovery. "
+            "To begin independent work, start a new chat."
+        )
+        self.session_id = session_id
+        self.run_id = run_id
+
+
 def ensure_agno_session_run(
     team: Any,
     *,
@@ -65,7 +78,14 @@ def ensure_agno_session_run(
     binding = get_binding(team)
     if binding is not None and binding.run_context is not None:
         with S3.scoped_session_prefix(f"sessions/{binding.run_context.layout.session_id}"):
-            binding.run_context.refresh()
+            try:
+                binding.run_context.refresh()
+            except (EventReplayError, ArtifactIntegrityError, OSError, ValueError) as exc:
+                if selected is ExecutionMode.ENFORCE:
+                    raise ChatRunRecoveryError(
+                        session_id, binding.run_context.layout.run_id
+                    ) from exc
+                raise
             binding.run_context.bind_session_state(_team_state(team))
         return binding.run_context
 
@@ -337,7 +357,13 @@ def _load_chat_run(
             session_id=session_id,
             verify_artifacts=verify_artifacts,
         )
-    except (FileNotFoundError, EventReplayError, ArtifactIntegrityError, ValueError) as exc:
+    except Exception as exc:
+        if verify_artifacts:
+            raise ChatRunRecoveryError(session_id, run_id) from exc
+        if not isinstance(
+            exc, (FileNotFoundError, EventReplayError, ArtifactIntegrityError, ValueError)
+        ):
+            raise
         logger.warning("Could not resume chat run %s; starting a new run: %s", run_id, exc)
         return None
     if run_context.run.status in _TERMINAL_RUN_STATUSES:
