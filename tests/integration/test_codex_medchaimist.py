@@ -88,7 +88,7 @@ class _CodexRpc:
 
 
 @asynccontextmanager
-async def codex_tools(command, project, env):
+async def codex_tools(command, project, env, *, plugin_id=PLUGIN, expected_tools=EXPLORER_TOOLS):
     with (project / "app-server.stderr").open("w") as log:
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -113,10 +113,10 @@ async def codex_tools(command, project, env):
             thread = await rpc.call("thread/start", cwd=str(project), ephemeral=True)
             thread_id = thread["thread"]["id"]
             status = await rpc.call("mcpServerStatus/list", threadId=thread_id, limit=50)
-            servers = [s for s in status["data"] if s.get("pluginId") == PLUGIN]
+            servers = [s for s in status["data"] if s.get("pluginId") == plugin_id]
             assert len(servers) == 1, [(s["name"], s.get("runtimeStatus")) for s in status["data"]]
             [server] = servers
-            assert set(server["tools"]) == EXPLORER_TOOLS
+            assert set(server["tools"]) == expected_tools
 
             async def invoke(tool, **arguments):
                 reply = await rpc.call(

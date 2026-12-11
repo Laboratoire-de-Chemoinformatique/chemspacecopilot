@@ -139,7 +139,7 @@ def _messages(turn):
     return Messages
 
 
-def _prompt(binary, project, env, turn):
+def _prompt(binary, project, env, turn, *, expected_tools=None):
     # Printing a prompt immediately can race asynchronous plugin discovery. The
     # official stream control channel exposes when the installed server is ready.
     args = [
@@ -155,9 +155,9 @@ def _prompt(binary, project, env, turn):
         "dontAsk",
         "--model",
         "claude-sonnet-4-6",
-        "--allowedTools",
-        *(PREFIX + op for op in turn.operations),
     ]
+    if turn is not None:
+        args.extend(["--allowedTools", *(PREFIX + op for op in turn.operations)])
     with (
         tempfile.TemporaryFile() as stderr,
         subprocess.Popen(
@@ -214,6 +214,10 @@ def _prompt(binary, project, env, turn):
                 server = next((s for s in servers if s["name"] == PLUGIN_SERVER), None)
                 if server and server["status"] == "connected":
                     names = {t["name"] for t in server["tools"]}
+                    if expected_tools is not None:
+                        assert names == expected_tools
+                    if turn is None:
+                        return
                     assert {"explorer_" + op for op in turn.operations} <= names
                     break
                 time.sleep(0.2)
