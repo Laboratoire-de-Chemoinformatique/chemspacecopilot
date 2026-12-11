@@ -144,3 +144,96 @@ def test_fresh_launcher_honors_workspace_and_inherited_session(tmp_path, mode):
         reconnect.mkdir()
         launch(reconnect)
         assert list(tmp_path.rglob("manifest.json")) == manifests
+
+
+@pytest.mark.parametrize(
+    ("args", "environment_profile", "expected"),
+    [
+        ([], None, "explorer"),
+        ([], "explorer-readonly", "explorer-readonly"),
+        (["--default-profile=explorer-readonly"], None, "explorer-readonly"),
+        (["--default-profile=standard"], "explorer", "explorer"),
+        (["--profile", "standard", "--profile=explorer-readonly"], None, "explorer-readonly"),
+        (["--profile=explorer"], "reporting", "explorer"),
+        (["--workflow-slug=mcp-session", "--llm-policy=disabled"], None, "explorer"),
+    ],
+)
+def test_lean_profile_uses_the_resolved_cli_or_environment_value(
+    monkeypatch, args, environment_profile, expected
+):
+    from cs_copilot.mcp.__main__ import _parse_args
+
+    monkeypatch.delenv("CS_COPILOT_MCP_PROFILE", raising=False)
+    monkeypatch.delenv("CS_COPILOT_MCP_LLM_POLICY", raising=False)
+    if environment_profile:
+        monkeypatch.setenv("CS_COPILOT_MCP_PROFILE", environment_profile)
+    parsed = _parse_args(args, explorer_only=True)
+    assert parsed.profile == expected
+    assert parsed.workflow_slug is None
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "reason"),
+    [
+        (["--profile=reporting"], {}, "explorer-readonly profiles"),
+        (["--profile", "explorer", "--profile=standard"], {}, "explorer-readonly profiles"),
+        (["--default-profile", "reporting"], {}, "explorer-readonly profiles"),
+        (
+            ["--default-profile=explorer-readonly"],
+            {"CS_COPILOT_MCP_PROFILE": "standard"},
+            "explorer-readonly profiles",
+        ),
+        ([], {"CS_COPILOT_MCP_PROFILE": "invalid-profile"}, "explorer-readonly profiles"),
+        (["--llm-policy=agno-model"], {}, "cannot run an Agno team"),
+        ([], {"CS_COPILOT_MCP_LLM_POLICY": "agno-model"}, "cannot run an Agno team"),
+        (["--enable-agno-team-tool"], {}, "cannot run an Agno team"),
+        (["--workflow-slug=dataset-normalization"], {}, "catalog workflows"),
+    ],
+)
+def test_lean_server_rejects_unsupported_modes_before_bootstrap(
+    monkeypatch, capsys, args, env, reason
+):
+    from cs_copilot.mcp import __main__ as launcher
+
+    monkeypatch.setattr(launcher, "load_dotenv", lambda: None)
+    monkeypatch.setattr(launcher, "require_mcp", lambda: None)
+    monkeypatch.setattr(launcher, "bootstrap", lambda cfg: pytest.fail("unexpected bootstrap"))
+    monkeypatch.delenv("CS_COPILOT_MCP_PROFILE", raising=False)
+    monkeypatch.delenv("CS_COPILOT_MCP_LLM_POLICY", raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit) as rejected:
+        launcher.main(args, explorer_only=True, prog="chemspace-explorer-mcp")
+    assert rejected.value.code == 2
+    assert reason in capsys.readouterr().err
+
+
+def test_lean_resume_checks_run_type_and_preserves_compatibility_tools(monkeypatch):
+    from cs_copilot.mcp import __main__ as launcher
+    from cs_copilot.mcp import server
+
+    selections = {}
+    monkeypatch.delenv("CS_COPILOT_MCP_PROFILE", raising=False)
+    monkeypatch.delenv("CS_COPILOT_MCP_LLM_POLICY", raising=False)
+    monkeypatch.setattr(launcher, "load_dotenv", lambda: None)
+    monkeypatch.setattr(launcher, "require_mcp", lambda: None)
+    monkeypatch.setattr(launcher, "configure_logging", lambda level: None)
+    monkeypatch.setattr(launcher, "bootstrap", lambda config: config)
+
+    class Server:
+        def run(self, transport):
+            selections["transport"] = transport
+
+    def build(config, **kw):
+        selections.update(kw)
+        assert config.run_id == "saved" and config.workflow_slug == "mcp-session"
+        return Server()
+
+    monkeypatch.setattr(server, "build_server", build)
+    monkeypatch.setenv("CS_COPILOT_RUN_ID", "saved")
+    launcher.main(["--profile=explorer-readonly"], explorer_only=True)
+    assert selections["profile"] == "explorer-readonly"
+    assert selections["workflow_slug"] is None
+    assert selections["include_chatgpt_compat"] and selections["include_resources"]
+    assert not selections["include_prompts"] and not selections["enable_agno_team_tool"]
+    assert selections["transport"] == "stdio"

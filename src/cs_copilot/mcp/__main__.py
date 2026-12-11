@@ -27,6 +27,7 @@ from .session import BootstrapConfig, apply_session_id, bootstrap, configure_log
 
 _TRANSPORTS = ("stdio", "sse", "streamable-http")
 _LLM_POLICIES = ("external", "agno-model", "disabled")
+_EXPLORER_PROFILES = ("explorer", "explorer-readonly")
 
 
 def _parse_args(
@@ -34,11 +35,14 @@ def _parse_args(
     *,
     default_transport: str = "stdio",
     prog: str = "cscopilot-mcp",
+    explorer_only: bool = False,
 ) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog=prog,
         description=(
-            "cs_copilot MCP server. Exposes cs_copilot toolkits, "
+            "Serve ChemSpace Explorer tools and run-scoped artifacts to external MCP clients."
+            if explorer_only
+            else "cs_copilot MCP server. Exposes cs_copilot toolkits, "
             "prompts, and run-scoped artifacts to external MCP clients over "
             "stdio, SSE, or streamable HTTP."
         ),
@@ -178,22 +182,27 @@ def _parse_args(
         "--profile",
         default=os.getenv("CS_COPILOT_MCP_PROFILE") or None,
         choices=profile_names(),
+        metavar="{explorer,explorer-readonly}" if explorer_only else None,
         help=(
-            "Strict MCP tool allowlist. The standard profile exposes all stable "
-            "workflow tools; domain profiles expose narrower surfaces."
+            "Select the writable or read-only Explorer tool profile."
+            if explorer_only
+            else "Strict MCP tool allowlist. The standard profile exposes all stable workflow tools; domain profiles expose narrower surfaces."
         ),
     )
     parser.add_argument(
         "--default-profile",
-        default="standard",
+        default="explorer" if explorer_only else "standard",
         choices=profile_names(),
+        metavar="{explorer,explorer-readonly}" if explorer_only else None,
         help="Launcher fallback used when neither --profile nor CS_COPILOT_MCP_PROFILE selects a profile.",
     )
     parser.add_argument(
         "--workflow-slug",
         default=None,
         help=(
-            "Workflow contract selected for this run. Startup fails when it is "
+            "Use mcp-session for standalone Explorer runs."
+            if explorer_only
+            else "Workflow contract selected for this run. Startup fails when it is "
             "unknown or incompatible with --profile."
         ),
     )
@@ -207,8 +216,11 @@ def _parse_args(
         "--llm-policy",
         default=os.getenv("CS_COPILOT_MCP_LLM_POLICY", "external"),
         choices=_LLM_POLICIES,
+        metavar="{external,disabled}" if explorer_only else None,
         help=(
-            "MCP LLM behavior. 'external' stores pending LLM tasks for the MCP "
+            "Choose external or disabled reasoning for the Explorer client."
+            if explorer_only
+            else "MCP LLM behavior. 'external' stores pending LLM tasks for the MCP "
             "client to complete; 'agno-model' loads only the configured Agno "
             "model for in-process toolkit LLM calls; 'disabled' rejects "
             "LLM-dependent work."
@@ -238,7 +250,9 @@ def _parse_args(
         "--enable-agno-team-tool",
         action="store_true",
         help=(
-            "Register the private agno_team_run delegation tool (standard "
+            argparse.SUPPRESS
+            if explorer_only
+            else "Register the private agno_team_run delegation tool (standard "
             "profile, --llm-policy agno-model). Use only for trusted clients; "
             "default MCP mode keeps Agno reasoning disabled."
         ),
@@ -253,6 +267,21 @@ def _parse_args(
         args.default_workspace = str(workspace)
     if args.profile is None:
         args.profile = args.default_profile
+    if explorer_only:
+        if args.profile not in _EXPLORER_PROFILES:
+            parser.error(
+                "The standalone server supports only explorer and explorer-readonly profiles."
+            )
+        if args.enable_agno_team_tool or args.llm_policy not in {"external", "disabled"}:
+            parser.error(
+                "The standalone server supports external or disabled LLM policy and cannot run an Agno team."
+            )
+        if args.workflow_slug not in (None, "mcp-session"):
+            parser.error(
+                "The standalone server supports only mcp-session runs. Use cscopilot-mcp for catalog workflows."
+            )
+        # The ad hoc session is implicit and has no catalog entry to load.
+        args.workflow_slug = None
     if args.enable_agno_team_tool:
         if args.llm_policy != "agno-model":
             parser.error("--enable-agno-team-tool requires --llm-policy agno-model")
@@ -266,19 +295,23 @@ def main(
     *,
     default_transport: str = "stdio",
     prog: str = "cscopilot-mcp",
+    explorer_only: bool = False,
 ) -> None:
     """Run the MCP server. Blocks until the client disconnects."""
 
     load_dotenv()
     require_mcp()
-    args = _parse_args(argv, default_transport=default_transport, prog=prog)
+    args = _parse_args(
+        argv, default_transport=default_transport, prog=prog, explorer_only=explorer_only
+    )
     if args.default_workspace is not None:
         os.environ["CHEMSPACE_WORKSPACE"] = args.default_workspace
 
     config = BootstrapConfig(
         session_id=args.session_id,
         run_id=args.run_id,
-        workflow_slug=args.workflow_slug,
+        # On resume, require the existing run to belong to the supported session type.
+        workflow_slug="mcp-session" if explorer_only and args.run_id else args.workflow_slug,
         profile=args.profile,
         log_level=args.log_level,
         llm_policy=args.llm_policy,
@@ -301,7 +334,7 @@ def main(
         workflow_slug=args.workflow_slug,
         include_tools=not args.no_tools,
         include_chatgpt_compat=not args.no_chatgpt_compat,
-        include_prompts=not args.no_prompts,
+        include_prompts=not (explorer_only or args.no_prompts),
         include_resources=not args.no_resources,
         enable_agno_team_tool=args.enable_agno_team_tool,
         host=args.host,
