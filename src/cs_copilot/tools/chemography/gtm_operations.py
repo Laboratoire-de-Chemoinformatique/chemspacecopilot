@@ -950,6 +950,27 @@ class _CPUStorageUnpickler(dill.Unpickler):
         return super().find_class(module, name)
 
 
+def _load_trusted_gtm_stream(source: Any) -> Any:
+    """Decode a caller-admitted GTM stream, remapping CUDA storages on CPU-only hosts."""
+    cpu_only = not torch.cuda.is_available()
+
+    def deserialize(stream: Any) -> Any:
+        return _CPUStorageUnpickler(stream).load() if cpu_only else dill.load(stream)
+
+    compressed = source.read(2) == b"\x1f\x8b"
+    source.seek(0)
+    if compressed:
+        with gzip.GzipFile(fileobj=source, mode="rb") as stream:
+            gtm = deserialize(stream)
+    else:
+        gtm = deserialize(source)
+    if cpu_only:
+        device = getattr(gtm, "device", None)
+        if isinstance(device, (str, torch.device)) and str(device).startswith("cuda"):
+            gtm.device = "cpu" if isinstance(device, str) else torch.device("cpu")
+    return gtm
+
+
 def load_gtm_model(gtm_model_path: str) -> Any:
     """Load a trusted GTM pickle using its actual compression and available device.
 
@@ -960,27 +981,10 @@ def load_gtm_model(gtm_model_path: str) -> Any:
     """
     gtm_model_path = _ensure_suffix(gtm_model_path, ".pkl.gz")
     logger.info(f"Loading GTM model from: {gtm_model_path}")
-    cpu_only = not torch.cuda.is_available()
-
-    def deserialize(stream: Any) -> Any:
-        return _CPUStorageUnpickler(stream).load() if cpu_only else dill.load(stream)
-
     try:
         with S3.open(gtm_model_path, "rb") as source:
-            compressed = source.read(2) == b"\x1f\x8b"
-            source.seek(0)
-            if compressed:
-                with gzip.GzipFile(fileobj=source, mode="rb") as stream:
-                    gtm = deserialize(stream)
-            else:
-                gtm = deserialize(source)
-        if cpu_only:
-            device = getattr(gtm, "device", None)
-            if isinstance(device, (str, torch.device)) and str(device).startswith("cuda"):
-                gtm.device = "cpu" if isinstance(device, str) else torch.device("cpu")
-        logger.info(
-            "Successfully loaded GTM model (%s)", "gzipped" if compressed else "plain pickle"
-        )
+            gtm = _load_trusted_gtm_stream(source)
+        logger.info("Successfully loaded GTM model: %s", gtm_model_path)
         return gtm
     except FileNotFoundError:
         logger.error(f"GTM model file not found: {gtm_model_path}")
@@ -3553,6 +3557,11 @@ def optimize_gtm_model(
 
         # Optimize GTM model
         logger.info(f"Optimizing GTM with {objective} (strategy={strategy})")
+        # A supplied descriptor column has no authoritative encoder metadata.
+        computed_morgan = (
+            prepared.effective_descriptor == "morgan"
+            and prepared.descriptor_column not in df.columns
+        )
         df, gtm, best_score = optimize_gtm(
             prepared.df,
             smiles_column,
@@ -3565,6 +3574,11 @@ def optimize_gtm_model(
             neighborhood_k=neighborhood_k,
             neighborhood_metric=neighborhood_metric,
         )
+
+        if computed_morgan and isinstance(gtm, GTM) and prepared.X.shape[1] == 1024:
+            from .explorer_projection import morgan_profile
+
+            gtm.chemspace_descriptor_profile = morgan_profile()
 
         # Store results in agent session
         if agent.session_state is None:

@@ -231,3 +231,15 @@ SPECS.append(
         trusted_pickle_fields=("gtm_model_file",),
     )
 )
+
+SPECS.append(
+    ToolSpec(
+        mcp_name="gtm_project_explorer_dataset",
+        toolkit_factory=_GTM_MCP,
+        method="project_explorer_dataset",
+        summary="Publish data-only node assignments for a verified Explorer dataset and same-run fitted Morgan GTM. Returns projection_ref.",
+        idempotent=True,
+        write_scope="session",
+        manages_run_artifacts=True,
+    )
+)

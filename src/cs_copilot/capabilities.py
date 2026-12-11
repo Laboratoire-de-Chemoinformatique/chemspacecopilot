@@ -74,6 +74,8 @@ class CapabilityProfile:
     def allows_tool(self, tool_name: str, group: str | None = None) -> bool:
         """Return whether this profile exposes ``tool_name``."""
 
+        if tool_name in SPECIALIST_TOOL_PROFILES:
+            return self.name == SPECIALIST_TOOL_PROFILES[tool_name]
         resolved = group if group is not None else group_for_tool(tool_name)
         return tool_name in self.tools or (resolved or "") in self.groups
 
@@ -117,6 +119,8 @@ GROUPS: Mapping[str, CapabilityGroup] = MappingProxyType(
     }
 )
 ALL_GROUPS = frozenset(GROUPS)
+# Available only on the named specialist deployment, including its role grants.
+SPECIALIST_TOOL_PROFILES = MappingProxyType({"gtm_project_explorer_dataset": "gtm-analysis"})
 CORE_GROUPS = frozenset({"workflow", "skills", "session", "llm"})
 
 # MCP tools whose names do not follow their group's prefix.
@@ -400,6 +404,8 @@ def _mcp_groups_of(role: RoleCapabilities) -> frozenset[str]:
 
 
 def _role_holds_tool(role: RoleCapabilities, tool_name: str, group: str | None) -> bool:
+    if tool_name in SPECIALIST_TOOL_PROFILES:
+        return role.profile == SPECIALIST_TOOL_PROFILES[tool_name]
     if tool_name in SUPERVISOR_ONLY_TOOLS:
         return role.role == COORDINATOR_ROLE
     if group is not None and group in _mcp_groups_of(role):
