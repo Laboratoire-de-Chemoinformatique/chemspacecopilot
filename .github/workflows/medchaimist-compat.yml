@@ -11,6 +11,7 @@ on:
       - 'src/cs_copilot/storage/**'
       - 'src/cs_copilot/workflows/**'
       - 'examples/medchaimist/**'
+      - 'packaging/explorer/**'
       - 'tests/integration/mcp/test_explorer_tools.py'
       - 'tests/integration/test_medchaimist_handoff.py'
       - '.github/workflows/medchaimist-compat.yml'
@@ -54,6 +55,14 @@ jobs:
             https://api.github.com/repos/AxelRolov/MedChAImist/releases/assets/858450877 --output "$wheel"
           echo "5262f9654de65a16f6c81af8057a54a9c0e2c574ae7207671f9086b7a4b21cea  $wheel" | sha256sum --check
           uv pip install --python "$RUNNER_TEMP/medchaimist-client/bin/python" --no-deps "./$wheel"
+      - name: Use the installed standalone ChemSpace server with the released client
+        if: matrix.host == '0.5.3'
+        run: |
+          uv build packaging/explorer --out-dir "$RUNNER_TEMP/explorer-dist"
+          uv venv "$RUNNER_TEMP/explorer-server"
+          wheels=("$RUNNER_TEMP"/explorer-dist/*.whl)
+          uv pip install --python "$RUNNER_TEMP/explorer-server/bin/python" "${wheels[0]}[mcp]"
+          echo "CHEMSPACE_TEST_MCP_SERVER=$RUNNER_TEMP/explorer-server/bin/chemspace-explorer-mcp" >> "$GITHUB_ENV"
       - name: Select the current MedChAImist main as the MCP client
         if: matrix.host == 'main'
         run: |

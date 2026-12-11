@@ -1,16 +1,9 @@
-# Drop this stanza into ~/.codex/config.toml to register the cs_copilot MCP
-# server with Codex. The command resolves cscopilot-mcp via PATH, so make
-# sure the cs_copilot environment with the [mcp] extra is activated.
-
+# Add this stanza to the Codex configuration for a manual local connection.
+# Set command to the absolute path of cscopilot-mcp if it is outside the client PATH.
 [mcp_servers.cs_copilot]
 command = "cscopilot-mcp"
-args = [
-    "--session-id", "demo",
-    "--profile", "gtm-analysis",
-    "--workflow-slug", "gtm-density-landscape",
-    "--log-level", "info",
-]
+args = ["--default-profile", "explorer", "--default-workspace", "~/.local/share/chemspace-copilot"]
+env_vars = ["CHEMSPACE_WORKSPACE", "SESSION_ID", "CS_COPILOT_RUN_ID", "CS_COPILOT_MCP_PROFILE"]
 
 [mcp_servers.cs_copilot.env]
-SESSION_ID = "demo"
 USE_S3 = "false"

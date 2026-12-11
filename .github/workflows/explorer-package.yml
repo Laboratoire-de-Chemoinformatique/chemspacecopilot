@@ -26,6 +26,14 @@ jobs:
           explorer-venv/bin/python -m pip install explorer-dist/*.whl
           explorer-venv/bin/python -m pip check
           explorer-venv/bin/python -I "$GITHUB_WORKSPACE/packaging/explorer/smoke_install.py" --command "$RUNNER_TEMP/explorer-venv/bin/chemspace-explorer"
+      - name: Exercise the optional Explorer MCP installation
+        working-directory: ${{ runner.temp }}
+        run: |
+          explorer-venv/bin/python -I "$GITHUB_WORKSPACE/packaging/explorer/smoke_mcp.py" --without-sdk --command "$RUNNER_TEMP/explorer-venv/bin/chemspace-explorer-mcp"
+          wheels=(explorer-dist/*.whl)
+          explorer-venv/bin/python -m pip install "${wheels[0]}[mcp]"
+          explorer-venv/bin/python -m pip check
+          explorer-venv/bin/python -I "$GITHUB_WORKSPACE/packaging/explorer/smoke_mcp.py" --command "$RUNNER_TEMP/explorer-venv/bin/chemspace-explorer-mcp"
       - name: Build and exercise the offline CPU container
         if: runner.os == 'Linux'
         run: |

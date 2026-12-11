@@ -3,17 +3,12 @@
     "cs_copilot": {
       "command": "cscopilot-mcp",
       "args": [
-        "--session-id",
-        "demo",
-        "--profile",
-        "gtm-analysis",
-        "--workflow-slug",
-        "gtm-density-landscape",
-        "--log-level",
-        "info"
+        "--default-profile",
+        "explorer",
+        "--default-workspace",
+        "~/.local/share/chemspace-copilot"
       ],
       "env": {
-        "SESSION_ID": "demo",
         "USE_S3": "false"
       }
     }

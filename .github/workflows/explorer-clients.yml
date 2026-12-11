@@ -6,6 +6,11 @@ on:
       - '.agents/plugins/**'
       - '.claude-plugin/**'
       - 'plugins/chemspace-copilot/**'
+      - 'pyproject.toml'
+      - 'packaging/explorer/**'
+      - 'src/cs_copilot/commands.py'
+      - 'src/cs_copilot/client_setup.py'
+      - 'tests/integration/test_installed_client_setup.py'
       - 'src/cs_copilot/explorer/**'
       - 'src/cs_copilot/mcp/**'
       - 'src/cs_copilot/workflows/**'
@@ -37,12 +42,30 @@ jobs:
           uv pip install --python .venv/bin/python --no-deps "$RUNNER_TEMP"/dist/*.whl
       - name: Install the clients
         run: npm install --prefix "$RUNNER_TEMP/clients" --no-audit --no-fund @anthropic-ai/claude-code@2.1.337 @openai/codex@0.172.0-alpha.2
-      - name: Save in Claude Code, reopen and export in Codex
+      - name: Verify the full installation in Claude Code and Codex
         working-directory: ${{ runner.temp }}
         env:
+          CHEMSPACE_TEST_SETUP_CLI: ${{ github.workspace }}/.venv/bin/cscopilot
           CHEMSPACE_TEST_CLAUDE: ${{ runner.temp }}/clients/node_modules/.bin/claude
           CHEMSPACE_TEST_CODEX: ${{ runner.temp }}/clients/node_modules/.bin/codex
         run: |
           "$CHEMSPACE_TEST_CLAUDE" --version
           "$CHEMSPACE_TEST_CODEX" --version
-          "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q "$GITHUB_WORKSPACE/tests/integration/test_claude_codex_handoff.py"
+          "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q \
+            "$GITHUB_WORKSPACE/tests/integration/test_installed_client_setup.py" \
+            "$GITHUB_WORKSPACE/tests/integration/test_claude_codex_handoff.py"
+      - name: Install only the CPU Explorer wheel with its MCP extra
+        run: |
+          uv build packaging/explorer --out-dir "$RUNNER_TEMP/explorer-dist"
+          uv venv "$RUNNER_TEMP/explorer-venv"
+          wheels=("$RUNNER_TEMP"/explorer-dist/*.whl)
+          uv pip install --python "$RUNNER_TEMP/explorer-venv/bin/python" "${wheels[0]}[mcp]"
+      - name: Verify the standalone installation in the same native clients
+        working-directory: ${{ runner.temp }}
+        env:
+          CHEMSPACE_TEST_SETUP_CLI: ${{ runner.temp }}/explorer-venv/bin/chemspace-explorer
+          CHEMSPACE_TEST_CLAUDE: ${{ runner.temp }}/clients/node_modules/.bin/claude
+          CHEMSPACE_TEST_CODEX: ${{ runner.temp }}/clients/node_modules/.bin/codex
+        run: |
+          "$RUNNER_TEMP/explorer-venv/bin/python" -I -c 'from importlib.util import find_spec; assert all(find_spec(name) is None for name in ("cs_copilot", "torch", "agno", "ugtm"))'
+          "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q "$GITHUB_WORKSPACE/tests/integration/test_installed_client_setup.py"

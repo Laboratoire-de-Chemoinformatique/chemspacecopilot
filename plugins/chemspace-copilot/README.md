@@ -1,23 +1,25 @@
 # ChemSpace Copilot for Claude Code and Codex
 
-Both clients use the same stdio MCP server and Explorer skill. Install the
-ChemSpace Copilot checkout with its MCP extra first. From the checkout on a
-POSIX system, run the commands below and start the client from that shell.
-Set a private directory for the shared local data. The server executable must
-remain on the client's PATH when the plugin is used.
+## Set up the clients you use
+
+Install Codex CLI, Claude Code, or both, and sign in to the client with your usual account. For maps, selections and exports, install the CPU Explorer wheel with its MCP extra in a Python 3.12 environment. The example uses the local release candidate:
 
 ```sh
-uv sync --frozen --extra mcp
-export PATH="$PWD/.venv/bin:$PATH"
-export CHEMSPACE_WORKSPACE="$HOME/.local/share/chemspace-copilot"
+python3.12 -m venv ~/.venvs/chemspace-explorer
+~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.0-py3-none-any.whl[mcp]'
+~/.venvs/chemspace-explorer/bin/chemspace-explorer setup codex claude
 ```
+
+For one client, give only its name. If working from a checkout, use `'./packaging/explorer[mcp]'` in the install command. If you also use the full Agno team or other scientific workflow profiles, keep your full installation and run `cscopilot setup codex claude` there. From a full source checkout, its one-command equivalent is `uv run --frozen --extra mcp cscopilot setup codex claude`.
+
+Setup registers the native plugin `chemspace-copilot@chemspace-local` with the selected clients. It records the absolute server executable and a default local workspace, normally `~/.local/share/chemspace-copilot`. To pick another directory, add `--workspace "/path/to/lab data"`. Keep the Python installation containing that server at its recorded path.
+
+Restart each selected client. In a new terminal or project, launch `codex` or `claude` normally and ask “Use ChemSpace to show the two original structures and the three observations in N7 of the bundled example.” The same native plugin is available when you work on your own datasets.
 
 Both plugins start in the `explorer` profile. You can open maps, inspect assay
 rows, save or compare selections, and export original records. For an
 inspection-only session, start your client with
-`CS_COPILOT_MCP_PROFILE=explorer-readonly`. To use the full workflow catalog
-or the `chemspace-orchestrate` skill, set the following before starting the
-client. Direct `cscopilot-mcp` invocations default to `standard`.
+`CS_COPILOT_MCP_PROFILE=explorer-readonly`. To use the broader workflow catalog or the `chemspace-orchestrate` skill, register the full package with `cscopilot setup` and set the following before starting the client. Direct `cscopilot-mcp` invocations default to `standard`.
 
 ```sh
 export CS_COPILOT_MCP_PROFILE=standard
@@ -27,26 +29,13 @@ export CS_COPILOT_MCP_PROFILE=standard
 
 Sign in to Codex CLI with a ChatGPT account that includes Codex, or sign in to Claude Code with a Claude plan that includes Claude Code. After installing the plugin, launch the client normally and ask it to use ChemSpace. The client starts the local ChemSpace MCP server. Your subscription supplies the assistant and its usage limits. The Explorer tools run locally without a ChemSpace, OpenAI or Anthropic API key. The standalone Agno chat is a separate entry point with its own model configuration. [Codex sign-in](https://developers.openai.com/codex/auth/) · [Claude Code authentication](https://code.claude.com/docs/en/authentication)
 
-## Claude Code
+## Manage the installation
 
-```sh
-claude plugin marketplace add "$PWD"
-claude plugin install chemspace-copilot@chemspace
-```
+Run `codex plugin list` or `claude plugin list` to see the registered ChemSpace plugin. If the client reports a missing server after a Python environment move, run setup from the replacement environment and restart the client. If the client asks for project or tool approval, review the ChemSpace server and workspace before enabling the connection.
 
-Start Claude Code and invoke `/chemspace-copilot:chemspace-explorer`.
-Ask it to show the original observations in N7 of the bundled example.
+Use `codex plugin remove chemspace-copilot@chemspace-local` or `claude plugin uninstall chemspace-copilot@chemspace-local` to remove that client's plugin. The maps, selections and exports live in the ChemSpace workspace.
 
-## Codex
-
-```sh
-codex plugin marketplace add "$PWD"
-codex plugin add chemspace-copilot@personal
-```
-
-The existing Codex marketplace is named `personal`. Start Codex and ask it to
-use the ChemSpace Explorer skill to inspect N7. Expect two compounds and three
-observations, including one bounded value. The bundled grid is illustrative.
+For a manually managed MCP installation, sample client configurations are in `examples/mcp/claude_code.json` and `examples/mcp/codex.toml`. A developer who already registered the source checkout directly can continue using `chemspace-copilot@personal` in Codex or `chemspace-copilot@chemspace` in Claude Code. Choose one installation method per client to keep the tool list clear.
 
 ## Continue a saved selection in another client
 

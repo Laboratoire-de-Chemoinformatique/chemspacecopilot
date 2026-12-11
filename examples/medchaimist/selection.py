@@ -12,9 +12,16 @@ SERVER_NAME = "chemspace-explorer"
 
 def server_config(workspace, session_id, run_id, command, profile="explorer-readonly"):
     """Produce the flat server map expected by MedChAImist's MCP_SERVERS_JSON."""
-    executable = shutil.which(command)
-    if not executable:
-        raise ValueError(f"Cannot find the ChemSpace MCP executable: {command}")
+    if command is None:
+        executable = shutil.which("cscopilot-mcp") or shutil.which("chemspace-explorer-mcp")
+        if not executable:
+            raise ValueError(
+                "Install ChemSpace with its [mcp] extra or pass --command with the server path"
+            )
+    else:
+        executable = shutil.which(command)
+        if not executable:
+            raise ValueError(f"Cannot find the ChemSpace MCP executable: {command}")
     workspace = Path(workspace).expanduser().resolve(strict=True)
     if not workspace.is_dir():
         raise ValueError("The Explorer workspace must be a directory")
@@ -213,7 +220,10 @@ def main():
     configure.add_argument("--workspace", required=True, type=Path)
     configure.add_argument("--session-id", required=True)
     configure.add_argument("--run-id", required=True)
-    configure.add_argument("--command", default="cscopilot-mcp", help="ChemSpace MCP executable")
+    configure.add_argument(
+        "--command",
+        help="Absolute server path, or discover the full or CPU ChemSpace server on PATH",
+    )
     configure.add_argument(
         "--profile",
         choices=("explorer-readonly", "explorer"),

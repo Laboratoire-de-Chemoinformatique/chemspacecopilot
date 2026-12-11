@@ -92,8 +92,12 @@ def test_native_medchaimist_saves_and_reopens_selection(tmp_path, monkeypatch):
 def native_host(tmp_path, workspace, saved, environment, *, profile="explorer-readonly"):
     interpreter = shutil.which(os.environ["MEDCHAIMIST_PYTHON"])
     assert interpreter, "MEDCHAIMIST_PYTHON must point to the MedChAImist interpreter"
-    server = shutil.which("cscopilot-mcp", path=str(Path(sys.executable).parent))
-    assert server, "Install the ChemSpace wheel or editable package in the test interpreter"
+    requested = os.environ.get("CHEMSPACE_TEST_MCP_SERVER")
+    if requested:
+        server = shutil.which(requested)
+    else:
+        server = shutil.which("cscopilot-mcp", path=str(Path(sys.executable).parent))
+    assert server, "Install the ChemSpace MCP server or set CHEMSPACE_TEST_MCP_SERVER to its path"
     host_config = config(
         workspace, saved["session_id"], saved["run_id"], server, "--profile", profile
     )

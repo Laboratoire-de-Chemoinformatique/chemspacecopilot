@@ -11,7 +11,7 @@ python -m pip install ./packaging/explorer
 chemspace-explorer
 ```
 
-This opens the bundled map. Run `chemspace-explorer doctor` for installation diagnostics or `chemspace-explorer import --reference` to start saving work. An administrator can build the redistributable wheel with `uv build packaging/explorer --out-dir dist/explorer`. The wheel has six direct dependencies. It installs a dedicated command and can share a workspace with the full application's MCP server.
+This opens the bundled map. Run `chemspace-explorer doctor` for installation diagnostics or `chemspace-explorer import --reference` to start saving work. An administrator can build the redistributable wheel with `uv build packaging/explorer --out-dir dist/explorer`. The base wheel has six direct dependencies. The optional MCP install makes the same maps and saved selections available to your local clients.
 
 The examples below use the full application's `cscopilot explorer` command. For the standalone install use `chemspace-explorer` in its place. For example, `chemspace-explorer save --map "$map_ref" --node N7 --name "Stereo pair"` saves the same selection as the full application.
 
@@ -27,6 +27,19 @@ In one automated run, the first map was visible **66.5 seconds** after starting 
 | From the same demo command until N7 was visible in Chromium 156, including browser launch | 10.7 s |
 
 The 123,168-byte candidate wheel came from source revision `c837739` (wheel SHA-256 prefix `796b9dd2a444`). Pip fetched 16 dependency wheels totalling 81.7 MiB from public PyPI through the host's HTTPS proxy. Installation added 310.1 MiB of regular files to the environment. The browser loaded the generated HTML over loopback with off-host requests blocked. Clicking N7 displayed two structures and the original observations `r01`, `r02` and `r03`.
+
+## Use Explorer from Codex or Claude Code
+
+In the Python 3.12 environment above, install the optional MCP support and run setup once for the signed-in clients you use. Either client name can be omitted.
+
+```sh
+python -m pip install './packaging/explorer[mcp]'
+chemspace-explorer setup codex claude
+```
+
+If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.0-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. Restart Codex or Claude Code after setup and ask it to open the bundled map.
+
+MedChAImist can use the same local `chemspace-explorer-mcp` executable in its existing MCP server settings. The CPU server supports the `explorer` and `explorer-readonly` profiles. Full ChemSpace also supports the broader Agno and scientific workflows. [Client compatibility](../testing/explorer-clients.md)
 
 ## Run the standalone Explorer with Docker
 

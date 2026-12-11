@@ -1,6 +1,6 @@
 # Call ChemSpace Copilot from MedChAImist
 
-Open **Settings → MCP servers** in MedChAImist and add ChemSpace as a server. MedChAImist's agent chooses tools and displays their responses. ChemSpace owns the maps, selections and original assay records. This uses the stock MedChAImist MCP client and a ChemSpace installation with the MCP extra. [MedChAImist main](https://github.com/AxelRolov/MedChAImist/tree/main)
+Open **Settings → MCP servers** in MedChAImist and add ChemSpace as a server. MedChAImist's agent chooses tools and displays their responses. ChemSpace owns the maps, selections and original assay records. This uses the stock MedChAImist MCP client and a ChemSpace installation with the MCP extra. Choose the CPU `chemspace-explorer-mcp` server or the full application's `cscopilot-mcp` server. [MedChAImist main](https://github.com/AxelRolov/MedChAImist/tree/main)
 
 A local stdio connection requires no ChemSpace API token. The machine running the MedChAImist backend needs access to the ChemSpace executable and workspace. The host can use its own configured model for chat, or invoke a ChemSpace tool directly as in the examples below.
 
@@ -17,7 +17,7 @@ cscopilot explorer map --dataset DATASET_REF
 cscopilot explorer save --map MAP_REF --node N7 --name "Stereo pair"
 ```
 
-From the ChemSpace checkout, print the server definition. Use the absolute path of the ChemSpace executable if its environment is separate.
+From the ChemSpace checkout, print the server definition. Use the absolute path of the full or CPU ChemSpace server from its installation environment.
 
 ```sh
 python examples/medchaimist/selection.py config \

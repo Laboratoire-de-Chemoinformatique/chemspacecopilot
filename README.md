@@ -69,9 +69,16 @@ External client ──► MCP profiles and adapters ─────────�
 
 ### Claude Code and Codex plugins
 
-Install the ChemSpace Copilot plugin in either client to inspect chemical-space maps
-and original assay records. Both plugins use the same server, skills and saved
-references. [Install and use the plugins](plugins/chemspace-copilot/README.md)
+For Explorer, install the CPU package with its MCP extra in a Python 3.12 environment. From a source checkout, run:
+
+```sh
+python -m pip install './packaging/explorer[mcp]'
+chemspace-explorer setup codex claude
+```
+
+Choose one or both client names. From an existing full ChemSpace installation, use `cscopilot setup codex claude`. Both packages register the client's local plugin.
+
+Start Codex or Claude Code normally with your subscription. Ask “Use ChemSpace to show the original assay observations in N7 of the example map.” The plugin starts a local ChemSpace server. [Install and use the plugins](plugins/chemspace-copilot/README.md)
 
 ### MedChAImist, ChatGPT and Claude
 
@@ -300,17 +307,7 @@ Example client configs ship under `examples/mcp/`
 for the full tool / prompt / resource catalog and the ChEMBL LLM-as-judge
 gating contract.
 
-The repository also contains a Codex plugin under
-`plugins/chemspace-copilot/`. It packages the standard MCP profile and a thin
-bootstrap skill; scientific procedures remain in `skills/` and
-`workflow_catalog/`, not in the plugin. This is intentionally a repo-local
-marketplace delivery surface (`.agents/plugins/marketplace.json`), not Python
-wheel content. Before installing it in Codex, install the MCP extra
-(`uv sync --extra mcp`, or `pip install "cs_copilot[mcp]"`) and ensure
-`cscopilot-mcp` is on the environment's `PATH`. Then open that marketplace
-file in Codex using its absolute checkout path and install
-`chemspace-copilot`; a portable deep link cannot be committed because every
-clone has a different local path.
+The full Python wheel includes templates for both native plugins. `cscopilot setup` registers the selected clients using the current installation’s MCP server and workspace. The Explorer and orchestration skills call the shared scientific tools and workflow catalog. [Client setup](plugins/chemspace-copilot/README.md)
 
 ## Architecture
 

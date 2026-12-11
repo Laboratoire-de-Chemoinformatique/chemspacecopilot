@@ -183,48 +183,17 @@ fits inside its assigned profile, the table is validated at import time, and
 factory construction fails when a role is configured with a toolkit outside its
 allowlist.
 
-## Claude Code config
+## Local Claude Code and Codex connections
 
-Add an entry under `mcpServers` in `~/.claude.json` (or `~/.claude/.mcp.json`,
-depending on your Claude Code version):
+To use your subscription with the ChemSpace plugin, run the setup for your installed client from a ChemSpace checkout. Select one or both clients.
 
-```jsonc
-{
-  "mcpServers": {
-    "cs_copilot": {
-      "command": "cscopilot-mcp",
-      "args": [
-        "--profile", "gtm-analysis",
-        "--session-id", "demo",
-        "--workflow-slug", "gtm-density-landscape"
-      ],
-      "env": { "SESSION_ID": "demo", "USE_S3": "false" }
-    }
-  }
-}
+```sh
+uv run --frozen --extra mcp cscopilot setup codex claude
 ```
 
-A reference snippet lives at `examples/mcp/claude_code.json`.
+For a CPU Explorer installation, install its optional MCP extra and run `chemspace-explorer setup codex claude`. Open the client normally and ask it to use ChemSpace Explorer. The plugin starts the local server with the configured workspace. Each new server session gets fresh run coordinates. To resume an existing selection, use its original workspace, session and run IDs.
 
-## Codex config
-
-Codex reads `~/.codex/config.toml`. Add a server entry like this:
-
-```toml
-[mcp_servers.cs_copilot]
-command = "cscopilot-mcp"
-args = [
-  "--profile", "gtm-analysis",
-  "--session-id", "demo",
-  "--workflow-slug", "gtm-density-landscape",
-]
-
-[mcp_servers.cs_copilot.env]
-SESSION_ID = "demo"
-USE_S3 = "false"
-```
-
-A reference snippet lives at `examples/mcp/codex.toml`.
+For a manual stdio connection, use the reference configuration in `examples/mcp/claude_code.json` or `examples/mcp/codex.toml`. Claude Code accepts a project-level `.mcp.json` and may request approval when opening the project. Codex accepts an MCP server entry in `~/.codex/config.toml`. Both examples select Explorer and store data under `~/.local/share/chemspace-copilot`. Set `command` to the absolute path of your installed `cscopilot-mcp` if it is outside the client's PATH. Use one connection method per client to avoid duplicate tools.
 
 ## HTTP MCP client config
 
