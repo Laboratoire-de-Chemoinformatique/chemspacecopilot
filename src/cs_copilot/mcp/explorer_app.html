@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yjRylbg9NRJQ+oIqVta73WicbzIOVsjIslcWUynnqD4='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-jaVwP8pkndTsSiGRvkfH11NXLAPtT1kCz60aPwCI7/k='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ChemSpace Explorer</title>
 <style>
 :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
@@ -54,6 +54,7 @@ button:disabled { opacity: .48; cursor: default; }
   <section id="properties-section" aria-labelledby="properties-title" hidden>
     <h2 id="properties-title">Calculated molecular properties</h2>
     <p id="provider" class="note"></p><div id="properties"></div>
+    <details><summary>Additional descriptors</summary><div id="additional-properties"></div></details>
   </section>
   <section aria-labelledby="assays-title"><h2 id="assays-title">Assay observations</h2><div id="assays"></div></section>
   <nav id="page" aria-label="Source record pages">
@@ -180,7 +181,9 @@ function propertyTable(data, total) {
     const unit = analysis.units?.[key];
     return [key, unit && unit !== "count" && unit !== "dimensionless" ? label + " (" + unit + ")" : label];
   });
-  sourceTable("properties", "Calculated molecular properties", [...structureFields, ...fields], analysis.records, total);
+  const identity = structureFields.slice(0, 2);
+  sourceTable("properties", "Calculated molecular properties", [...identity, ...fields.slice(0, 5)], analysis.records, total);
+  sourceTable("additional-properties", "Additional descriptors", [...identity, ...fields.slice(5)], analysis.records, total);
 }
 function showPage(result, offset) {
   let envelope = result?.structuredContent;
