@@ -18,7 +18,8 @@ def test_agno_mcp_reopens_exact_scientific_membership(tmp_path, monkeypatch):
             tmp_path, "agno-interop", run_id=saved["run_id"], selection_ref=saved["selection_ref"]
         )
     )
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(tmp_path))
     with S3.scoped_session_prefix("sessions/agno-interop"):
         run = RunContext.resume(saved["run_id"], session_id="agno-interop")
         direct = get_selection(run, saved["selection_ref"])

@@ -16,6 +16,19 @@ opens the same run using the read-only Explorer profile. A lab that already
 operates an Agno model can pass the connected `MCPTools` to its own agent. The
 example drives those calls deterministically and requires no model key.
 
+To calculate molecular properties on the saved original structures, configure
+the executable in the environment that launches Agno. The Agno client calls
+`explorer_analyze_properties` on the write profile. Copy the returned analysis
+reference into the read command to pin the same calculation after a restart.
+
+```sh
+CHEMSPACE_MEDCHAIMIST=/absolute/path/to/medchaimist \
+  python examples/agno/explorer.py --workspace ./lab --session-id study \
+  --run-id RUN_ID --selection-ref SELECTION_REF --analyze
+python examples/agno/explorer.py --workspace ./lab --session-id study \
+  --run-id RUN_ID --selection-ref SELECTION_REF --analysis-ref ANALYSIS_REF
+```
+
 For a native conversation, build a specialist or coordinated team with your
 configured Agno model. The team builder accepts `chembl_downloader`, `gtm_agent`,
 `chemoinformatician` and `report_generator` through `specialists` for data

@@ -183,9 +183,19 @@ async def render_app(saved, browser_api, browser_expect):
                 await browser_expect(frame.locator("#assays")).to_contain_text("r01")
                 await browser_expect(frame.locator("#counts")).to_contain_text("3")
                 await browser_expect(frame.locator("#map")).to_contain_text("N7")
+                if "analysis_ref" in saved:
+                    await browser_expect(frame.locator("#properties")).to_contain_text("A1")
+                    await browser_expect(frame.locator("#provider")).to_contain_text("MedChAImist")
                 await frame.locator("#next").click()
                 await browser_expect(frame.locator("#assays")).to_contain_text("r02")
                 await browser_expect(frame.locator("#assays")).to_contain_text("<")
+                if "analysis_ref" in saved:
+                    await browser_expect(frame.locator("#properties")).to_contain_text("B1")
+                    weight = str(saved["properties"]["records"][1]["mw"])
+                    await browser_expect(
+                        frame.locator("#properties").get_by_role("cell", name=weight, exact=True)
+                    ).to_be_visible()
+                    assert calls[-1]["analysis_ref"] == saved["analysis_ref"]
                 await frame.locator("#previous").click()
                 await browser_expect(frame.locator("#assays")).to_contain_text("r01")
                 assert [a["cursor"] for a in calls] == [0, 1, 0]
@@ -195,7 +205,12 @@ async def render_app(saved, browser_api, browser_expect):
                 await open_view(complete, {**args, "limit": 3})
                 await browser_expect(frame.locator("#assays")).to_contain_text("r03")
                 if output := os.getenv("CHEMSPACE_MCP_APP_SCREENSHOT"):
-                    await page.screenshot(path=output, full_page=True, animations="disabled")
+                    # Give the opaque iframe its final viewport before capturing its painted content.
+                    await page.set_viewport_size({"width": 1000, "height": 1400})
+                    await frame.locator("main").evaluate(
+                        "node => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+                    )
+                    await frame.locator("main").screenshot(path=output, animations="disabled")
                 # A host can deliver rows for a legacy map with no compatible inline geometry.
                 del complete["structuredContent"]["data"]["map_summary"]
                 await open_view(complete, {**args, "limit": 3})
@@ -209,6 +224,7 @@ async def render_app(saved, browser_api, browser_expect):
                     tools["explorer_inspect_view"],
                 )
                 await browser_expect(frame.locator("#assays")).to_contain_text("None")
+                await browser_expect(frame.locator("#properties-section")).to_be_hidden()
                 await browser_expect(frame.locator("#status")).to_contain_text("Inspected map")
                 invalid = {**inspected, "nodes": ["missing-node"]}
                 rejected = await session.call_tool("explorer_inspect_view", invalid)
@@ -231,8 +247,22 @@ async def render_app(saved, browser_api, browser_expect):
                 await browser.close()
 
 
-def test_local_host_renders_and_pages_the_negotiated_resource(saved):
+def test_local_host_renders_and_pages_the_negotiated_resource(saved, monkeypatch):
     playwright = pytest.importorskip("playwright.async_api")
+    if provider := os.getenv("CHEMSPACE_TEST_MEDCHAIMIST"):
+        from cs_copilot.explorer.analysis import analyze_properties
+        from cs_copilot.storage import S3
+        from cs_copilot.workflows import RunContext
+
+        monkeypatch.setenv("CHEMSPACE_MEDCHAIMIST", provider)
+        with S3.scoped_session_prefix(f"sessions/{saved['session_id']}"):
+            run = RunContext.load(saved["run_id"], session_id=saved["session_id"])
+            result = analyze_properties(run, saved["selection_ref"])
+        saved = {
+            **saved,
+            "analysis_ref": result["analysis_ref"],
+            "properties": result["properties"],
+        }
     asyncio.run(render_app(saved, playwright.async_playwright, playwright.expect))
 
 

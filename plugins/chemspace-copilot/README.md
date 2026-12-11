@@ -13,13 +13,20 @@ export CHEMSPACE_WORKSPACE="$HOME/.local/share/chemspace-copilot"
 ```
 
 Both plugins open the standard workflow catalog by default. To show just the
-seven Explorer operations plus the read-only `search` and `fetch` tools, run
+Explorer operations plus the read-only `search` and `fetch` tools, run
 the following before starting either client. Use `explorer-readonly` to expose
 only inspection, selection lookup, comparison, search and fetch.
 
 ```sh
 export CS_COPILOT_MCP_PROFILE=explorer
 ```
+
+To calculate properties on an existing selection, make the installed
+`medchaimist` executable available on the server’s PATH or set
+`CHEMSPACE_MEDCHAIMIST` to its absolute path before launching the client.
+Ask it to run `explorer_analyze_properties` on the saved selection and keep
+the returned analysis reference. An `explorer-readonly` connection can
+subsequently read that revision through `explorer_get_selection`.
 
 ## Claude Code
 

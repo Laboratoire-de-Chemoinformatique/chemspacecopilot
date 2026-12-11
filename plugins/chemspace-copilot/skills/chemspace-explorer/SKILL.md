@@ -22,3 +22,10 @@ When given a selection URI, use the same workspace, session and run, then call
 `explorer_get_selection` to verify it before reporting. To compare or export,
 call `explorer_compare_selections` or `explorer_export_selection`. Link the
 original-record CSV and SDF resources returned by the server.
+
+When the user requests calculated molecular properties, call
+`explorer_analyze_properties` with the saved `selection_ref`. The writable
+server uses its configured local MedChAImist installation. Keep the returned
+`analysis_ref` and `view_ref`. To reopen the same revision, pass both
+`selection_ref` and `analysis_ref` to `explorer_get_selection`. Report the
+computed values by compound and batch, alongside the original assay evidence.

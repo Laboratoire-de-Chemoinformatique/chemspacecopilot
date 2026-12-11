@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XyPYTczjoqGL96Ll6xwvb0udF2bpkeHiy2DxpgvxbkI='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yjRylbg9NRJQ+oIqVta73WicbzIOVsjIslcWUynnqD4='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ChemSpace Explorer</title>
 <style>
 :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
@@ -51,6 +51,10 @@ button:disabled { opacity: .48; cursor: default; }
   <dl id="counts"></dl>
   <section aria-labelledby="map-title"><h2 id="map-title">Compound map</h2><div id="map"></div></section>
   <section aria-labelledby="structures-title"><h2 id="structures-title">Structure records</h2><div id="structures"></div></section>
+  <section id="properties-section" aria-labelledby="properties-title" hidden>
+    <h2 id="properties-title">Calculated molecular properties</h2>
+    <p id="provider" class="note"></p><div id="properties"></div>
+  </section>
   <section aria-labelledby="assays-title"><h2 id="assays-title">Assay observations</h2><div id="assays"></div></section>
   <nav id="page" aria-label="Source record pages">
     <button id="previous" type="button" disabled>Previous</button><button id="next" type="button" disabled>Next</button>
@@ -70,6 +74,9 @@ const readTools = new Map([["explorer_inspect_view", "map_ref"], ["explorer_get_
 const structureFields = [["compound_id", "Compound"], ["batch_id", "Batch"], ["smiles", "SMILES"]];
 const assayFields = [["observation_id", "Observation"], ["compound_id", "Compound"], ["batch_id", "Batch"],
   ["assay_id", "Assay"], ["endpoint", "Endpoint"], ["relation", "Relation"], ["value", "Value"], ["unit", "Unit"]];
+const descriptors = [["mw", "MW"], ["logp", "Crippen logP"], ["tpsa", "TPSA"],
+  ["hbd", "H-bond donors"], ["hba", "H-bond acceptors"], ["rotatable_bonds", "Rotatable bonds"],
+  ["rings", "Rings"], ["aromatic_rings", "Aromatic rings"], ["qed", "QED"], ["lipinski_violations", "Lipinski violations"]];
 let parentOrigin = null, initialized = false, cancelled = false, receivedResult = false;
 let tool = null, input = null, canCall = false, page = null, cursor = 0, limit = 100;
 let nextId = 2, pending = null, resize = null, lastHeight = 0;
@@ -164,6 +171,17 @@ function updateNavigation() {
   $("next").disabled = !ready || !count(next) || next <= cursor;
   $("page-hint").textContent = count(next) && next > cursor ? "Next cursor " + next : "";
 }
+function propertyTable(data, total) {
+  const analysis = data.properties;
+  $("properties-section").hidden = !object(analysis);
+  if (!object(analysis)) return;
+  $("provider").textContent = [analysis.provider, analysis.version, analysis.operation].filter(Boolean).join(" · ");
+  const fields = descriptors.map(([key, label]) => {
+    const unit = analysis.units?.[key];
+    return [key, unit && unit !== "count" && unit !== "dimensionless" ? label + " (" + unit + ")" : label];
+  });
+  sourceTable("properties", "Calculated molecular properties", [...structureFields, ...fields], analysis.records, total);
+}
 function showPage(result, offset) {
   let envelope = result?.structuredContent;
   const text = result?.content?.find(block => block?.type === "text")?.text;
@@ -173,14 +191,18 @@ function showPage(result, offset) {
   const data = envelope.data;
   const key = readTools.get(tool);
   if (key && input && input[key] !== data[key]) throw new Error("This page belongs to another map or selection.");
+  const expectedAnalysis = input?.analysis_ref || page?.analysis_ref;
+  if (tool === "explorer_get_selection" && expectedAnalysis && expectedAnalysis !== data.analysis_ref)
+    throw new Error("The requested analysis revision is unavailable.");
   cursor = offset; page = data;
   const values = object(data.counts) ? data.counts : {};
   totals(values); mapFigure(data.map_summary);
   sourceTable("structures", "Structure records", structureFields, data.compounds, values.structure_records);
+  propertyTable(data, values.structure_records);
   sourceTable("assays", "Assay observations", assayFields, data.observations, values.assay_observations);
   const references = $("references");
   references.replaceChildren();
-  for (const [key, label] of [["session_id", "Session"], ["run_id", "Run"], ["dataset_ref", "Dataset"], ["map_ref", "Map"], ["selection_ref", "Selection"]]) {
+  for (const [key, label] of [["session_id", "Session"], ["run_id", "Run"], ["dataset_ref", "Dataset"], ["map_ref", "Map"], ["selection_ref", "Selection"], ["analysis_ref", "Property analysis"], ["property_data_ref", "Calculated values"]]) {
     if (typeof data[key] === "string") references.append(element("dt", label), element("dd", data[key]));
   }
   references.parentElement.hidden = !references.childElementCount;
@@ -196,7 +218,9 @@ function changePage(offset) {
   const id = nextId++;
   pending = {id, offset, timer: setTimeout(() => { finishRequest(); status("Page request timed out. Retry from the current page."); }, 30000)};
   updateNavigation(); status("Loading source records…");
-  post({id, method: "tools/call", params: {name: tool, arguments: {...input, cursor: offset}}});
+  const args = {...input, cursor: offset};
+  if (tool === "explorer_get_selection" && typeof page.analysis_ref === "string") args.analysis_ref = page.analysis_ref;
+  post({id, method: "tools/call", params: {name: tool, arguments: args}});
 }
 $("previous").addEventListener("click", () => { if (!$("previous").disabled) changePage(Math.max(0, cursor - limit)); });
 $("next").addEventListener("click", () => { if (!$("next").disabled) changePage(page.next_cursor); });

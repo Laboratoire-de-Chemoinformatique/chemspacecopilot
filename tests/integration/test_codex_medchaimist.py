@@ -22,6 +22,7 @@ EXPLORER_TOOLS = {
     "explorer_inspect_view",
     "explorer_save_selection",
     "explorer_get_selection",
+    "explorer_analyze_properties",
     "explorer_compare_selections",
     "explorer_export_selection",
     "search",
@@ -135,7 +136,33 @@ async def _save_n7(command, project, env):
             }
             dataset = await invoke("explorer_import_dataset", **inputs)
             mapped = await invoke("explorer_open_map", dataset_ref=dataset["dataset_ref"])
-            return await invoke("explorer_save_selection", map_ref=mapped["map_ref"], nodes=["N7"])
+            saved = await invoke("explorer_save_selection", map_ref=mapped["map_ref"], nodes=["N7"])
+            if env.get("CHEMSPACE_MEDCHAIMIST"):
+                derived = await invoke(
+                    "explorer_analyze_properties",
+                    selection_ref=saved["selection_ref"],
+                    idempotency_key="codex-n7-properties",
+                )
+                reopened = await invoke(
+                    "explorer_get_selection",
+                    selection_ref=saved["selection_ref"],
+                    analysis_ref=derived["analysis_ref"],
+                    cursor=1,
+                    limit=1,
+                )
+                assert reopened["membership_sha256"] == saved["membership_sha256"]
+                assert reopened["analysis_ref"] == derived["analysis_ref"]
+                assert reopened["properties"]["provider"] == "MedChAImist"
+                assert reopened["properties"]["records"] == derived["properties"]["records"][1:2]
+                row = reopened["properties"]["records"][0]
+                assert (row["compound_id"], row["batch_id"], row["smiles"]) == (
+                    "B",
+                    "B1",
+                    "C[C@@H](O)C(=O)O",
+                )
+                assert row["mw"] == pytest.approx(90.08, abs=0.06)
+                assert reopened["observations"][0]["relation"] == "<"
+            return saved
         finally:
             if process.returncode is None:
                 process.terminate()
@@ -190,6 +217,8 @@ def test_codex_plugin_selection_reopens_in_medchaimist(tmp_path, monkeypatch):
         "HTTPS_PROXY": "http://127.0.0.1:9",
         "NO_PROXY": "localhost,127.0.0.1,::1",
     }
+    if provider := os.getenv("CHEMSPACE_TEST_MEDCHAIMIST"):
+        env["CHEMSPACE_MEDCHAIMIST"] = provider
     if os.name == "nt":
         env.update(USERPROFILE=str(home), LOCALAPPDATA=str(home), TMP=str(temp), TEMP=str(temp))
         env.update({key: os.environ[key] for key in ("SystemRoot", "PATHEXT") if key in os.environ})

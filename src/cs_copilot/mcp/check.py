@@ -35,6 +35,7 @@ DEFAULT_REQUIRED_TOOLS = (
     "explorer_inspect_view",
     "explorer_save_selection",
     "explorer_get_selection",
+    "explorer_analyze_properties",
     "explorer_compare_selections",
     "explorer_export_selection",
 )

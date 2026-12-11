@@ -39,12 +39,14 @@ EXPLORER_INSTRUCTIONS = {
         "Explore the active run using explorer_import_dataset then explorer_open_map. "
         "Pass each input as {text: UTF-8 content} or {artifact_ref: current-run URI}. "
         "Use explorer_inspect_view to retrieve source records and page with cursor and limit. "
-        "Save, reopen, compare or export selections using the canonical references in data."
+        "Save, reopen, compare or export selections using the canonical references in data. "
+        "For calculated molecular properties, call explorer_analyze_properties with a saved selection_ref."
     ),
     "explorer-readonly": (
         "Inspect the active run with explorer_inspect_view, explorer_get_selection and "
         "explorer_compare_selections. Use the current run's canonical map or selection "
-        "references. Page through original records with cursor and limit."
+        "references. Page through original records with cursor and limit. Use analysis_ref "
+        "on explorer_get_selection to pin a previously accepted property calculation."
     ),
 }
 
