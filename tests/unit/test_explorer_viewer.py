@@ -72,6 +72,73 @@ def test_saved_views_filter_embedded_content_and_retain_empty_cells(reference):
     assert not empty.xpath("//tbody/tr")
 
 
+def test_mol_properties_join_uses_source_compound_and_batch_in_each_panel(reference):
+    original, rows, assays = reference
+    # A second batch has a different source structure and the provider returned it first.
+    rows = [*rows, {"compound_id": "A", "batch_id": "repeat", "smiles": "CCO"}]
+    map_doc = dict(original, points=[*original["points"], {**rows[-1], "node": "N3"}])
+    values = {
+        "provider": "MedChAImist",
+        "version": "0.5.3",
+        "operation": "mol_properties",
+        "property_data_ref": "verified-data",
+        "input_sha256": "b" * 64,
+        "selection_ref": "selected-batches",
+        "records": [
+            {**rows[-1], "mw": 46.1, "logp": 0.0, "tpsa": 20.2, "rings": 0},
+            {**rows[1], "mw": "<excluded>"},
+            {**rows[0], "mw": 90.1, "logp": -0.55, "tpsa": 57.5, "rings": 0},
+        ],
+    }
+    doc = html.fromstring(
+        render_view(
+            map_doc, rows, assays, selected_keys={("A", "A1"), ("A", "repeat")}, properties=values
+        ).decode()
+    )
+    overview = doc.get_element_by_id("overview")
+    amounts = ".//table[caption='Calculated molecular properties']/tbody/tr"
+    assert [r.xpath("td/text()") for r in overview.xpath(amounts)] == [
+        ["A", "A1", "90.1", "-0.55", "57.5"],
+        ["A", "repeat", "46.1", "0.0", "20.2"],
+    ]
+    assert doc.get_element_by_id("node-7").xpath(amounts)[0].xpath("td/text()")[:2] == ["A", "A1"]
+    assert doc.get_element_by_id("node-3").xpath(amounts)[0].xpath("td/text()")[:2] == [
+        "A",
+        "repeat",
+    ]
+    assert not doc.get_element_by_id("node-0").xpath(amounts)
+    assert "<excluded>" not in doc.text_content()
+    assert overview.xpath(".//details//tbody/tr[1]/td[6]/text()") == ["0"]
+    assert overview.xpath(".//details//tbody/tr[1]/td[8]/text()") == ["Unavailable"]
+    assert overview.xpath(".//tbody/tr[td[1]='r02']/td[6]/text()") == ["< 10 nM"]
+    evidence = doc.xpath("//aside")[0].text_content()
+    assert all(
+        term in evidence
+        for term in (
+            "MedChAImist 0.5.3",
+            "mol_properties",
+            "verified-data",
+            "b" * 64,
+            "selected-batches",
+        )
+    )
+    assert not html.fromstring(render_view(*reference)).xpath(
+        "//table[caption='Calculated molecular properties']"
+    )
+
+
+def test_property_view_rejects_ambiguous_batch_results(reference):
+    row = {"compound_id": "A", "batch_id": "A1", "mw": 90.1}
+    properties = {
+        "provider": "MedChAImist",
+        "version": "0.5.3",
+        "operation": "mol_properties",
+        "records": [row, row],
+    }
+    with pytest.raises(ValueError, match="Duplicate molecular properties"):
+        render_view(*reference, properties=properties)
+
+
 def test_bounded_previews_and_untrusted_labels(reference):
     map_doc, rows, assays = reference
     malicious = '<img src=x onerror="abc()">C<&'
