@@ -1,12 +1,14 @@
-"""Opt-in, offline handoff from the installed Codex plugin to MedChAImist's tool loader."""
+"""Installed Codex and MedChAImist clients call ChemSpace across isolated project directories."""
 
 import asyncio
+import base64
 import itertools
 import json
 import os
 import shutil
 import subprocess
 import sys
+from contextlib import asynccontextmanager
 from importlib.resources import files
 from pathlib import Path
 
@@ -22,7 +24,6 @@ EXPLORER_TOOLS = {
     "explorer_inspect_view",
     "explorer_save_selection",
     "explorer_get_selection",
-    "explorer_analyze_properties",
     "explorer_compare_selections",
     "explorer_export_selection",
     "search",
@@ -86,7 +87,8 @@ class _CodexRpc:
         pytest.fail(f"Codex app-server closed stdout during {method}")
 
 
-async def _save_n7(command, project, env):
+@asynccontextmanager
+async def codex_tools(command, project, env):
     with (project / "app-server.stderr").open("w") as log:
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -129,40 +131,20 @@ async def _save_n7(command, project, env):
                 assert envelope["status"] == "success", envelope.get("error")
                 return envelope["data"]
 
-            source = files("cs_copilot.examples").joinpath("explorer_v1")
-            inputs = {
-                filename.replace(".", "_"): {"text": source.joinpath(filename).read_text()}
-                for filename in ("registry.csv", "assays.csv", "structures.sdf")
-            }
-            dataset = await invoke("explorer_import_dataset", **inputs)
-            mapped = await invoke("explorer_open_map", dataset_ref=dataset["dataset_ref"])
-            saved = await invoke("explorer_save_selection", map_ref=mapped["map_ref"], nodes=["N7"])
-            if env.get("CHEMSPACE_MEDCHAIMIST"):
-                derived = await invoke(
-                    "explorer_analyze_properties",
-                    selection_ref=saved["selection_ref"],
-                    idempotency_key="codex-n7-properties",
+            async def read_resource(uri):
+                result = await rpc.call(
+                    "mcpServer/resource/read",
+                    threadId=thread_id,
+                    server=server["name"],
+                    uri=uri,
                 )
-                reopened = await invoke(
-                    "explorer_get_selection",
-                    selection_ref=saved["selection_ref"],
-                    analysis_ref=derived["analysis_ref"],
-                    cursor=1,
-                    limit=1,
-                )
-                assert reopened["membership_sha256"] == saved["membership_sha256"]
-                assert reopened["analysis_ref"] == derived["analysis_ref"]
-                assert reopened["properties"]["provider"] == "MedChAImist"
-                assert reopened["properties"]["records"] == derived["properties"]["records"][1:2]
-                row = reopened["properties"]["records"][0]
-                assert (row["compound_id"], row["batch_id"], row["smiles"]) == (
-                    "B",
-                    "B1",
-                    "C[C@@H](O)C(=O)O",
-                )
-                assert row["mw"] == pytest.approx(90.08, abs=0.06)
-                assert reopened["observations"][0]["relation"] == "<"
-            return saved
+                [content] = result["contents"]
+                assert content["uri"] == uri
+                if "text" in content:
+                    return content["text"].encode("utf-8")
+                return base64.b64decode(content["blob"], validate=True)
+
+            yield invoke, read_resource
         finally:
             if process.returncode is None:
                 process.terminate()
@@ -173,18 +155,23 @@ async def _save_n7(command, project, env):
                     await process.wait()
 
 
-@pytest.mark.skipif(
-    not (os.getenv("CHEMSPACE_TEST_CODEX") and os.getenv("MEDCHAIMIST_PYTHON")),
-    reason="Set CHEMSPACE_TEST_CODEX and MEDCHAIMIST_PYTHON to run the installed-client check",
-)
-def test_codex_plugin_selection_reopens_in_medchaimist(tmp_path, monkeypatch):
-    from cs_copilot.workflows import RunContext
+async def _save_n7(command, project, env):
+    async with codex_tools(command, project, env) as (invoke, _):
+        source = files("cs_copilot.examples").joinpath("explorer_v1")
+        inputs = {
+            filename.replace(".", "_"): {"text": source.joinpath(filename).read_text()}
+            for filename in ("registry.csv", "assays.csv", "structures.sdf")
+        }
+        dataset = await invoke("explorer_import_dataset", **inputs)
+        mapped = await invoke("explorer_open_map", dataset_ref=dataset["dataset_ref"])
+        return await invoke("explorer_save_selection", map_ref=mapped["map_ref"], nodes=["N7"])
 
+
+def install_codex_plugin(tmp_path, workspace, session, run_id, sandbox):
     codex = shutil.which(os.environ["CHEMSPACE_TEST_CODEX"])
     assert codex, "CHEMSPACE_TEST_CODEX must name an installed Codex CLI with plugin support"
-    sandbox = _offline_sandbox(tmp_path)
-    project, workspace = tmp_path / "project", tmp_path / "chemspace"
-    project.mkdir()
+    project = tmp_path / "project"
+    project.mkdir(parents=True)
     home, temp, profile = (tmp_path / name for name in ("home", "tmp", "codex"))
     for directory in (home, temp, profile):
         directory.mkdir()
@@ -199,10 +186,6 @@ def test_codex_plugin_selection_reopens_in_medchaimist(tmp_path, monkeypatch):
         'base_url = "http://127.0.0.1:9/v1"\n'
         'wire_api = "responses"\n'
     )
-    session = "native-handoff"
-    monkeypatch.setenv("USE_S3", "false")
-    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
-    run = RunContext.create("mcp-session", session_id=session)
     # Only these settings enter the native hosts. The profile contains no account credentials.
     env = {
         "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
@@ -211,14 +194,11 @@ def test_codex_plugin_selection_reopens_in_medchaimist(tmp_path, monkeypatch):
         "CODEX_HOME": str(profile),
         "CHEMSPACE_WORKSPACE": str(workspace),
         "SESSION_ID": session,
-        "CS_COPILOT_RUN_ID": run.layout.run_id,
-        "CS_COPILOT_MCP_PROFILE": "explorer",
+        "CS_COPILOT_RUN_ID": run_id,
         "HTTP_PROXY": "http://127.0.0.1:9",
         "HTTPS_PROXY": "http://127.0.0.1:9",
         "NO_PROXY": "localhost,127.0.0.1,::1",
     }
-    if provider := os.getenv("CHEMSPACE_TEST_MEDCHAIMIST"):
-        env["CHEMSPACE_MEDCHAIMIST"] = provider
     if os.name == "nt":
         env.update(USERPROFILE=str(home), LOCALAPPDATA=str(home), TMP=str(temp), TEMP=str(temp))
         env.update({key: os.environ[key] for key in ("SystemRoot", "PATHEXT") if key in os.environ})
@@ -229,6 +209,25 @@ def test_codex_plugin_selection_reopens_in_medchaimist(tmp_path, monkeypatch):
         )
         assert result.returncode == 0, result.stderr
 
+    return command, project, env
+
+
+@pytest.mark.skipif(
+    not (os.getenv("CHEMSPACE_TEST_CODEX") and os.getenv("MEDCHAIMIST_PYTHON")),
+    reason="Set CHEMSPACE_TEST_CODEX and MEDCHAIMIST_PYTHON to run the installed-client check",
+)
+def test_codex_plugin_selection_reopens_in_medchaimist(tmp_path, monkeypatch):
+    from cs_copilot.workflows import RunContext
+
+    workspace = tmp_path / "chemspace"
+    sandbox = _offline_sandbox(tmp_path)
+    session = "native-handoff"
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    run = RunContext.create("mcp-session", session_id=session)
+    command, project, env = install_codex_plugin(
+        tmp_path, workspace, session, run.layout.run_id, sandbox
+    )
     saved = asyncio.run(_save_n7(command, project, env))
     assert saved["session_id"] == session and saved["run_id"] == run.layout.run_id
     assert not (project / "data").exists()
