@@ -3,14 +3,71 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'pyproject.toml'
+      - 'uv.lock'
       - 'src/cs_copilot/explorer/**'
       - 'src/cs_copilot/mcp/**'
+      - 'src/cs_copilot/execution/**'
+      - 'src/cs_copilot/storage/**'
+      - 'src/cs_copilot/workflows/**'
+      - 'examples/agno/**'
       - 'examples/medchaimist/**'
+      - 'tests/unit/test_explorer_medchaimist.py'
+      - 'tests/integration/mcp/test_explorer_property_action.py'
+      - 'tests/integration/mcp/test_explorer_tools.py'
       - 'tests/integration/test_medchaimist_handoff.py'
       - '.github/workflows/medchaimist-compat.yml'
 permissions:
   contents: read
 jobs:
+  provider:
+    name: ChemSpace property calculation with MedChAImist ${{ matrix.host }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ['0.5.3', 'main']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - if: matrix.host == 'main'
+        uses: actions/checkout@v6
+        with:
+          repository: AxelRolov/MedChAImist
+          ref: main
+          path: .host-source
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v8.0.0
+      - name: Prepare separate ChemSpace and provider environments
+        run: |
+          uv sync --frozen --extra mcp
+          uv venv "$RUNNER_TEMP/medchaimist-provider"
+      - name: Install the published 0.5.3 wheel
+        if: matrix.host == '0.5.3'
+        working-directory: ${{ runner.temp }}
+        run: |
+          wheel=medchaimist-0.5.3-py3-none-any.whl
+          curl --fail --silent --show-error --location --retry 3 \
+            --header 'Accept: application/octet-stream' \
+            https://api.github.com/repos/AxelRolov/MedChAImist/releases/assets/858450877 --output "$wheel"
+          echo "5262f9654de65a16f6c81af8057a54a9c0e2c574ae7207671f9086b7a4b21cea  $wheel" | sha256sum --check
+          uv pip install --python "$RUNNER_TEMP/medchaimist-provider/bin/python" "./$wheel"
+      - name: Install the console entry point from upstream main
+        if: matrix.host == 'main'
+        run: |
+          git -C .host-source rev-parse HEAD
+          uv pip install --python "$RUNNER_TEMP/medchaimist-provider/bin/python" --editable .host-source/backend
+      - name: Calculate properties through the installed CLI and replay through MCP and Agno
+        env:
+          CHEMSPACE_MEDCHAIMIST: ${{ runner.temp }}/medchaimist-provider/bin/medchaimist
+          CHEMSPACE_TEST_MEDCHAIMIST: ${{ runner.temp }}/medchaimist-provider/bin/medchaimist
+        run: |
+          uv run --no-sync pytest -q tests/unit/test_explorer_medchaimist.py
+          uv run --no-sync pytest -q -m live tests/integration/mcp/test_explorer_property_action.py
   handoff:
     name: Handoff with MedChAImist ${{ matrix.host.name }}
     runs-on: ubuntu-latest
