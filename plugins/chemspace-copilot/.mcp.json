@@ -1,7 +1,8 @@
 {
   "mcpServers": {
     "chemspace-copilot": {
-      "command": "cscopilot-mcp"
+      "command": "cscopilot-mcp",
+      "args": ["--default-profile", "explorer"]
     }
   }
 }

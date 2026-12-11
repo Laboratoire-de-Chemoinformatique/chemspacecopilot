@@ -53,3 +53,17 @@ def test_main_loads_dotenv_before_bootstrap(monkeypatch):
         "bootstrap",
     ]
     assert calls[-2:] == ["build_server", "run:stdio"]
+
+
+def test_profile_precedence_for_direct_and_plugin_launchers(monkeypatch):
+    from cs_copilot.mcp.__main__ import _parse_args
+
+    plugin = ["--default-profile", "explorer"]
+    monkeypatch.delenv("CS_COPILOT_MCP_PROFILE", raising=False)
+    assert _parse_args([]).profile == "standard"
+    assert _parse_args(plugin).profile == "explorer"
+    monkeypatch.setenv("CS_COPILOT_MCP_PROFILE", "standard")
+    assert _parse_args(plugin).profile == "standard"
+    monkeypatch.setenv("CS_COPILOT_MCP_PROFILE", "explorer-readonly")
+    assert _parse_args(plugin).profile == "explorer-readonly"
+    assert _parse_args([*plugin, "--profile", "reporting"]).profile == "reporting"

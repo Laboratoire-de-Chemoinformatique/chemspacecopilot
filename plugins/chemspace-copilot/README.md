@@ -12,21 +12,16 @@ export PATH="$PWD/.venv/bin:$PATH"
 export CHEMSPACE_WORKSPACE="$HOME/.local/share/chemspace-copilot"
 ```
 
-Both plugins open the standard workflow catalog by default. To show just the
-Explorer operations plus the read-only `search` and `fetch` tools, run
-the following before starting either client. Use `explorer-readonly` to expose
-only inspection, selection lookup, comparison, search and fetch.
+Both plugins start in the `explorer` profile. You can open maps, inspect assay
+rows, save or compare selections, and export original records. For an
+inspection-only session, start your client with
+`CS_COPILOT_MCP_PROFILE=explorer-readonly`. To use the full workflow catalog
+or the `chemspace-orchestrate` skill, set the following before starting the
+client. Direct `cscopilot-mcp` invocations default to `standard`.
 
 ```sh
-export CS_COPILOT_MCP_PROFILE=explorer
+export CS_COPILOT_MCP_PROFILE=standard
 ```
-
-To calculate properties on an existing selection, make the installed
-`medchaimist` executable available on the server’s PATH or set
-`CHEMSPACE_MEDCHAIMIST` to its absolute path before launching the client.
-Ask it to run `explorer_analyze_properties` on the saved selection and keep
-the returned analysis reference. An `explorer-readonly` connection can
-subsequently read that revision through `explorer_get_selection`.
 
 ## Claude Code
 

@@ -1,7 +1,7 @@
 {
   "name": "chemspace-copilot",
-  "version": "0.4.2",
-  "description": "Reproducible agentic chemical-space workflows through the ChemSpace Copilot MCP server.",
+  "version": "0.4.3",
+  "description": "Explore chemical-space maps, save selections and inspect original structures and assays with ChemSpace Copilot.",
   "author": {
     "name": "Alexey Orlov",
     "email": "data2scale@gmail.com",
@@ -15,26 +15,26 @@
   "interface": {
     "displayName": "ChemSpace Copilot",
     "shortDescription": "Explore maps, assays and saved selections in Codex.",
-    "longDescription": "Plan and execute reproducible ChEMBL, GTM, chemoinformatics, molecular-design, peptide-design, and reporting workflows through a profile-restricted MCP server.",
+    "longDescription": "Open a chemical-space map, inspect its original structures and assay observations, compare saved selections, and export their records. Choose the standard workflow profile for ChEMBL retrieval, GTM fitting and reporting.",
     "developerName": "Laboratoire de Chemoinformatique",
     "category": "Productivity",
     "capabilities": ["Interactive", "Write"],
     "websiteURL": "https://github.com/Laboratoire-de-Chemoinformatique/chemspacecopilot",
     "defaultPrompt": [
-      "Build a ChEMBL-to-GTM report for my target.",
-      "Open my saved Explorer selection and export its original assay rows.",
-      "Design and assess candidate molecules."
+      "Show me the bundled chemical-space map and the original assay observations in node N7.",
+      "Save node N7 of my open map as Stereo pair and give me the selection reference.",
+      "Reopen my saved selection and export its original structures and assay observations."
     ]
   },
   "mcpServers": {
     "chemspace-copilot": {
       "command": "cscopilot-mcp",
+      "args": ["--default-profile", "explorer"],
       "env_vars": [
         "CHEMSPACE_WORKSPACE",
         "SESSION_ID",
         "CS_COPILOT_RUN_ID",
-        "CS_COPILOT_MCP_PROFILE",
-        "CHEMSPACE_MEDCHAIMIST"
+        "CS_COPILOT_MCP_PROFILE"
       ]
     }
   }

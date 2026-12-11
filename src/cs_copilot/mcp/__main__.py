@@ -170,12 +170,18 @@ def _parse_args(
     )
     parser.add_argument(
         "--profile",
-        default=os.getenv("CS_COPILOT_MCP_PROFILE", "standard"),
+        default=os.getenv("CS_COPILOT_MCP_PROFILE") or None,
         choices=profile_names(),
         help=(
             "Strict MCP tool allowlist. The standard profile exposes all stable "
             "workflow tools; domain profiles expose narrower surfaces."
         ),
+    )
+    parser.add_argument(
+        "--default-profile",
+        default="standard",
+        choices=profile_names(),
+        help="Launcher fallback used when neither --profile nor CS_COPILOT_MCP_PROFILE selects a profile.",
     )
     parser.add_argument(
         "--workflow-slug",
@@ -232,6 +238,8 @@ def _parse_args(
         ),
     )
     args = parser.parse_args(argv)
+    if args.profile is None:
+        args.profile = args.default_profile
     if args.enable_agno_team_tool:
         if args.llm_policy != "agno-model":
             parser.error("--enable-agno-team-tool requires --llm-policy agno-model")
