@@ -1,5 +1,10 @@
 FROM python:3.12-slim-bookworm AS build
 WORKDIR /src
+COPY pyproject.toml ./
+COPY .agents/plugins/marketplace.json .agents/plugins/
+COPY .claude-plugin/marketplace.json .claude-plugin/
+COPY plugins/chemspace-copilot/ plugins/chemspace-copilot/
+COPY skills/ skills/
 COPY src/cs_copilot/ src/cs_copilot/
 COPY workflow_catalog/ workflow_catalog/
 COPY packaging/explorer/ packaging/explorer/

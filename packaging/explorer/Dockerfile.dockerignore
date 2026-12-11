@@ -1,4 +1,9 @@
 **
+!pyproject.toml
+!.agents/plugins/marketplace.json
+!.claude-plugin/marketplace.json
+!plugins/chemspace-copilot/**
+!skills/*/SKILL.md
 !packaging/explorer/**
 !src/cs_copilot/**
 !workflow_catalog/**
