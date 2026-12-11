@@ -49,6 +49,14 @@ def _scope(run):
 
 def working_set_patch(operation: str, result: dict, name: str | None = None) -> dict:
     """Return the run-memory update shared by local and MCP result acceptance."""
+    if operation == "analyze_properties":
+        from .analysis import properties_slot
+
+        return {
+            "version": 1,
+            "scope": "run",
+            "current": {properties_slot(result["selection_ref"]): result["analysis_ref"]},
+        }
     current = {"dataset": result["dataset_ref"], "map": None, "selection": None}
     if operation in {"open_map", "save_selection"}:
         current["map"] = result["map_ref"]
@@ -166,13 +174,23 @@ def _make_projection(dataset):
     return grid, method, points
 
 
-def open_map(run: RunContext, dataset_ref: str) -> dict:
-    """Open the pinned reference or compute a fixed descriptor grid for a new dataset."""
+def open_map(run: RunContext, dataset_ref: str, projection_ref: str | None = None) -> dict:
+    """Open a verified native GTM projection, the bundled example, or a fixed descriptor grid."""
     from .figure import map_png
 
     store = ExplorerStore(run)
-    dataset = _document(store, dataset_ref, "explorer_dataset")
-    grid, method, points = _make_projection(dataset)
+    parents = (dataset_ref,)
+    evidence = {}
+    if projection_ref is None:
+        dataset = _document(store, dataset_ref, "explorer_dataset")
+        grid, method, points = _make_projection(dataset)
+    else:
+        from .projection import map_geometry, read_projection, verified_dataset
+
+        dataset = verified_dataset(run, dataset_ref)
+        projection = read_projection(run, projection_ref, dataset_ref, dataset)
+        grid, method, points, evidence = map_geometry(projection, projection_ref)
+        parents += (projection_ref,)
     identities = {node: set() for row in grid for node in row}
     for point in points:
         identities[point["node"]].add(point["compound_id"])
@@ -181,9 +199,10 @@ def open_map(run: RunContext, dataset_ref: str) -> dict:
         "explorer_figure",
         map_png(grid, counts, method),
         mime_type="image/png",
-        parents=(dataset_ref,),
+        parents=parents,
     )
     header = {
+        **evidence,
         "dataset_ref": dataset_ref,
         "grid": grid,
         "method": method,
@@ -195,18 +214,25 @@ def open_map(run: RunContext, dataset_ref: str) -> dict:
         **map_doc,
         "run_id": run.layout.run_id,
         "snapshot_sha256": dataset["snapshot_sha256"],
-        "excluded_records": len(dataset["exclusions"]),
+        "excluded_records": len(evidence.get("projection_exclusions", dataset["exclusions"])),
         "derived_observations": dataset.get("derived_observations", {}),
     }
     header["view_ref"] = store.put(
         "explorer_view",
         render_view(view_context, dataset["compounds"], dataset["observations"]),
         mime_type="text/html",
-        parents=(dataset_ref, figure),
+        parents=(*parents, figure),
     )
     ref = _publish(
-        store, "explorer_map", {**header, "points": points}, dataset_ref, figure, header["view_ref"]
+        store, "explorer_map", {**header, "points": points}, *parents, figure, header["view_ref"]
     )
+    if projection_ref is not None:
+        header["excluded_records"] = len(header.pop("projection_exclusions"))
+        header["grid_shape"] = [len(grid), len(grid[0])]
+        if len(counts) > _MAX_INLINE_MAP_CELLS:
+            for key in ("grid", "node_counts", "node_density"):
+                header.pop(key)
+            header["geometry_in_map_ref"] = True
     return _remember(run, "open_map", {**_scope(run), **header, "map_ref": ref})
 
 
@@ -214,7 +240,21 @@ def _load_population(store, map_ref, *, nodes=None, compounds=None):
     if nodes is not None and compounds is not None:
         raise ValueError("Choose nodes or compound IDs for one selector")
     map_doc = _document(store, map_ref, "explorer_map")
-    dataset = _document(store, map_doc["dataset_ref"], "explorer_dataset")
+    if map_doc.get("projection_ref"):
+        from .projection import read_projection, verified_dataset
+
+        dataset_ref = map_doc["dataset_ref"]
+        dataset = verified_dataset(store.run, dataset_ref)
+        if store.describe(map_ref)["parents"] != [
+            dataset_ref,
+            map_doc["projection_ref"],
+            map_doc["figure_ref"],
+            map_doc["view_ref"],
+        ]:
+            raise ValueError("Fitted map parents differ from its immutable inputs")
+        read_projection(store.run, map_doc["projection_ref"], dataset_ref, dataset)
+    else:
+        dataset = _document(store, map_doc["dataset_ref"], "explorer_dataset")
     points = map_doc["points"]
     if nodes is not None:
         wanted = set(nodes)
@@ -236,9 +276,14 @@ def _map_summary(map_doc, rows):
     """Describe the full selection in the source map's lower-left grid coordinates."""
     grid = map_doc.get("grid")
     method = map_doc.get("method") or {}
-    if not grid or not grid[0] or sum(map(len, grid)) > _MAX_INLINE_MAP_CELLS:
+    fitted = method.get("name") == "fitted-gtm/v1" and bool(map_doc.get("projection_ref"))
+    if not grid or not grid[0]:
         return None
-    if method.get("name") not in {"illustrative-reference/v1", "rdkit-descriptor-grid/v1"}:
+    total_cells = sum(map(len, grid))
+    if not fitted and (
+        total_cells > _MAX_INLINE_MAP_CELLS
+        or method.get("name") not in {"illustrative-reference/v1", "rdkit-descriptor-grid/v1"}
+    ):
         return None
     totals = map_doc["node_counts"]
     selected = {node: set() for node in totals}
@@ -249,27 +294,51 @@ def _map_summary(map_doc, rows):
 
     def axis(name, fallback, size):
         edges = method.get(f"{name}_edges")
-        ticks = _intervals(edges) if edges is not None else [str(i) for i in range(size)]
+        ticks = (
+            _intervals(edges) if edges is not None else [str(i + int(fitted)) for i in range(size)]
+        )
         return {"label": method.get(name, fallback), "ticks": ticks}
 
-    return {
+    large = total_cells > _MAX_INLINE_MAP_CELLS
+    cells = [
+        {
+            "node": node,
+            "x": x,
+            "y": y,
+            "selected_compounds": len(selected[node]),
+            "total_compounds": totals[node],
+            **({"responsibility_density": map_doc["node_density"][node]} if fitted else {}),
+        }
+        for y, line in enumerate(grid)
+        for x, node in enumerate(line)
+        if not large or totals[node] or map_doc["node_density"][node] > 0
+    ]
+    summary = {
         "method": method["name"],
         "origin": "lower-left",
         "count_unit": "distinct_source_compounds",
         "x": axis("x", "Grid column", len(grid[0])),
         "y": axis("y", "Grid row", len(grid)),
-        "cells": [
-            {
-                "node": node,
-                "x": x,
-                "y": y,
-                "selected_compounds": len(selected[node]),
-                "total_compounds": totals[node],
-            }
-            for y, line in enumerate(grid)
-            for x, node in enumerate(line)
-        ],
+        "cells": cells,
     }
+    if fitted:
+        summary.update(
+            projection_ref=map_doc["projection_ref"],
+            model_ref=map_doc["model_ref"],
+            model_sha256=map_doc["model_sha256"],
+            grid_shape=[len(grid), len(grid[0])],
+        )
+    if large:
+        cells.sort(key=lambda cell: (not cell["selected_compounds"], not cell["total_compounds"]))
+        summary["cells"] = cells[:_MAX_INLINE_MAP_CELLS]
+        summary["cell_preview"] = {
+            "total_cells": total_cells,
+            "returned_cells": len(summary["cells"]),
+            "complete": len(summary["cells"]) == total_cells,
+            "order": "selected, occupied, then positive-density cells in grid order",
+            "all_cells_in": "map_ref",
+        }
+    return summary
 
 
 def _page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset):
@@ -295,6 +364,8 @@ def _page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset):
     summary = _map_summary(map_doc, rows)
     if summary is not None:
         result["map_summary"] = summary
+    if "projection_ref" in map_doc:
+        result.update(projection_ref=map_doc["projection_ref"], model_ref=map_doc["model_ref"])
     return result
 
 
@@ -403,15 +474,27 @@ def _saved(store, ref):
 
 
 def get_selection(
-    run: RunContext, selection_ref: str, *, cursor: int = 0, limit: int = 100
+    run: RunContext,
+    selection_ref: str,
+    *,
+    cursor: int = 0,
+    limit: int = 100,
+    analysis_ref: str | None = None,
 ) -> dict:
-    selection, map_doc, dataset, rows, assays = _saved(ExplorerStore(run), selection_ref)
-    return {
+    from .analysis import analysis_for_selection, read_properties
+
+    store = ExplorerStore(run)
+    selection, map_doc, dataset, rows, assays = _saved(store, selection_ref)
+    page = {
         **_page(run, selection["map_ref"], map_doc, rows, assays, cursor, limit, dataset),
         "view_ref": selection.get("view_ref"),
         "selection_ref": selection_ref,
         "membership_sha256": selection["membership_sha256"],
     }
+    ref = analysis_for_selection(store, selection_ref, analysis_ref)
+    if ref is not None:
+        page.update(read_properties(store, ref, page, rows, cursor, limit))
+    return page
 
 
 def compare_selections(run: RunContext, left_ref: str, right_ref: str) -> dict:
@@ -506,5 +589,18 @@ def export_selection(run: RunContext, selection_ref: str) -> dict:
             "csv": store.describe(csv_ref)["sha256"],
         },
     }
+    if "projection_ref" in map_doc:
+        projection_keys = {_key(row) for row in map_doc["projection_exclusions"]} - excluded_keys
+        manifest.update(
+            projection_ref=map_doc["projection_ref"],
+            model_ref=map_doc["model_ref"],
+            model_sha256=map_doc["model_sha256"],
+        )
+        manifest["population_accounting"]["projection_only_exclusions"] = {
+            "counts": population_counts(projection_keys),
+            "projection_ref": map_doc["projection_ref"],
+            "records_pointer": "/exclusions",
+            "scope": "Additional excluded source records with valid registry structures",
+        }
     ref = _publish(store, "explorer_export", manifest, selection_ref, csv_ref, sdf_ref)
     return {**_scope(run), **manifest, "manifest_ref": ref}

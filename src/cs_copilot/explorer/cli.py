@@ -54,6 +54,11 @@ def add_commands(commands):
     mapper = actions.add_parser("map", help="Open a map for a registered dataset.")
     mapper.add_argument("--dataset", required=True, help="Dataset artifact reference.")
     mapper.add_argument(
+        "--projection",
+        dest="projection_ref",
+        help="Verified native fitted GTM projection in the same run.",
+    )
+    mapper.add_argument(
         "--figure", type=Path, help="Also save the verified PNG figure to a new file."
     )
     inspector = actions.add_parser("inspect", help="Inspect a map or a subset of it.")
@@ -73,7 +78,15 @@ def add_commands(commands):
         )
     getter = actions.add_parser("get", help="Read a saved selection.")
     getter.add_argument("--selection", required=True)
-    for command in (mapper, saver, getter):
+    getter.add_argument(
+        "--analysis", dest="analysis_ref", help="Reopen a specific accepted properties result."
+    )
+    analyzer = actions.add_parser(
+        "analyze",
+        help="Calculate molecular properties on a saved selection with the installed MedChAImist CLI.",
+    )
+    analyzer.add_argument("--selection", required=True)
+    for command in (mapper, saver, getter, analyzer):
         command.add_argument(
             "--html", type=Path, help="Save the interactive offline view as a new HTML file."
         )
@@ -92,7 +105,7 @@ def add_commands(commands):
         type=Path,
         help="Also write the verified manifest, SDF and CSV to this directory.",
     )
-    for command in (import_cmd, mapper, inspector, saver, getter, compare, exporter):
+    for command in (import_cmd, mapper, inspector, saver, getter, analyzer, compare, exporter):
         _scope_options(command)
 
     doctor = commands.add_parser(
@@ -123,7 +136,7 @@ def _run_from_refs(args):
     from cs_copilot.storage import validate_identifier
 
     identifiers = set()
-    for name in ("map", "dataset", "selection", "left", "right"):
+    for name in ("map", "dataset", "projection_ref", "selection", "analysis_ref", "left", "right"):
         ref = getattr(args, name, None)
         if ref is None:
             continue
@@ -205,6 +218,18 @@ def _with_downloads(run, result, paths: dict[str, Path | None]) -> dict:
 def _doctor(root: Path, distribution: str) -> dict:
     from cs_copilot.storage import get_s3_config
 
+    from .medchaimist import installation
+
+    try:
+        provider_path, provider_version = installation()
+        medchaimist = {
+            "available": True,
+            "executable": str(provider_path),
+            "version": provider_version,
+        }
+    except RuntimeError as exc:
+        medchaimist = {"available": False, "detail": str(exc)}
+
     backend = get_s3_config().storage_backend()
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile(dir=root):
@@ -227,6 +252,7 @@ def _doctor(root: Path, distribution: str) -> dict:
         "rdkit_installed": rdkit_installed,
         "matplotlib_installed": matplotlib_installed,
         "mcp_installed": mcp_installed,
+        "medchaimist": medchaimist,
         "fixes": fixes,
     }
 
@@ -295,7 +321,7 @@ def execute(args, *, distribution="cs-copilot") -> dict:
             if args.action == "import":
                 return service.import_dataset(run, *inputs)
             if args.action == "map":
-                result = service.open_map(run, args.dataset)
+                result = service.open_map(run, args.dataset, projection_ref=args.projection_ref)
                 return _with_downloads(
                     run, result, {"figure_ref": args.figure, "view_ref": args.html}
                 )
@@ -313,9 +339,18 @@ def execute(args, *, distribution="cs-copilot") -> dict:
                     run, args.map, nodes=args.nodes, compounds=args.compounds, name=args.name
                 )
                 return _with_downloads(run, result, {"view_ref": args.html})
+            if args.action == "analyze":
+                from .analysis import analyze_properties
+
+                result = analyze_properties(run, args.selection)
+                return _with_downloads(run, result, {"view_ref": args.html})
             if args.action == "get":
                 result = service.get_selection(
-                    run, args.selection, cursor=args.cursor, limit=args.limit
+                    run,
+                    args.selection,
+                    cursor=args.cursor,
+                    limit=args.limit,
+                    analysis_ref=args.analysis_ref,
                 )
                 return _with_downloads(run, result, {"view_ref": args.html})
             if args.action == "compare":

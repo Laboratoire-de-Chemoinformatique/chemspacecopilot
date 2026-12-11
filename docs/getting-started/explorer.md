@@ -77,6 +77,16 @@ The bundled N7 selection contains two original stereoisomers and three assay obs
 
 To compare two saved selections from the same map, run `cscopilot explorer compare --left "$first_selection_ref" --right "$second_selection_ref"`. To read longer tables, supply `--limit` and the returned `next_cursor` as `--cursor` to `inspect` or `get`. You can repeat `--node` to select several nodes or use `--compound` to select original compound IDs.
 
+## Calculate molecular properties with MedChAImist
+
+Install the official MedChAImist CLI on the machine running ChemSpace. If it lives in a separate Python environment, point `CHEMSPACE_MEDCHAIMIST` to that environment's `medchaimist` executable. Run `chemspace-explorer doctor` to see which version ChemSpace can use.
+
+```sh
+chemspace-explorer analyze --selection "$selection_ref" --html properties.html
+```
+
+Open `properties.html` to view calculated values beside the original structures and assays. The action handles up to 100 structure records. Reopen the saved result with `chemspace-explorer get --selection "$selection_ref"`, or supply `--analysis` to select an earlier calculation. In Claude Code or Codex, use the ChemSpace plugin to ask for molecular properties on the saved selection. [MedChAImist releases](https://github.com/AxelRolov/MedChAImist/releases) · [Tested clients](../testing/explorer-clients.md)
+
 ## Import your records
 
 ```sh
@@ -91,6 +101,20 @@ Supply UTF-8 CSV files with these headers. Additional columns and original measu
 | Assays | `observation_id`, `compound_id`, `batch_id`, `assay_id`, `endpoint`, `relation`, `value`, `unit` |
 
 A compound/batch pair identifies each registry row. An observation ID identifies each assay row. Invalid structures remain in the original dataset and appear in the exclusions. The optional SDF must identify every valid compound/batch pair using the matching SD properties and stereochemistry. Supplying the SDF preserves its coordinates and custom properties on export. For a new dataset, the map uses fixed molecular weight and logP bins. The `method` in the map result records the axes and bin edges.
+
+## Open a fitted GTM projection
+
+Use a full ChemSpace Copilot MCP server with the GTM tools to compute a projection. In a single run, import the original registry and assay files with `explorer_import_dataset`. Fit a GTM from SMILES with the supported Morgan count fingerprint profile and save it with `gtm_save_model_and_data`. Take the registered `gtm_model_path` artifact URI from the saved result. A model from an earlier release may lack the descriptor and preparation metadata needed to reproduce its input features.
+
+Call `gtm_project_explorer_dataset` with the `dataset_ref` and `model_ref`. It returns a `projection_ref`. Pass the same `dataset_ref` and this `projection_ref` to `explorer_open_map`. A standalone CPU installation can also open that projection against the same workspace and session.
+
+```sh
+chemspace-explorer map --dataset "$dataset_ref" --projection "$projection_ref" --figure fitted.png --html fitted.html
+```
+
+The map places each assigned compound/batch record in its highest-responsibility native node. Exact ties use the lowest native node ID. A cell label such as `N3` names native node 3. Both GTM axes start at one in the lower left. The cell count is the number of distinct assigned source compounds. The separate responsibility density sums the model's probability for that node across assigned records. Selections and exports preserve the original structures and observations.
+
+The reader verifies the source files, dataset snapshot, model checksum and registered producer before opening the data-only projection. Version 1 supports square grids through 128 by 128 nodes and projection documents up to 64 MiB. For grids over 256 cells, the CLI and MCP return a bounded summary. The full grid, node densities and assignments remain in the verified map artifact.
 
 ## Reopen a result
 
