@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import os
+from pathlib import Path
 from typing import Sequence
 from urllib.parse import quote
 
@@ -169,6 +170,11 @@ def _parse_args(
         help="Resume an existing v2 workflow run instead of creating a new run.",
     )
     parser.add_argument(
+        "--default-workspace",
+        metavar="PATH",
+        help="Absolute local data directory used by this launcher when CHEMSPACE_WORKSPACE is unset.",
+    )
+    parser.add_argument(
         "--profile",
         default=os.getenv("CS_COPILOT_MCP_PROFILE") or None,
         choices=profile_names(),
@@ -238,6 +244,13 @@ def _parse_args(
         ),
     )
     args = parser.parse_args(argv)
+    if args.default_workspace is not None:
+        workspace = Path(os.getenv("CHEMSPACE_WORKSPACE") or args.default_workspace).expanduser()
+        if not workspace.is_absolute():
+            parser.error(
+                "CHEMSPACE_WORKSPACE or --default-workspace must name an absolute directory"
+            )
+        args.default_workspace = str(workspace)
     if args.profile is None:
         args.profile = args.default_profile
     if args.enable_agno_team_tool:
@@ -259,6 +272,8 @@ def main(
     load_dotenv()
     require_mcp()
     args = _parse_args(argv, default_transport=default_transport, prog=prog)
+    if args.default_workspace is not None:
+        os.environ["CHEMSPACE_WORKSPACE"] = args.default_workspace
 
     config = BootstrapConfig(
         session_id=args.session_id,

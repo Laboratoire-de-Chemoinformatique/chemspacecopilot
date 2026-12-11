@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
 
 def test_main_loads_dotenv_before_bootstrap(monkeypatch):
     from cs_copilot.mcp import __main__ as entrypoint
@@ -67,3 +74,73 @@ def test_profile_precedence_for_direct_and_plugin_launchers(monkeypatch):
     monkeypatch.setenv("CS_COPILOT_MCP_PROFILE", "explorer-readonly")
     assert _parse_args(plugin).profile == "explorer-readonly"
     assert _parse_args([*plugin, "--profile", "reporting"]).profile == "reporting"
+
+
+def test_workspace_fallback_requires_an_absolute_selected_directory(monkeypatch, tmp_path, capsys):
+    from cs_copilot.mcp.__main__ import _parse_args
+
+    monkeypatch.delenv("CHEMSPACE_WORKSPACE", raising=False)
+    assert _parse_args([]).default_workspace is None
+    with pytest.raises(SystemExit) as rejected:
+        _parse_args(["--default-workspace", "relative"])
+    assert rejected.value.code == 2 and "absolute directory" in capsys.readouterr().err
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", "relative-override")
+    with pytest.raises(SystemExit):
+        _parse_args(["--default-workspace", str(tmp_path)])
+
+
+@pytest.mark.parametrize("mode", ["plugin", "override", "direct"])
+def test_fresh_launcher_honors_workspace_and_inherited_session(tmp_path, mode):
+    pytest.importorskip("mcp.server.fastmcp")
+    cwd = tmp_path / "unrelated"
+    cwd.mkdir()
+    default = tmp_path / "plugin data"
+    override = tmp_path / "host data"
+    env = {
+        **os.environ,
+        "SESSION_ID": "inherited-lab",
+        "USE_S3": "false",
+        "PYTHON_DOTENV_DISABLED": "1",
+    }
+    env.pop("CHEMSPACE_WORKSPACE", None)
+    env.pop("CS_COPILOT_RUN_ID", None)
+    args = [
+        "--profile",
+        "explorer",
+        "--llm-policy",
+        "disabled",
+        "--no-tools",
+        "--no-resources",
+        "--no-prompts",
+        "--no-chatgpt-compat",
+    ]
+    if mode != "direct":
+        args.extend(["--default-workspace", str(default)])
+    if mode == "override":
+        env["CHEMSPACE_WORKSPACE"] = str(override)
+
+    def launch(directory):
+        subprocess.run(
+            [sys.executable, "-m", "cs_copilot.mcp", *args],
+            input="",
+            text=True,
+            cwd=directory,
+            env=env,
+            capture_output=True,
+            timeout=60,
+            check=True,
+        )
+
+    launch(cwd)
+    expected = {"plugin": default, "override": override, "direct": cwd / "data"}[mode]
+    manifests = list(tmp_path.rglob("manifest.json"))
+    assert len(manifests) == 1
+    assert manifests[0].parent.parent == expected / "sessions/inherited-lab/workflows"
+    run = json.loads(manifests[0].read_bytes())
+    assert run["session_id"] == "inherited-lab"
+    if mode == "plugin":
+        env["CS_COPILOT_RUN_ID"] = run["run_id"]
+        reconnect = tmp_path / "another host"
+        reconnect.mkdir()
+        launch(reconnect)
+        assert list(tmp_path.rglob("manifest.json")) == manifests
