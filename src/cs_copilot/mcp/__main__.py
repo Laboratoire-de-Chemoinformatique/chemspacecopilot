@@ -20,6 +20,8 @@ from urllib.parse import quote
 
 from dotenv import load_dotenv
 
+from cs_copilot.explorer import DEFAULT_LOCAL_WORKSPACE
+
 from .auth import DEFAULT_AUTH_CLIENT_ID, DEFAULT_AUTH_TOKEN_ENV
 from .lazy import require_mcp
 from .profiles import profile_names
@@ -176,6 +178,7 @@ def _parse_args(
     parser.add_argument(
         "--default-workspace",
         metavar="PATH",
+        default=DEFAULT_LOCAL_WORKSPACE if explorer_only else None,
         help="Absolute local data directory used by this launcher when CHEMSPACE_WORKSPACE is unset.",
     )
     parser.add_argument(
@@ -268,6 +271,11 @@ def _parse_args(
     if args.profile is None:
         args.profile = args.default_profile
     if explorer_only:
+        if os.getenv("USE_S3", "").strip().lower() in {"true", "1", "yes", "on"}:
+            parser.error(
+                "The standalone server uses local storage. Set USE_S3=false for a local workspace, "
+                "or use the full cscopilot-mcp installation for S3."
+            )
         if args.profile not in _EXPLORER_PROFILES:
             parser.error(
                 "The standalone server supports only explorer and explorer-readonly profiles."

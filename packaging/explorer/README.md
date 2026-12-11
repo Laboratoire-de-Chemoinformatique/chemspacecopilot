@@ -4,4 +4,14 @@ ChemSpace Explorer imports registry and assay CSVs, opens a molecular-weight/log
 
 From the repository root, run `python -m pip install ./packaging/explorer` in a Python 3.12 virtual environment. To share a wheel, run `uv build packaging/explorer --out-dir dist/explorer` and install the resulting wheel with pip. Then run `chemspace-explorer` to view the example or `chemspace-explorer import --reference` to start a durable run. Use `chemspace-explorer --help` to see the workflow commands and `chemspace-explorer doctor` to inspect your local installation.
 
-The standalone command stores the same artifacts and run ledger as the full ChemSpace Copilot application. Use a common `CHEMSPACE_WORKSPACE` and session ID to work with both. Install the full application for its Agno team, Chainlit, MCP server and cloud storage integrations. [Explorer guide](https://github.com/Laboratoire-de-Chemoinformatique/chemspacecopilot/blob/main/docs/getting-started/explorer.md)
+The standalone command stores the same artifacts and run ledger as the full ChemSpace Copilot application. Use a common local `CHEMSPACE_WORKSPACE` and session ID to share a run.
+
+## Connect an MCP client
+
+Install the optional server from the checkout with `python -m pip install './packaging/explorer[mcp]'`. For a local wheel, use `python -m pip install './cs_copilot_explorer-0.4.0-py3-none-any.whl[mcp]'`. The extra adds the MCP SDK to the CPU application.
+
+With Codex or Claude Code installed, run `chemspace-explorer setup codex`, `chemspace-explorer setup claude`, or `chemspace-explorer setup codex claude`. To configure another local MCP client, set its stdio command to the absolute path of `chemspace-explorer-mcp`. The default `explorer` profile supports importing, mapping, selecting and exporting. To inspect an existing run, pass `--profile explorer-readonly --session-id SESSION --run-id RUN` and set `CHEMSPACE_WORKSPACE` to its local workspace.
+
+The standalone server defaults to the local CLI’s workspace (`~/.local/share/chemspace-copilot`). Set `CHEMSPACE_WORKSPACE` to select another local workspace. Use the full server for S3-backed runs.
+
+Both profiles support run-scoped search/fetch and Explorer resources, including the interactive view for compatible MCP Apps hosts. The full `cscopilot-mcp` server also provides catalog workflows, generic specialist prompts, additional scientific toolkits and the Agno team. [Explorer guide](https://github.com/Laboratoire-de-Chemoinformatique/chemspacecopilot/blob/main/docs/getting-started/explorer.md)

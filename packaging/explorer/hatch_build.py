@@ -31,15 +31,19 @@ class CustomBuildHook(BuildHookInterface):
         _include_client_templates(repo, target.parent / "client-setup", includes)
         patterns = (
             "commands.py",
+            "client_setup.py",
+            "capabilities.py",
+            "routing.py",
+            "agents/instructions.py",
             "examples/*.py",
             "examples/explorer_v1/*",
             "explorer/*.py",
             "storage/*.py",
             "workflows/*.py",
-            "execution/__init__.py",
-            "execution/context.py",
-            "execution/errors.py",
-            "execution/tracing.py",
+            "execution/*.py",
+            "mcp/**/*.py",
+            "mcp/explorer_app.html",
+            "skills/*.py",
             "tools/chemistry/activity_schema.py",
             "tools/chemistry/smiles_columns.py",
         )
@@ -49,8 +53,14 @@ class CustomBuildHook(BuildHookInterface):
                 raise ValueError(f"Missing Explorer build input: {pattern}")
             for path in paths:
                 includes[str(path)] = (target / path.relative_to(source)).as_posix()
-        for workflow in ("dataset-normalization", "gtm-density-landscape"):
-            asset = Path(workflow, "WORKFLOW.md")
-            includes[str(repo / "workflow_catalog" / asset)] = (
-                target / "workflows/catalog" / asset
-            ).as_posix()
+        # The shared compatibility tools read the instruction catalog even in a
+        # run-scoped Explorer profile. Keep its existing documents available.
+        for directory, pattern, namespace in (
+            ("workflow_catalog", "*/WORKFLOW.md", "workflows"),
+            ("skills", "*/SKILL.md", "skills"),
+        ):
+            catalog = repo / directory
+            for item in sorted(catalog.glob(pattern)):
+                includes[str(item)] = (
+                    target / namespace / "catalog" / item.relative_to(catalog)
+                ).as_posix()

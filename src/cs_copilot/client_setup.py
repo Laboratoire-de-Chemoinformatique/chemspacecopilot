@@ -12,6 +12,8 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from cs_copilot.explorer import DEFAULT_LOCAL_WORKSPACE
+
 MARKETPLACE = "chemspace-local"
 PLUGIN = "chemspace-copilot"
 SELECTOR = f"{PLUGIN}@{MARKETPLACE}"
@@ -69,9 +71,7 @@ def _template_root(distribution="cs-copilot"):
 
 def _workspace(configured):
     if configured is None:
-        configured = Path(
-            os.getenv("CHEMSPACE_WORKSPACE") or "~/.local/share/chemspace-copilot"
-        ).expanduser()
+        configured = Path(os.getenv("CHEMSPACE_WORKSPACE") or DEFAULT_LOCAL_WORKSPACE).expanduser()
         if not configured.is_absolute():
             raise ValueError("CHEMSPACE_WORKSPACE must be an absolute data directory")
     root = configured.expanduser().resolve()

@@ -11,6 +11,8 @@ from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import DEFAULT_LOCAL_WORKSPACE
+
 
 def _scope_options(parser):
     parser.add_argument(
@@ -246,9 +248,7 @@ def execute(args, *, distribution="cs-copilot") -> dict:
             return execute_project(args)
     configured = getattr(args, "workspace", None)
     if configured is None:
-        configured = Path(
-            os.getenv("CHEMSPACE_WORKSPACE") or "~/.local/share/chemspace-copilot"
-        ).expanduser()
+        configured = Path(os.getenv("CHEMSPACE_WORKSPACE") or DEFAULT_LOCAL_WORKSPACE).expanduser()
         if not configured.is_absolute():
             raise ValueError("CHEMSPACE_WORKSPACE must be an absolute data directory")
     root = configured.expanduser().resolve()
