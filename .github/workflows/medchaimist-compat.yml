@@ -15,6 +15,7 @@ on:
       - 'tests/unit/test_explorer_medchaimist.py'
       - 'tests/integration/mcp/test_explorer_property_action.py'
       - 'tests/integration/mcp/test_explorer_tools.py'
+      - 'tests/integration/test_medchaimist_provider.py'
       - 'tests/integration/test_medchaimist_handoff.py'
       - '.github/workflows/medchaimist-compat.yml'
 permissions:
@@ -66,7 +67,7 @@ jobs:
           CHEMSPACE_MEDCHAIMIST: ${{ runner.temp }}/medchaimist-provider/bin/medchaimist
           CHEMSPACE_TEST_MEDCHAIMIST: ${{ runner.temp }}/medchaimist-provider/bin/medchaimist
         run: |
-          uv run --no-sync pytest -q tests/unit/test_explorer_medchaimist.py
+          uv run --no-sync pytest -q tests/unit/test_explorer_medchaimist.py tests/integration/test_medchaimist_provider.py
           uv run --no-sync pytest -q -m live tests/integration/mcp/test_explorer_property_action.py
   handoff:
     name: Handoff with MedChAImist ${{ matrix.host.name }}
