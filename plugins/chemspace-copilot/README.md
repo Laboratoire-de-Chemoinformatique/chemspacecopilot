@@ -23,6 +23,10 @@ client. Direct `cscopilot-mcp` invocations default to `standard`.
 export CS_COPILOT_MCP_PROFILE=standard
 ```
 
+## Use your existing subscription
+
+Sign in to Codex CLI with a ChatGPT account that includes Codex, or sign in to Claude Code with a Claude plan that includes Claude Code. After installing the plugin, launch the client normally and ask it to use ChemSpace. The client starts the local ChemSpace MCP server. Your subscription supplies the assistant and its usage limits. The Explorer tools run locally without a ChemSpace, OpenAI or Anthropic API key. The standalone Agno chat is a separate entry point with its own model configuration. [Codex sign-in](https://developers.openai.com/codex/auth/) · [Claude Code authentication](https://code.claude.com/docs/en/authentication)
+
 ## Claude Code
 
 ```sh
