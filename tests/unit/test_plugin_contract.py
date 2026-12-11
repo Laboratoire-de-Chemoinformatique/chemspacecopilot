@@ -15,7 +15,7 @@ def test_repo_plugin_manifest_and_mcp_profile_are_thin_and_versioned():
     mcp = json.loads((PLUGIN / ".mcp.json").read_text())
 
     assert manifest["name"] == "chemspace-copilot"
-    assert manifest["version"] == "0.4.1"
+    assert manifest["version"] == "0.4.2"
     assert manifest["skills"] == "./skills/"
     assert "apps" not in manifest
     server = mcp["mcpServers"]["chemspace-copilot"]
@@ -30,6 +30,7 @@ def test_repo_plugin_manifest_and_mcp_profile_are_thin_and_versioned():
                 "SESSION_ID",
                 "CS_COPILOT_RUN_ID",
                 "CS_COPILOT_MCP_PROFILE",
+                "CHEMSPACE_MEDCHAIMIST",
             ],
         }
     }

@@ -1,6 +1,6 @@
 {
   "name": "chemspace-copilot",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Reproducible agentic chemical-space workflows through the ChemSpace Copilot MCP server.",
   "author": {
     "name": "Alexey Orlov",
@@ -33,7 +33,8 @@
         "CHEMSPACE_WORKSPACE",
         "SESSION_ID",
         "CS_COPILOT_RUN_ID",
-        "CS_COPILOT_MCP_PROFILE"
+        "CS_COPILOT_MCP_PROFILE",
+        "CHEMSPACE_MEDCHAIMIST"
       ]
     }
   }
