@@ -22,3 +22,11 @@ The installed-package smoke test runs the drill using a disposable example. It m
 ```sh
 python packaging/explorer/smoke_install.py --command chemspace-explorer
 ```
+
+## HTTP access for incoming clients
+
+For a private Streamable HTTP server, set `CS_COPILOT_MCP_AUTH_TOKEN` in the server environment. Configure the connecting client or trusted gateway to send `Authorization: Bearer <token>`. The server grants holders of this shared credential access to the tools and run selected at startup. Use `explorer-readonly` with an explicit session and run for read-only access.
+
+A local HTTP test started the server with model execution disabled. Missing and incorrect credentials returned HTTP 401. With the configured token, an MCP client reopened N7 and verified its membership checksum, two compound/batch identities, and all three original assay observations. The server denied a read from a different run and an attempt to import a dataset.
+
+A hosted client that requires OAuth needs a reachable HTTPS gateway and an identity provider. The gateway handles user sign-in and authorization, then authenticates to the private ChemSpace upstream. A ChatGPT or Claude subscription governs features available in that host. Access to a ChemSpace run comes from the server or gateway credential. The local test exercises the private upstream. Hosted sign-in and account entitlements require a check in the target deployment.

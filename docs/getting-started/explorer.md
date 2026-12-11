@@ -17,16 +17,16 @@ The examples below use the full application's `cscopilot explorer` command. For 
 
 ### Measured CPU installation on Linux
 
-In one automated run, the first map was visible **57.3 seconds** after starting virtual-environment creation. The test ran outside the checkout on Debian 13 x86-64 with a four-core CPU quota, 16 GiB of memory, Python 3.12.14 and pip 25.0.1. It used a fresh home, workspace, virtual environment and pip cache.
+In one automated run, the first map was visible **66.5 seconds** after starting virtual-environment creation. The test ran outside the checkout on Debian 13 x86-64 with a four-core CPU quota, 16 GiB of memory, Python 3.12.14 and pip 25.0.1. It used a fresh home, workspace, virtual environment and pip cache.
 
 | Phase | Wall time |
 |---|---:|
-| Create the virtual environment | 3.1 s |
-| Install the local 0.4.0 candidate wheel and its dependencies | 34.2 s |
-| Run `chemspace-explorer demo --html demo.html` and write the interactive HTML | 12.4 s |
-| From the same demo command until N7 was visible in Chromium 156, including browser launch | 19.8 s |
+| Create the virtual environment | 9.1 s |
+| Install the local 0.4.0 candidate wheel and its dependencies | 46.0 s |
+| Run `chemspace-explorer demo --html demo.html` and write the interactive HTML | 6.6 s |
+| From the same demo command until N7 was visible in Chromium 156, including browser launch | 10.7 s |
 
-The candidate wheel was 129,576 bytes (SHA-256 prefix `0cff5496853b`). Pip fetched 16 dependency wheels totalling 81.7 MiB from public PyPI through the host's HTTPS proxy. Installation added 310.1 MiB of regular files to the environment. The browser loaded the generated HTML over loopback with off-host requests blocked. Clicking N7 displayed two structures and the original observations `r01`, `r02` and `r03`.
+The 123,168-byte candidate wheel came from source revision `c837739` (wheel SHA-256 prefix `796b9dd2a444`). Pip fetched 16 dependency wheels totalling 81.7 MiB from public PyPI through the host's HTTPS proxy. Installation added 310.1 MiB of regular files to the environment. The browser loaded the generated HTML over loopback with off-host requests blocked. Clicking N7 displayed two structures and the original observations `r01`, `r02` and `r03`.
 
 ## Run the standalone Explorer with Docker
 

@@ -49,7 +49,9 @@ async def _terminate_process(proc: asyncio.subprocess.Process) -> tuple[str, str
 
 async def _assert_remote_capabilities(url: str, proc: asyncio.subprocess.Process) -> None:
     last_error: Exception | None = None
-    for _attempt in range(30):
+    # The full profile imports its scientific toolkits on a cold server start.
+    deadline = asyncio.get_running_loop().time() + 60
+    while asyncio.get_running_loop().time() < deadline:
         if proc.returncode is not None:
             raise AssertionError(f"MCP server exited early with code {proc.returncode}")
         try:
@@ -96,7 +98,7 @@ async def _assert_remote_capabilities(url: str, proc: asyncio.subprocess.Process
         except Exception as exc:  # noqa: BLE001 - retry until server is ready
             last_error = exc
             await asyncio.sleep(0.25)
-    raise AssertionError(f"Timed out connecting to {url}: {last_error}")
+    raise AssertionError(f"Timed out connecting to {url}: {last_error}") from last_error
 
 
 async def _run_streamable_http_smoke(tmp_path: Path) -> None:
@@ -142,10 +144,11 @@ def test_streamable_http_search_fetch(tmp_path: Path):
     asyncio.run(_run_streamable_http_smoke(tmp_path))
 
 
-async def _check_readonly_auth(tmp_path: Path, selected_run: str, other_run: str) -> None:
+async def _check_readonly_auth(tmp_path: Path, selection: dict, other_run: str) -> None:
     import httpx
     from mcp.shared.exceptions import McpError
 
+    selected_run = selection["run_id"]
     token = secrets.token_urlsafe(32)
     port = _free_port()
     url = f"http://127.0.0.1:{port}/mcp"
@@ -159,6 +162,8 @@ async def _check_readonly_auth(tmp_path: Path, selected_run: str, other_run: str
         str(port),
         "--profile",
         "explorer-readonly",
+        "--llm-policy",
+        "disabled",
         "--session-id",
         "readonly",
         "--run-id",
@@ -191,7 +196,28 @@ async def _check_readonly_auth(tmp_path: Path, selected_run: str, other_run: str
             ):
                 await session.initialize()
                 tools = (await session.list_tools()).tools
-                assert len(tools) == 5 and all(tool.annotations.readOnlyHint for tool in tools)
+                assert {tool.name for tool in tools} == {
+                    "explorer_inspect_view",
+                    "explorer_get_selection",
+                    "explorer_compare_selections",
+                    "search",
+                    "fetch",
+                }
+                assert all(tool.annotations.readOnlyHint for tool in tools)
+                result = await session.call_tool(
+                    "explorer_get_selection", {"selection_ref": selection["selection_ref"]}
+                )
+                assert not result.isError and result.structuredContent["status"] == "success"
+                reopened = result.structuredContent["data"]
+                assert reopened["membership_sha256"] == selection["membership_sha256"]
+                assert [(r["compound_id"], r["batch_id"]) for r in reopened["compounds"]] == [
+                    ("A", "A1"),
+                    ("B", "B1"),
+                ]
+                assert [
+                    (r["observation_id"], r["relation"], r["value"], r["unit"])
+                    for r in reopened["observations"]
+                ] == [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM"), ("r03", "=", "20", "nM")]
                 own = f"cscopilot://runs/{selected_run}/manifest.json"
                 foreign = f"cscopilot://runs/{other_run}/manifest.json"
                 uris = {str(item.uri) for item in (await session.list_resources()).resources}
@@ -206,11 +232,16 @@ async def _check_readonly_auth(tmp_path: Path, selected_run: str, other_run: str
 
 
 def test_readonly_http_profile_authenticates_and_limits_reads_to_bound_run(tmp_path, monkeypatch):
+    from cs_copilot.explorer import service
+    from cs_copilot.explorer.cli import _reference_inputs
     from cs_copilot.workflows import RunContext
 
     monkeypatch.setenv("USE_S3", "false")
     monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(tmp_path / "workspace"))
-    selected, other = [
-        RunContext.create("mcp-session", session_id="readonly").layout.run_id for _ in range(2)
-    ]
-    asyncio.run(_check_readonly_auth(tmp_path, selected, other))
+    for variable in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(variable, raising=False)
+    selected, other = [RunContext.create("mcp-session", session_id="readonly") for _ in range(2)]
+    source = service.import_dataset(selected, *_reference_inputs())
+    mapped = service.open_map(selected, source["dataset_ref"])
+    selection = service.save_selection(selected, mapped["map_ref"], nodes=["N7"])
+    asyncio.run(_check_readonly_auth(tmp_path, selection, other.layout.run_id))
