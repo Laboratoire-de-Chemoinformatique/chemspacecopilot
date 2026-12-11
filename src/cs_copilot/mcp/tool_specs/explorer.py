@@ -33,16 +33,7 @@ _OPERATIONS = (
         "Save the selected nodes or compounds as an immutable selection_ref.",
         False,
     ),
-    (
-        "get_selection",
-        "Reopen a saved selection and page through source records and their latest accepted properties. Supply analysis_ref to pin a specific analysis.",
-        True,
-    ),
-    (
-        "analyze_properties",
-        "Calculate molecular properties of each original structure in a saved selection using the server's local MedChAImist installation. Returns an analysis_ref and a view_ref.",
-        False,
-    ),
+    ("get_selection", "Reopen a saved selection_ref and page through its source records.", True),
     ("compare_selections", "Compare two saved selections from the current run.", True),
     (
         "export_selection",
@@ -62,9 +53,7 @@ SPECS = [
         write_scope="none" if read_only else "session",
         manages_run_artifacts=not read_only,
         working_set_update=(
-            _accepted_patch
-            if name in {"import_dataset", "open_map", "save_selection", "analyze_properties"}
-            else None
+            _accepted_patch if name in {"import_dataset", "open_map", "save_selection"} else None
         ),
     )
     for name, summary, read_only in _OPERATIONS

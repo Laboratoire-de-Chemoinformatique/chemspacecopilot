@@ -121,24 +121,11 @@ class ExplorerFacade:
         )
 
     def get_selection(
-        self,
-        selection_ref: str,
-        *,
-        cursor: int = 0,
-        limit: int = 100,
-        analysis_ref: str | None = None,
-        agent: Any = None,
+        self, selection_ref: str, *, cursor: int = 0, limit: int = 100, agent: Any = None
     ) -> dict:
         from cs_copilot.explorer import service
 
-        return service.get_selection(
-            _run(agent), selection_ref, cursor=cursor, limit=limit, analysis_ref=analysis_ref
-        )
-
-    def analyze_properties(self, selection_ref: str, *, agent: Any = None) -> dict:
-        from cs_copilot.explorer.analysis import analyze_properties
-
-        return _write(agent, analyze_properties, selection_ref)
+        return service.get_selection(_run(agent), selection_ref, cursor=cursor, limit=limit)
 
     def compare_selections(self, left_ref: str, right_ref: str, *, agent: Any = None) -> dict:
         from cs_copilot.explorer import service

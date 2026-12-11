@@ -14,9 +14,7 @@ For a local host that can launch stdio, configure the following command using th
   --llm-policy disabled --no-prompts --no-chatgpt-compat
 ```
 
-Ask the host to use `explorer_get_selection` on your saved reference. Use `explorer_inspect_view` with a map reference to inspect a region. Both return the same structured evidence and readable text to ordinary MCP clients. A compatible host also renders the inline view. When the host permits UI tool calls, **Previous** and **Next** page through the selection or region. Otherwise the view displays the next cursor for the client.
-
-If a writable connection has run `explorer_analyze_properties`, opening the selection shows its calculated molecular properties by compound, batch and original SMILES, together with the provider and version. The widget pins that analysis revision when requesting another page. Pass an explicit `analysis_ref` to reopen an earlier calculation.
+Ask the host to use `explorer_get_selection` on your saved reference. Use `explorer_inspect_view` with a map reference to inspect a region. Both return the same structured evidence and readable text to ordinary MCP clients. A compatible host also renders the inline view. When the host permits UI tool calls, **Previous** and **Next** page through the original tool with the same inputs and a new cursor. Otherwise the view displays the next cursor for the client.
 
 For a hosted client such as ChatGPT or Claude, use the authenticated transport supported by your installation and account. The inline view requires a stateful connection that preserves the host's MCP initialization capabilities. Enable resources for this route. The fixed-run Explorer profile exposes its normal run-scoped resources and the bundled example. The restricted launchers in the private desktop guide pass `--no-resources` and therefore use the native text/structured fallback. [Host authentication and access](../desktop/README.md)
 

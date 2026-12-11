@@ -59,8 +59,15 @@ async def _exercise(tmp_path):
     }
     async with _client(tmp_path, "explorer") as writer:
         inventory = {tool.name: tool.annotations for tool in (await writer.list_tools()).tools}
-        assert len(inventory) == 8
-        assert not inventory["explorer_analyze_properties"].readOnlyHint
+        assert set(inventory) == {
+            "explorer_import_dataset",
+            "explorer_open_map",
+            "explorer_inspect_view",
+            "explorer_save_selection",
+            "explorer_get_selection",
+            "explorer_compare_selections",
+            "explorer_export_selection",
+        }
         readonly = {name for name, ann in inventory.items() if ann.readOnlyHint}
         assert readonly == {
             "explorer_get_selection",

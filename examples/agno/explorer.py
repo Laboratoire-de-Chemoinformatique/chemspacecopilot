@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import sys
 from importlib.resources import files
 from pathlib import Path
@@ -36,16 +35,12 @@ async def explore(
     *,
     run_id: str | None = None,
     selection_ref: str | None = None,
-    analyze: bool = False,
-    analysis_ref: str | None = None,
 ) -> dict:
     if (run_id is None) != (selection_ref is None):
         raise ValueError("Resume requires both a run ID and a selection reference")
-    if analysis_ref and (analyze or not selection_ref):
-        raise ValueError("Use analysis_ref when reading an existing selection")
     workspace = workspace.expanduser().resolve()
     workspace.mkdir(parents=True, exist_ok=True)
-    profile = "explorer-readonly" if run_id and not analyze else "explorer"
+    profile = "explorer-readonly" if run_id else "explorer"
     args = [
         "-m",
         "cs_copilot.mcp",
@@ -72,8 +67,6 @@ async def explore(
         if not (workspace / ledger).is_file() and (workspace / "data" / ledger).is_file():
             storage = workspace / "data"
     env = {"CHEMSPACE_WORKSPACE": str(storage), "USE_S3": "false"}
-    if analyze and os.environ.get("CHEMSPACE_MEDCHAIMIST"):
-        env["CHEMSPACE_MEDCHAIMIST"] = os.environ["CHEMSPACE_MEDCHAIMIST"]
     server = StdioServerParameters(command=sys.executable, args=args, cwd=str(workspace), env=env)
     async with MCPTools(server_params=server, timeout_seconds=90) as toolkit:
         agent = Agent(name="Explorer lab client", tools=[toolkit], telemetry=False)
@@ -101,15 +94,8 @@ async def explore(
                 },
             )
             mapped = await call("explorer_open_map", dataset_ref=dataset["dataset_ref"])
-            saved = await call("explorer_save_selection", map_ref=mapped["map_ref"], nodes=["N7"])
-            if not analyze:
-                return saved
-            selection_ref = saved["selection_ref"]
-        if analyze:
-            return await call("explorer_analyze_properties", selection_ref=selection_ref)
-        return await call(
-            "explorer_get_selection", selection_ref=selection_ref, analysis_ref=analysis_ref
-        )
+            return await call("explorer_save_selection", map_ref=mapped["map_ref"], nodes=["N7"])
+        return await call("explorer_get_selection", selection_ref=selection_ref)
 
 
 def main() -> None:
@@ -118,13 +104,6 @@ def main() -> None:
     parser.add_argument("--session-id", default="study")
     parser.add_argument("--run-id")
     parser.add_argument("--selection-ref")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument(
-        "--analyze", action="store_true", help="Calculate properties with local MedChAImist"
-    )
-    mode.add_argument(
-        "--analysis-ref", help="Read this accepted revision of the selection's properties"
-    )
     args = parser.parse_args()
     result = asyncio.run(
         explore(
@@ -132,8 +111,6 @@ def main() -> None:
             args.session_id,
             run_id=args.run_id,
             selection_ref=args.selection_ref,
-            analyze=args.analyze,
-            analysis_ref=args.analysis_ref,
         )
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))

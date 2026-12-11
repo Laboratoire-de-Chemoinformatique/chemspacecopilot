@@ -18,7 +18,6 @@ _LEAF_WRITERS = frozenset(
         "explorer_import_dataset",
         "explorer_open_map",
         "explorer_save_selection",
-        "explorer_analyze_properties",
         "explorer_export_selection",
     }
 )
