@@ -174,6 +174,13 @@ def _make_projection(dataset):
     return grid, method, points
 
 
+def _node_counts(grid, points):
+    identities = {node: set() for row in grid for node in row}
+    for point in points:
+        identities[point["node"]].add(point["compound_id"])
+    return {node: len(ids) for node, ids in identities.items()}
+
+
 def open_map(run: RunContext, dataset_ref: str, projection_ref: str | None = None) -> dict:
     """Open a verified native GTM projection, the bundled example, or a fixed descriptor grid."""
     from .figure import map_png
@@ -191,10 +198,7 @@ def open_map(run: RunContext, dataset_ref: str, projection_ref: str | None = Non
         projection = read_projection(run, projection_ref, dataset_ref, dataset)
         grid, method, points, evidence = map_geometry(projection, projection_ref)
         parents += (projection_ref,)
-    identities = {node: set() for row in grid for node in row}
-    for point in points:
-        identities[point["node"]].add(point["compound_id"])
-    counts = {node: len(ids) for node, ids in identities.items()}
+    counts = _node_counts(grid, points)
     figure = store.put(
         "explorer_figure",
         map_png(grid, counts, method),
@@ -241,7 +245,7 @@ def _load_population(store, map_ref, *, nodes=None, compounds=None):
         raise ValueError("Choose nodes or compound IDs for one selector")
     map_doc = _document(store, map_ref, "explorer_map")
     if map_doc.get("projection_ref"):
-        from .projection import read_projection, verified_dataset
+        from .projection import map_geometry, read_projection, verified_dataset
 
         dataset_ref = map_doc["dataset_ref"]
         dataset = verified_dataset(store.run, dataset_ref)
@@ -252,7 +256,17 @@ def _load_population(store, map_ref, *, nodes=None, compounds=None):
             map_doc["view_ref"],
         ]:
             raise ValueError("Fitted map parents differ from its immutable inputs")
-        read_projection(store.run, map_doc["projection_ref"], dataset_ref, dataset)
+        projection = read_projection(store.run, map_doc["projection_ref"], dataset_ref, dataset)
+        grid, method, points, evidence = map_geometry(projection, map_doc["projection_ref"])
+        expected = dict(
+            evidence,
+            grid=grid,
+            method=method,
+            points=points,
+            node_counts=_node_counts(grid, points),
+        )
+        if any(map_doc.get(key) != value for key, value in expected.items()):
+            raise ValueError("Fitted map geometry differs from the verified projection")
     else:
         dataset = _document(store, map_doc["dataset_ref"], "explorer_dataset")
     points = map_doc["points"]

@@ -114,7 +114,7 @@ chemspace-explorer map --dataset "$dataset_ref" --projection "$projection_ref" -
 
 The map places each assigned compound/batch record in its highest-responsibility native node. Exact ties use the lowest native node ID. A cell label such as `N3` names native node 3. Both GTM axes start at one in the lower left. The cell count is the number of distinct assigned source compounds. The separate responsibility density sums the model's probability for that node across assigned records. Selections and exports preserve the original structures and observations.
 
-The reader verifies the source files, dataset snapshot, model checksum and registered producer before opening the data-only projection. Version 1 supports square grids through 128 by 128 nodes and projection documents up to 64 MiB. For grids over 256 cells, the CLI and MCP return a bounded summary. The full grid, node densities and assignments remain in the verified map artifact.
+The reader verifies the source files, dataset snapshot, model checksum and registered producer before opening the data-only projection. Version 1 supports square grids through 128 by 128 nodes and projection documents up to 64 MiB. For grids over 256 cells, the CLI and MCP return a bounded summary. The full grid, node densities and assignments remain in the verified map artifact. [Fitted-model training and admission](fitted-explorer.md)
 
 ## Reopen a result
 

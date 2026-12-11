@@ -53,6 +53,17 @@ class ExplorerStore:
         self._prefix = f"sessions/{run.layout.session_id}"
         self._uri_prefix = f"cscopilot://runs/{run.layout.run_id}/artifacts/"
 
+    @staticmethod
+    def require_producer(tool_name: str) -> None:
+        """Require the current tool's active registration before publishing restricted artifacts."""
+        active = _REGISTRATION.get()
+        if (
+            active is None
+            or active.tool_name != tool_name
+            or active.span_id != current_tool_span_id()
+        ):
+            raise ValueError(f"Publication requires an active {tool_name} registration")
+
     def _artifact_id(self, ref: str) -> str:
         if not isinstance(ref, str) or not ref.startswith(self._uri_prefix):
             raise ValueError("Expected a canonical artifact reference in the current run")
