@@ -49,21 +49,6 @@ def smoke(command: str, full_cli: str | None = None):
         assert "N7" in (first / "reference.html").read_text(encoding="utf-8")
         saved = run("save", "--map", mapped["map_ref"], "--node", "N7", "--name", "Stereo pair")
         ref = saved["selection_ref"]
-        # An installed provider is optional. When supplied, test calculation before backup
-        # and remove the executable from the reader's environment before restoring.
-        analysis_ref = None
-        if installed_provider := os.getenv("CHEMSPACE_TEST_MEDCHAIMIST"):
-            env["CHEMSPACE_MEDCHAIMIST"] = installed_provider
-            result = run("analyze", "--selection", ref)
-            assert result["membership_sha256"] == saved["membership_sha256"]
-            assert [
-                (r["compound_id"], r["batch_id"], r["mw"]) for r in result["properties"]["records"]
-            ] == [
-                ("A", "A1", 90.1),
-                ("B", "B1", 90.1),
-            ]
-            analysis_ref = result["analysis_ref"]
-            env["CHEMSPACE_MEDCHAIMIST"] = str(root / "absent-provider")
         # All writers have exited. Restore to a new root with the original path absent.
         # This catches stored absolute filenames that a same-workspace restart would miss.
         backup = root / "cold-backup"
@@ -76,18 +61,12 @@ def smoke(command: str, full_cli: str | None = None):
         assert resumed["dataset_ref"] == dataset["dataset_ref"]
         assert resumed["map_ref"] == mapped["map_ref"]
         assert resumed["membership_sha256"] == saved["membership_sha256"]
-        if analysis_ref:
-            assert resumed["analysis_ref"] == analysis_ref
-            assert resumed["properties"]["operation"] == "mol_properties"
-            assert "MedChAImist" in (second / "selection.html").read_text(encoding="utf-8")
         bound = resumed["measurement_evidence"]["r02"]
         assert (bound["normalized_value"], bound["normalized_relation"]) == (8.0, ">")
         assert "r02" in (second / "selection.html").read_text(encoding="utf-8")
         if full_cli:
             full = run("explorer", "get", "--selection", ref, cwd=second, executable=full_cli)
             assert full["membership_sha256"] == saved["membership_sha256"]
-            if analysis_ref:
-                assert full["analysis_ref"] == analysis_ref
         exported = run("export", "--selection", ref, "--output-dir", "result", cwd=second)
         output = second / "result"
         sdf, assays = output / "structures.sdf", output / "observations.csv"

@@ -189,8 +189,6 @@ def audit(dist_dir: Path) -> None:
     }
     explorer_files.update(
         {
-            "cs_copilot/explorer/analysis.py",
-            "cs_copilot/explorer/medchaimist.py",
             "cs_copilot/explorer/viewer.py",
             "cs_copilot/mcp/facades/explorer.py",
         }

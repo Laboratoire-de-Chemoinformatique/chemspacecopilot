@@ -49,14 +49,6 @@ def _scope(run):
 
 def working_set_patch(operation: str, result: dict, name: str | None = None) -> dict:
     """Return the run-memory update shared by local and MCP result acceptance."""
-    if operation == "analyze_properties":
-        from .analysis import properties_slot
-
-        return {
-            "version": 1,
-            "scope": "run",
-            "current": {properties_slot(result["selection_ref"]): result["analysis_ref"]},
-        }
     current = {"dataset": result["dataset_ref"], "map": None, "selection": None}
     if operation in {"open_map", "save_selection"}:
         current["map"] = result["map_ref"]
@@ -493,22 +485,14 @@ def get_selection(
     *,
     cursor: int = 0,
     limit: int = 100,
-    analysis_ref: str | None = None,
 ) -> dict:
-    from .analysis import analysis_for_selection, read_properties
-
-    store = ExplorerStore(run)
-    selection, map_doc, dataset, rows, assays = _saved(store, selection_ref)
-    page = {
+    selection, map_doc, dataset, rows, assays = _saved(ExplorerStore(run), selection_ref)
+    return {
         **_page(run, selection["map_ref"], map_doc, rows, assays, cursor, limit, dataset),
         "view_ref": selection.get("view_ref"),
         "selection_ref": selection_ref,
         "membership_sha256": selection["membership_sha256"],
     }
-    ref = analysis_for_selection(store, selection_ref, analysis_ref)
-    if ref is not None:
-        page.update(read_properties(store, ref, page, rows, cursor, limit))
-    return page
 
 
 def compare_selections(run: RunContext, left_ref: str, right_ref: str) -> dict:

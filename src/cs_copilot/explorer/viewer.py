@@ -9,16 +9,6 @@ from dataclasses import dataclass, field
 from html import escape
 
 _PREVIEW_LIMIT = 25
-_PRIMARY_PROPERTIES = (("mw", "MW (Da)"), ("logp", "Crippen logP"), ("tpsa", "TPSA (Å²)"))
-_OTHER_PROPERTIES = (
-    ("hbd", "H-bond donors"),
-    ("hba", "H-bond acceptors"),
-    ("rotatable_bonds", "Rotatable bonds"),
-    ("rings", "Rings"),
-    ("aromatic_rings", "Aromatic rings"),
-    ("qed", "QED (0–1)"),
-    ("lipinski_violations", "Lipinski rule-of-five violations"),
-)
 
 
 def _text(value: object) -> str:
@@ -60,20 +50,7 @@ def _quantity(value: int, noun: str) -> str:
     return f"{value} {noun}" if value == 1 else f"{value} {noun}s"
 
 
-def _properties_table(rows, values, columns, caption):
-    headers = ("Compound", "Batch", *(label for _, label in columns))
-    records = []
-    for row in rows:
-        key = row["compound_id"], row["batch_id"]
-        source = values.get(key, {})
-        cells = tuple(source[k] if source.get(k) is not None else "Unavailable" for k, _ in columns)
-        records.append((*key, *cells))
-    return _table(caption, headers, records)
-
-
-def _panel(
-    target: str, title: str, preview: _Preview, derived: dict, property_values: dict | None
-) -> str:
+def _panel(target: str, title: str, preview: _Preview, derived: dict) -> str:
     counts = " · ".join(
         _quantity(n, noun)
         for n, noun in (
@@ -94,22 +71,6 @@ def _panel(
                 [(r["compound_id"], r["batch_id"], r["smiles"]) for r in preview.rows],
             )
         )
-        if property_values is not None:
-            parts.append(
-                _properties_table(
-                    preview.rows,
-                    property_values,
-                    _PRIMARY_PROPERTIES,
-                    "Calculated molecular properties",
-                )
-            )
-            parts.append(
-                '<details class="more-properties"><summary>Additional calculated descriptors</summary>'
-                + _properties_table(
-                    preview.rows, property_values, _OTHER_PROPERTIES, "Descriptor counts and QED"
-                )
-                + "</details>"
-            )
     if preview.assays:
         headings = ("Observation", "Compound", "Batch", "Assay", "Endpoint", "Original result")
         include_derived = any(r["observation_id"] in derived for r in preview.assays)
@@ -194,7 +155,6 @@ def render_view(
     assays: list[dict],
     *,
     selected_keys: set[tuple[str, str]] | None = None,
-    properties: dict | None = None,
 ) -> bytes:
     """Render a map or saved membership. The HTML embeds bounded source previews per node.
 
@@ -291,30 +251,6 @@ def render_view(
         )
     if method.get("rdkit_version"):
         evidence.append(("RDKit", method["rdkit_version"]))
-    property_values = None
-    if properties is not None:
-        if properties["operation"] != "mol_properties":
-            raise ValueError("Unrecognized molecular property operation")
-        property_values = {}
-        for record in properties["records"]:
-            key = record["compound_id"], record["batch_id"]
-            if key in property_values:
-                raise ValueError(f"Duplicate molecular properties for {key!r}")
-            property_values[key] = record
-        property_evidence = [
-            ("Property provider", f"{properties['provider']} {properties['version']}"),
-            ("Property operation", properties["operation"]),
-        ]
-        for key, label in (
-            ("property_data_ref", "Property data"),
-            ("analysis_ref", "Property analysis"),
-            ("input_sha256", "Property input SHA-256"),
-        ):
-            if properties.get(key):
-                property_evidence.append((label, properties[key]))
-        if properties.get("selection_ref") and "selection_ref" not in map_doc:
-            property_evidence.append(("Selection", properties["selection_ref"]))
-        evidence = property_evidence + evidence
     evidence_rows = "".join(f"<dt>{_text(k)}</dt><dd>{_text(v)}</dd>" for k, v in evidence)
     description = method.get("description") or method.get("boundary") or ""
     if fitted:
@@ -333,17 +269,16 @@ def render_view(
     if fitted:
         caption += " Counts use hard assignments. Weighted GTM density is a separate measure."
     derived = map_doc.get("derived_observations", {})
-    panels = [_panel("overview", overview_title, overview, derived, property_values)]
+    panels = [_panel("overview", overview_title, overview, derived)]
     panels.extend(
-        _panel(targets[node], f"Node {node}", previews[node], derived, property_values)
-        for node in detail_nodes
+        _panel(targets[node], f"Node {node}", previews[node], derived) for node in detail_nodes
     )
     script_hash = base64.b64encode(hashlib.sha256(_SCRIPT.encode("utf-8")).digest()).decode("ascii")
     image_policy = "img-src data:; " if dense else ""
     markup = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; {image_policy}script-src 'sha256-{script_hash}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>{map_title} · ChemSpace Explorer</title><style>{_STYLE}{_PROPERTY_STYLE if properties is not None else ""}</style></head><body>
+<title>{map_title} · ChemSpace Explorer</title><style>{_STYLE}</style></head><body>
 <header><div class="wrap">ChemSpace Copilot <span>/ Explorer</span></div></header>
 <main class="wrap"><h1>{map_title}</h1><p class="description">{_text(description)}</p>
 <div class="workspace"><section class="map card" aria-label="Compound map"><div class="toolbar"><h2>Compound map</h2>
@@ -429,10 +364,4 @@ th,td{text-align:left;padding:7px 6px;border-bottom:1px solid #dbe4da;overflow-w
 #announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(max-width:760px){.workspace{grid-template-columns:1fr;grid-template-areas:"map" "rows" "facts"}.grid{grid-template-columns:42px repeat(var(--cols),minmax(0,1fr))}.cell{padding:9px}}
 @media print{.workspace{display:block}.card{margin:8px 0;border:0}.scroll{max-height:none;overflow:visible}.records{break-before:auto}.overview{display:none}}
-"""
-
-_PROPERTY_STYLE = """
-.more-properties{margin-block:.4em .8em}.more-properties summary{cursor:pointer;color:#245240;font-size:13px}
-.more-properties summary:focus-visible{outline:2px solid #532bc0;outline-offset:2px}
-.more-properties table{min-width:34em}
 """
