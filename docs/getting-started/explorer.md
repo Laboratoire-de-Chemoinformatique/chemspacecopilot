@@ -15,6 +15,19 @@ This opens the bundled map. Run `chemspace-explorer doctor` for installation dia
 
 The examples below use the full application's `cscopilot explorer` command. For the standalone install use `chemspace-explorer` in its place. For example, `chemspace-explorer save --map "$map_ref" --node N7 --name "Stereo pair"` saves the same selection as the full application.
 
+### Measured CPU installation on Linux
+
+In one automated run, the first map was visible **57.3 seconds** after starting virtual-environment creation. The test ran outside the checkout on Debian 13 x86-64 with a four-core CPU quota, 16 GiB of memory, Python 3.12.14 and pip 25.0.1. It used a fresh home, workspace, virtual environment and pip cache.
+
+| Phase | Wall time |
+|---|---:|
+| Create the virtual environment | 3.1 s |
+| Install the local 0.4.0 candidate wheel and its dependencies | 34.2 s |
+| Run `chemspace-explorer demo --html demo.html` and write the interactive HTML | 12.4 s |
+| From the same demo command until N7 was visible in Chromium 156, including browser launch | 19.8 s |
+
+The candidate wheel was 129,576 bytes (SHA-256 prefix `0cff5496853b`). Pip fetched 16 dependency wheels totalling 81.7 MiB from public PyPI through the host's HTTPS proxy. Installation added 310.1 MiB of regular files to the environment. The browser loaded the generated HTML over loopback with off-host requests blocked. Clicking N7 displayed two structures and the original observations `r01`, `r02` and `r03`.
+
 ## Run the standalone Explorer with Docker
 
 From the repository root, build the CPU image and import the example. Docker downloads the Python base image and package wheels during the build. The commands run offline afterward. A named volume keeps the workspace when each container exits.
@@ -77,15 +90,9 @@ The bundled N7 selection contains two original stereoisomers and three assay obs
 
 To compare two saved selections from the same map, run `cscopilot explorer compare --left "$first_selection_ref" --right "$second_selection_ref"`. To read longer tables, supply `--limit` and the returned `next_cursor` as `--cursor` to `inspect` or `get`. You can repeat `--node` to select several nodes or use `--compound` to select original compound IDs.
 
-## Calculate molecular properties with MedChAImist
+## Open a ChemSpace selection from MedChAImist
 
-Install the official MedChAImist CLI on the machine running ChemSpace. If it lives in a separate Python environment, point `CHEMSPACE_MEDCHAIMIST` to that environment's `medchaimist` executable. Run `chemspace-explorer doctor` to see which version ChemSpace can use.
-
-```sh
-chemspace-explorer analyze --selection "$selection_ref" --html properties.html
-```
-
-Open `properties.html` to view calculated values beside the original structures and assays. The action handles up to 100 structure records. Reopen the saved result with `chemspace-explorer get --selection "$selection_ref"`, or supply `--analysis` to select an earlier calculation. In Claude Code or Codex, use the ChemSpace plugin to ask for molecular properties on the saved selection. [MedChAImist releases](https://github.com/AxelRolov/MedChAImist/releases) · [Tested clients](../testing/explorer-clients.md)
+Configure MedChAImist as an MCP client of the ChemSpace Explorer server. From the checkout, use `examples/medchaimist/selection.py config` to generate a server entry for your workspace, session and run. Add that entry to MedChAImist’s `mcp_servers.json`, then ask it to call `explorer_get_selection` with your saved selection reference. The setup and workbench example are in `examples/medchaimist/README.md`.
 
 ## Import your records
 
