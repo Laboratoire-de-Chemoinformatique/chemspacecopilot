@@ -29,7 +29,8 @@ _UNITS = {
 }
 
 
-def _installation() -> tuple[Path, str]:
+def installation() -> tuple[Path, str]:
+    """Identify the installed console script and its distribution version without launching it."""
     command = os.getenv("CHEMSPACE_MEDCHAIMIST", "medchaimist")
     found = shutil.which(command)
     if not found:
@@ -158,7 +159,7 @@ def compute_mol_properties(records: list[dict]) -> dict:
     if len(arguments.encode("ascii")) > _MAX_ARGUMENT_BYTES:
         raise ValueError("Selected SMILES exceed the MedChAImist CLI argument limit")
 
-    executable, version = _installation()
+    executable, version = installation()
     payload = _run_provider(executable, arguments)
     if not isinstance(payload.get("results"), list) or payload.get("errors") != []:
         raise ValueError("MedChAImist returned incomplete or unsupported molecular properties")

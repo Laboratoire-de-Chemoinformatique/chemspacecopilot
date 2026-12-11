@@ -75,9 +75,9 @@ references. [Install and use the plugins](plugins/chemspace-copilot/README.md)
 
 ### MedChAImist
 
-Open a saved ChemSpace region in MedChAImist’s native plot and inspect the
-original structures and assay rows beside it. The import reads the selection
-through MCP and stores a new local workbench session. [Connect MedChAImist](examples/medchaimist/README.md)
+Calculate molecular properties for a saved selection in ChemSpace Explorer. The
+connector calls the installed MedChAImist CLI, associates the returned values with the
+original compound and batch IDs, and saves the analysis in ChemSpace. [Use MedChAImist from Explorer](examples/medchaimist/README.md)
 
 For the full file import, map, save and export workflow, see the
 [Explorer CLI guide](docs/getting-started/explorer.md).

@@ -1,19 +1,41 @@
-# Open a ChemSpace selection in MedChAImist
+# Use MedChAImist from ChemSpace Explorer
 
-MedChAImist can inspect a saved ChemSpace selection through its native MCP tool loader. The selection stays in the local ChemSpace workspace. MedChAImist receives source compound and batch IDs, original isomeric SMILES, and individual assay observations. The integration was tested against the backend for MedChAImist 0.5.3 at commit `d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3`. [Tested upstream source](https://github.com/AxelRolov/MedChAImist/tree/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3) · [Native MCP loader](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/client.py)
+Select a region in ChemSpace Explorer, calculate its molecular properties with the installed MedChAImist CLI, and reopen the results in Explorer. ChemSpace owns the map, selected compounds, assay observations and derived results. This workflow uses the stock `medchaimist --json tool mol_properties` command and works without a model key, running web service or MedChAImist session configuration. [MedChAImist CLI](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/README.md#L314-L333)
 
-## Install the matching host
+## Install the provider
 
-The `v0.5.3` release tag and the checked `main` branch both point to `d0ac9eee`. For a new MedChAImist installation, download the wheel from the AxelRolov repository and install its MCP extra.
+Install ChemSpace as described in the [Explorer guide](../../docs/getting-started/explorer.md). An existing MedChAImist executable can be used directly. To install the verified 0.5.3 release in its own environment:
 
 ```sh
 gh release download v0.5.3 --repo AxelRolov/MedChAImist --pattern 'medchaimist-0.5.3-py3-none-any.whl'
-uv tool install './medchaimist-0.5.3-py3-none-any.whl[mcp]'
+uv tool install ./medchaimist-0.5.3-py3-none-any.whl
 ```
 
-The released wheel’s SHA-256 is `5262f9654de65a16f6c81af8057a54a9c0e2c574ae7207671f9086b7a4b21cea`. [MedChAImist 0.5.3 release](https://github.com/AxelRolov/MedChAImist/releases/tag/v0.5.3)
+ChemSpace uses `medchaimist` from the local PATH. Set `CHEMSPACE_MEDCHAIMIST` to the absolute path of the installed executable if it lives in a separate environment. The release wheel’s SHA-256 is `5262f9654de65a16f6c81af8057a54a9c0e2c574ae7207671f9086b7a4b21cea`. [MedChAImist 0.5.3 release](https://github.com/AxelRolov/MedChAImist/releases/tag/v0.5.3)
 
-## Connect an existing selection
+## Calculate properties for a saved selection
+
+The example uses the standalone CPU command. With the full application, use `cscopilot demo` and `cscopilot explorer analyze` or `get`.
+
+```sh
+export CHEMSPACE_WORKSPACE="$PWD/chemspace-workspace"
+export SESSION_ID=explorer
+chemspace-explorer demo --node N7 --html original.html --json > selection.json
+selection_ref=$(python -c 'import json; print(json.load(open("selection.json"))["selection_ref"])')
+chemspace-explorer analyze --selection "$selection_ref" --html properties.html > analysis.json
+```
+
+Open `properties.html` in a browser. The structure table joins MedChAImist’s properties to the **original compound ID, batch ID and isomeric SMILES**. N7 contains opposite stereoisomers A/A1 and B/B1. Both have a calculated molecular weight of about 90.1 Da and logP of −0.55. Their three original observations include the measured bound `< 10 nM`.
+
+Use `chemspace-explorer get --selection "$selection_ref"` to reopen the latest accepted result. Reading a saved result works with ChemSpace alone. For an exact earlier calculation, add `--analysis` with the `analysis_ref` returned by that calculation. The saved result records the provider version, operation, input digest and source membership. Each call analyzes up to 100 original structure records; larger selections can be narrowed in Explorer.
+
+Claude Code and Codex can call `explorer_analyze_properties` through the ChemSpace plugin. Ask “Calculate MedChAImist molecular properties for this saved selection and show each compound and batch alongside its observed assay values.” Configure the provider on the machine that runs the ChemSpace MCP server.
+
+## Optional export to the MedChAImist workbench
+
+For a chemist who also wants to open the selection in MedChAImist itself, install MedChAImist with its `mcp` extra and follow the steps below. This export uses MedChAImist’s native loader. [Tested host source](https://github.com/AxelRolov/MedChAImist/tree/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3)
+
+### Connect an existing selection
 
 Use a ChemSpace installation with its MCP extra and a MedChAImist installation with its MCP extra. The two applications can use separate Python environments. Use the workspace path, session ID, run ID and `selection_ref` from the local ChemSpace run. For a first example, import the bundled registry, map it and save node N7. Substitute the references printed by each command.
 
@@ -38,7 +60,7 @@ Add the printed `chemspace-explorer` entry to MedChAImist’s existing `mcp_serv
 
 Start MedChAImist with this configuration. In **Settings → MCP servers**, check that `chemspace-explorer` connects. In Plan-Execute, ask “Use explorer_get_selection on SELECTION_REF and list each compound’s original isomeric SMILES, batch ID and the reported qualifier for each observation.” The pinned host code also accepts `agents: ["chemist"]` for its chemist specialist. [Host tool assignment](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/registry.py#L642-L658)
 
-## Open the saved region in the workbench
+### Open the saved region in the workbench
 
 From the ChemSpace checkout, run the import with the **MedChAImist interpreter** and the MCP configuration above. Use the same operating-system user and XDG data directory as the MedChAImist application.
 
@@ -61,7 +83,7 @@ cscopilot explorer get --workspace "$CHEMSPACE_WORKSPACE" --session-id lab \
   --run-id RUN_ID --selection SELECTION_REF --html selection.html
 ```
 
-## Verify the handoff without a model
+### Verify the workbench handoff without a model
 
 Run the following with the **MedChAImist Python interpreter** and the same configuration. It calls the host’s registered tool directly. For larger selections, use the returned `next_cursor` with `--cursor` to request the next page.
 

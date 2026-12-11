@@ -187,6 +187,14 @@ def audit(dist_dir: Path) -> None:
             "README.md",
         )
     }
+    explorer_files.update(
+        {
+            "cs_copilot/explorer/analysis.py",
+            "cs_copilot/explorer/medchaimist.py",
+            "cs_copilot/explorer/viewer.py",
+            "cs_copilot/mcp/facades/explorer.py",
+        }
+    )
     wheel_paths = _validate_entries(
         _zip_entries(wheel),
         archive_name=wheel.name,

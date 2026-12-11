@@ -32,7 +32,7 @@ def _result(smiles, mw=46.1):
 
 def test_reordered_results_keep_source_batches_repetitions_and_alternative_smiles(monkeypatch):
     inputs = [_record(), _record("A", "2"), _record("B", "1", "OCC")]
-    monkeypatch.setattr(provider, "_installation", lambda: (Path("/bin/medchaimist"), "0.5.3"))
+    monkeypatch.setattr(provider, "installation", lambda: (Path("/bin/medchaimist"), "0.5.3"))
 
     def call(executable, args):
         assert json.loads(args)["smiles_list"] == ["CCO", "OCC"]
@@ -72,7 +72,7 @@ def test_reordered_results_keep_source_batches_repetitions_and_alternative_smile
     ],
 )
 def test_incomplete_or_invalid_properties_are_never_reassociated(monkeypatch, payload):
-    monkeypatch.setattr(provider, "_installation", lambda: (Path("provider"), "0.5.3"))
+    monkeypatch.setattr(provider, "installation", lambda: (Path("provider"), "0.5.3"))
     monkeypatch.setattr(provider, "_run_provider", lambda *_: payload)
     with pytest.raises(ValueError):
         provider.compute_mol_properties([_record()])
@@ -89,7 +89,7 @@ def test_incomplete_or_invalid_properties_are_never_reassociated(monkeypatch, pa
     ],
 )
 def test_refuses_bad_ids_empty_or_oversized_selection_before_launch(records, monkeypatch):
-    monkeypatch.setattr(provider, "_installation", lambda: pytest.fail("unexpected launch"))
+    monkeypatch.setattr(provider, "installation", lambda: pytest.fail("unexpected launch"))
     with pytest.raises(ValueError):
         provider.compute_mol_properties(records)
 

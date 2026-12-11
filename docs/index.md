@@ -10,7 +10,7 @@ single-agent ablation baseline are registered outside the production team.
 
 ## How it works
 
-Claude Code and Codex can create and inspect selections through their plugins. MedChAImist can display a saved region in its own workbench. The standalone CPU command opens the same selection and exports SDF and CSV for other tools. See the [Explorer client compatibility guide](testing/explorer-clients.md).
+Claude Code and Codex can create and inspect selections through their plugins. Explorer can call the installed MedChAImist CLI and attach calculated molecular properties to a saved region. The standalone CPU command opens the same selection and exports SDF and CSV for other tools. See the [Explorer client compatibility guide](testing/explorer-clients.md).
 
 ```text
 Chainlit / CLI ──► Agno coordinator ──► specialist agents ──┐

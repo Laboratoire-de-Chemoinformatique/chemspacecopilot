@@ -8,6 +8,8 @@ from typing import Any
 
 from cs_copilot.storage import validate_identifier
 
+PROPERTIES_SLOT_PREFIX = "mol_properties/"
+
 
 def empty_working_set() -> dict:
     return {"version": 1, "revision": 0, "aliases": {}, "current": {}, "pending": {}}
@@ -92,13 +94,16 @@ def reference_matches(run: Any, name: str) -> list[str]:
 
 def session_projection(working_set: Mapping) -> dict:
     """Keep task prompts and bulk alias lists out of Agno's shared prompt context."""
+    # Per-selection result pointers remain available through Explorer; keep the
+    # conversational context focused on the active dataset, map and selection.
+    current = {
+        k: v for k, v in working_set["current"].items() if not k.startswith(PROPERTIES_SLOT_PREFIX)
+    }
     return {
         "version": working_set["version"],
         "revision": working_set["revision"],
-        "current": {
-            key: working_set["current"][key] for key in sorted(working_set["current"])[:20]
-        },
-        "current_count": len(working_set["current"]),
+        "current": {key: current[key] for key in sorted(current)[:20]},
+        "current_count": len(current),
         "aliases": sorted(working_set["aliases"])[:20],
         "alias_count": len(working_set["aliases"]),
         "pending": sorted(working_set["pending"])[:20],
