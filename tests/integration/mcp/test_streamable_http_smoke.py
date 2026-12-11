@@ -152,10 +152,11 @@ async def _check_readonly_auth(tmp_path: Path, selection: dict, other_run: str) 
     token = secrets.token_urlsafe(32)
     port = _free_port()
     url = f"http://127.0.0.1:{port}/mcp"
+    # Release checks can launch the separately installed standalone server.
+    executable = os.getenv("CHEMSPACE_TEST_MCP_SERVER")
+    command = [executable] if executable else [sys.executable, "-m", "cs_copilot.mcp"]
     proc = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "cs_copilot.mcp",
+        *command,
         "--transport",
         "streamable-http",
         "--port",

@@ -11,6 +11,7 @@ on:
       - 'src/cs_copilot/commands.py'
       - 'src/cs_copilot/client_setup.py'
       - 'tests/integration/test_installed_client_setup.py'
+      - 'tests/integration/mcp/test_streamable_http_smoke.py'
       - 'src/cs_copilot/explorer/**'
       - 'src/cs_copilot/mcp/**'
       - 'src/cs_copilot/workflows/**'
@@ -63,9 +64,11 @@ jobs:
       - name: Verify the standalone installation in the same native clients
         working-directory: ${{ runner.temp }}
         env:
+          CHEMSPACE_TEST_MCP_SERVER: ${{ runner.temp }}/explorer-venv/bin/chemspace-explorer-mcp
           CHEMSPACE_TEST_SETUP_CLI: ${{ runner.temp }}/explorer-venv/bin/chemspace-explorer
           CHEMSPACE_TEST_CLAUDE: ${{ runner.temp }}/clients/node_modules/.bin/claude
           CHEMSPACE_TEST_CODEX: ${{ runner.temp }}/clients/node_modules/.bin/codex
         run: |
           "$RUNNER_TEMP/explorer-venv/bin/python" -I -c 'from importlib.util import find_spec; assert all(find_spec(name) is None for name in ("cs_copilot", "torch", "agno", "ugtm"))'
           "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q "$GITHUB_WORKSPACE/tests/integration/test_installed_client_setup.py"
+          "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q -m live -k readonly "$GITHUB_WORKSPACE/tests/integration/mcp/test_streamable_http_smoke.py"
