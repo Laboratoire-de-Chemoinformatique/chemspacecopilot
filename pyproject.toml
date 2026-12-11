@@ -77,6 +77,18 @@ packages = ["src/cs_copilot"]
 "skills" = "cs_copilot/skills/catalog"
 "workflow_catalog" = "cs_copilot/workflows/catalog"
 
+[tool.hatch.build.targets.wheel.shared-data]
+# Install only the public templates used by the native client setup commands.
+".agents/plugins/marketplace.json" = "share/chemspace-copilot/client-setup/.agents/plugins/marketplace.json"
+".claude-plugin/marketplace.json" = "share/chemspace-copilot/client-setup/.claude-plugin/marketplace.json"
+"plugins/chemspace-copilot/.claude-plugin/plugin.json" = "share/chemspace-copilot/client-setup/plugins/chemspace-copilot/.claude-plugin/plugin.json"
+"plugins/chemspace-copilot/.codex-plugin/plugin.json" = "share/chemspace-copilot/client-setup/plugins/chemspace-copilot/.codex-plugin/plugin.json"
+"plugins/chemspace-copilot/.mcp.json" = "share/chemspace-copilot/client-setup/plugins/chemspace-copilot/.mcp.json"
+"plugins/chemspace-copilot/README.md" = "share/chemspace-copilot/client-setup/plugins/chemspace-copilot/README.md"
+"plugins/chemspace-copilot/skills/chemspace-explorer/SKILL.md" = "share/chemspace-copilot/client-setup/plugins/chemspace-copilot/skills/chemspace-explorer/SKILL.md"
+"plugins/chemspace-copilot/skills/chemspace-orchestrate/SKILL.md" = "share/chemspace-copilot/client-setup/plugins/chemspace-copilot/skills/chemspace-orchestrate/SKILL.md"
+"plugins/chemspace-copilot/skills/chemspace-orchestrate/agents/openai.yaml" = "share/chemspace-copilot/client-setup/plugins/chemspace-copilot/skills/chemspace-orchestrate/agents/openai.yaml"
+
 [tool.hatch.build.targets.sdist]
 only-include = [
     ".agents",

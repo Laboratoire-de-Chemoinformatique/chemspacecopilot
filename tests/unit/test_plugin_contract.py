@@ -4,6 +4,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -80,7 +81,8 @@ def test_source_distribution_omits_developer_notebooks_and_runtime_state():
     assert (ROOT / "scripts" / "audit_release_artifacts.py").is_file()
 
 
-def test_release_archive_auditor_rejects_runtime_paths_and_key_signatures():
+@pytest.fixture
+def release_auditor():
     audit_path = ROOT / "scripts" / "audit_release_artifacts.py"
     spec = importlib.util.spec_from_file_location("cs_copilot_release_audit", audit_path)
     assert spec is not None and spec.loader is not None
@@ -90,20 +92,23 @@ def test_release_archive_auditor_rejects_runtime_paths_and_key_signatures():
         spec.loader.exec_module(module)
     finally:
         sys.modules.pop(spec.name, None)
+    return module
 
+
+def test_release_archive_auditor_rejects_runtime_paths_and_key_signatures(release_auditor):
     for path in (
         "docs/artifacts/result.json",
         "examples/events/0001.jsonl",
         "public/runs/run-001/manifest.json",
         "src/package/sessions/session-001/data.csv",
     ):
-        assert module._forbidden_reason(path) is not None
+        assert release_auditor._forbidden_reason(path) is not None
     for token in (
         b"sk-" + b"1234567890abcdefghijklmnop",
         b"sk-" + b"proj-" + b"1234567890abcdefghijklmnop",
         b"sk-" + b"svcacct-" + b"1234567890abcdefghijklmnop",
     ):
-        assert any(pattern.search(token) for pattern in module.STRONG_SECRET_PATTERNS)
+        assert any(pattern.search(token) for pattern in release_auditor.STRONG_SECRET_PATTERNS)
 
 
 def test_claude_and_codex_install_the_same_explorer_skill_and_server():
@@ -117,3 +122,18 @@ def test_claude_and_codex_install_the_same_explorer_skill_and_server():
     assert (PLUGIN / ".mcp.json").is_file()
     skill = (PLUGIN / "skills/chemspace-explorer/SKILL.md").read_text()
     assert "explorer_save_selection" in skill and "explorer_get_selection" in skill
+
+
+def test_release_templates_match_sources_and_contain_only_published_files(release_auditor):
+    template_bytes = {
+        path: (ROOT / path).read_bytes() for path in release_auditor.CLIENT_SETUP_FILES
+    }
+    release_auditor._check_client_templates("wheel", template_bytes)
+    manifest = "plugins/chemspace-copilot/.codex-plugin/plugin.json"
+    for damaged in (
+        {**template_bytes, manifest: b"{}"},
+        {**template_bytes, "private-note.txt": b"unexpected"},
+        {path: data for path, data in template_bytes.items() if path != manifest},
+    ):
+        with pytest.raises(RuntimeError, match="differs from the public client setup templates"):
+            release_auditor._check_client_templates("wheel", damaged)
