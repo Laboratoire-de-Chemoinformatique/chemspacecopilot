@@ -97,3 +97,19 @@ A compound/batch pair identifies each registry row. An observation ID identifies
 Keep the returned artifact reference, session ID and workspace. The default local directory is `~/.local/share/chemspace-copilot`. Set `CHEMSPACE_WORKSPACE` to a shared absolute directory or pass `--workspace` on each Explorer command. The session defaults to `SESSION_ID` or `explorer`. Use `--session-id` to override it.
 
 A fresh CLI process can reopen a selection from another working directory using the same workspace and session. The artifact reference supplies the run ID. Import starts a new run by default. To import into an existing one, pass its `--run-id` and owning session. When sharing the result with a local MCP client, configure that server with the same workspace, session and run ID.
+
+### Private project pins
+
+A project pin gives a saved selection a name you can reopen from another working directory or session on the same computer. The source workspace must stay at the same path. Project and pin names are exact and case-sensitive. Both the standalone and full CLI use the same local account's pins.
+
+```bash
+chemspace-explorer project pin "Stereo pair" --project "SAR review" \
+  --workspace ./lab --session-id chemist --selection "$selection_ref"
+chemspace-explorer project list --project "SAR review"
+chemspace-explorer project resolve "Stereo pair" --project "SAR review" --limit 5
+chemspace-explorer project unpin "Stereo pair" --project "SAR review" --if-revision 1
+```
+
+Use the revision returned by `pin` or `list` for `--if-revision`. Repeating the same pin returns the existing revision. Assigning a name to a different selection requires unpinning it first. Resolving checks the original selection, membership and source artifact checksums before returning records. Removing a bookmark writes a removal event and preserves the original run.
+
+The first explicit pin creates a private local ledger containing names, source locations, revisions and digests. On Linux it lives under `$XDG_STATE_HOME` or `~/.local/state`. On macOS the default is `~/Library/Application Support`, and on Windows it uses the signed-in account's Local AppData and inherited profile access controls. Source records stay in their original workspaces.

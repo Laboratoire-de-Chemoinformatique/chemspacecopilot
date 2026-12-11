@@ -34,6 +34,9 @@ def add_commands(commands):
     )
     _scope_options(explorer)
     actions = explorer.add_subparsers(dest="action", required=True)
+    from .project_pins import add_project_commands
+
+    add_project_commands(actions, _scope_options)
     import_cmd = actions.add_parser(
         "import", help="Import registry and assay CSVs, or the bundled example."
     )
@@ -230,6 +233,12 @@ def _doctor(root: Path, distribution: str) -> dict:
 
 def execute(args, *, distribution="cs-copilot") -> dict:
     """Resolve CLI state for this invocation and delegate to the shared Explorer service."""
+    project = getattr(args, "action", None) == "project"
+    if project:
+        from .project_pins import execute_project
+
+        if args.pin_action != "pin":
+            return execute_project(args)
     configured = getattr(args, "workspace", None)
     if configured is None:
         configured = Path(
@@ -238,6 +247,8 @@ def execute(args, *, distribution="cs-copilot") -> dict:
         if not configured.is_absolute():
             raise ValueError("CHEMSPACE_WORKSPACE must be an absolute data directory")
     root = configured.expanduser().resolve()
+    if project:
+        return execute_project(args, root)
     demo = args.command == "demo"
     if demo:
         from cs_copilot.examples.explorer import inspect_reference
