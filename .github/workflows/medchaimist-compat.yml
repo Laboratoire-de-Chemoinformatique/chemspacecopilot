@@ -10,19 +10,15 @@ on:
       - 'src/cs_copilot/execution/**'
       - 'src/cs_copilot/storage/**'
       - 'src/cs_copilot/workflows/**'
-      - 'examples/agno/**'
       - 'examples/medchaimist/**'
-      - 'tests/unit/test_explorer_medchaimist.py'
-      - 'tests/integration/mcp/test_explorer_property_action.py'
       - 'tests/integration/mcp/test_explorer_tools.py'
-      - 'tests/integration/test_medchaimist_provider.py'
       - 'tests/integration/test_medchaimist_handoff.py'
       - '.github/workflows/medchaimist-compat.yml'
 permissions:
   contents: read
 jobs:
-  provider:
-    name: ChemSpace property calculation with MedChAImist ${{ matrix.host }}
+  client:
+    name: MedChAImist ${{ matrix.host }} calls ChemSpace
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -43,10 +39,11 @@ jobs:
         with:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v8.0.0
-      - name: Prepare separate ChemSpace and provider environments
+      - name: Provision ChemSpace and the host MCP dependencies separately
         run: |
           uv sync --frozen --extra mcp
-          uv venv "$RUNNER_TEMP/medchaimist-provider"
+          uv venv "$RUNNER_TEMP/medchaimist-client"
+          uv pip install --python "$RUNNER_TEMP/medchaimist-client/bin/python" langchain-mcp-adapters==0.3.2 langchain-core==1.9.3 mcp==1.30.0 pydantic-settings python-dotenv rdkit==2025.9.4
       - name: Install the published 0.5.3 wheel
         if: matrix.host == '0.5.3'
         working-directory: ${{ runner.temp }}
@@ -56,51 +53,13 @@ jobs:
             --header 'Accept: application/octet-stream' \
             https://api.github.com/repos/AxelRolov/MedChAImist/releases/assets/858450877 --output "$wheel"
           echo "5262f9654de65a16f6c81af8057a54a9c0e2c574ae7207671f9086b7a4b21cea  $wheel" | sha256sum --check
-          uv pip install --python "$RUNNER_TEMP/medchaimist-provider/bin/python" "./$wheel"
-      - name: Install the console entry point from upstream main
+          uv pip install --python "$RUNNER_TEMP/medchaimist-client/bin/python" --no-deps "./$wheel"
+      - name: Select the current MedChAImist main as the MCP client
         if: matrix.host == 'main'
         run: |
           git -C .host-source rev-parse HEAD
-          uv pip install --python "$RUNNER_TEMP/medchaimist-provider/bin/python" --editable .host-source/backend
-      - name: Calculate properties through the installed CLI and replay through MCP and Agno
+          echo "PYTHONPATH=$GITHUB_WORKSPACE/.host-source/backend" >> "$GITHUB_ENV"
+      - name: Save, reopen and display a ChemSpace selection through the native MedChAImist client
         env:
-          CHEMSPACE_MEDCHAIMIST: ${{ runner.temp }}/medchaimist-provider/bin/medchaimist
-          CHEMSPACE_TEST_MEDCHAIMIST: ${{ runner.temp }}/medchaimist-provider/bin/medchaimist
-        run: |
-          uv run --no-sync pytest -q tests/unit/test_explorer_medchaimist.py tests/integration/test_medchaimist_provider.py
-          uv run --no-sync pytest -q -m live tests/integration/mcp/test_explorer_property_action.py
-  handoff:
-    name: Handoff with MedChAImist ${{ matrix.host.name }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        host:
-          - name: 0.5.3
-            ref: d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3
-          - name: main
-            ref: main
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/checkout@v6
-        with:
-          repository: AxelRolov/MedChAImist
-          ref: ${{ matrix.host.ref }}
-          path: .host-source
-          persist-credentials: false
-      - name: Record the exact host revision tested
-        run: git -C .host-source rev-parse HEAD
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - uses: astral-sh/setup-uv@v8.0.0
-      - run: uv sync --frozen --extra mcp
-      - name: Provision the native host MCP and upload readers
-        run: |
-          uv venv "$RUNNER_TEMP/medchaimist-client"
-          uv pip install --python "$RUNNER_TEMP/medchaimist-client/bin/python" langchain-mcp-adapters==0.3.2 langchain-core==1.9.3 mcp==1.30.0 pydantic-settings python-dotenv rdkit==2025.9.4
-      - name: Reopen a selection and read the exported records in MedChAImist
-        run: |
-          export PYTHONPATH="$GITHUB_WORKSPACE/.host-source/backend"
-          export MEDCHAIMIST_PYTHON="$RUNNER_TEMP/medchaimist-client/bin/python"
-          uv run --no-sync pytest tests/integration/test_medchaimist_handoff.py -q
+          MEDCHAIMIST_PYTHON: ${{ runner.temp }}/medchaimist-client/bin/python
+        run: uv run --no-sync pytest tests/integration/test_medchaimist_handoff.py -q

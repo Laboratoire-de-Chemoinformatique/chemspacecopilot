@@ -5,6 +5,18 @@ ChatGPT connects to remote MCP servers; it cannot start the local stdio
 connect ChatGPT to the resulting HTTPS URL through ChatGPT Apps / Developer
 Mode.
 
+## Call Explorer from a web app
+
+ChatGPT and Claude web act as remote MCP clients. For a saved Explorer run, start a private ChemSpace instance using the same workspace, session and run coordinates as the local plugins. Put an authenticated HTTPS gateway or a supported private tunnel in front of it. Register the reachable MCP URL in the host’s app or custom connector settings. Use the `explorer-readonly` profile for lookup or `explorer` for clients that should save selections and export files. Host account policy determines which operations are available.
+
+```sh
+USE_S3=false CHEMSPACE_WORKSPACE=/absolute/path/to/workspace \
+  cscopilot-mcp-serve --profile explorer-readonly --session-id SESSION_ID --run-id RUN_ID \
+  --host 127.0.0.1 --port 8000
+```
+
+The example binds a private upstream for a gateway on the same machine. The web app connects to the gateway's HTTPS URL. An organization can handle user sign-in there and authenticate the gateway to ChemSpace with a deployment-managed bearer. Map inspection and source-record exports require no server-side model key. [OpenAI developer mode](https://platform.openai.com/docs/guides/developer-mode) · [Claude custom connectors](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp)
+
 ## Preflight
 
 ```sh

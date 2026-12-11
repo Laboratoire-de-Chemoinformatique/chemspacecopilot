@@ -1,41 +1,10 @@
-# Use MedChAImist from ChemSpace Explorer
+# Call ChemSpace Copilot from MedChAImist
 
-Select a region in ChemSpace Explorer, calculate its molecular properties with the installed MedChAImist CLI, and reopen the results in Explorer. ChemSpace owns the map, selected compounds, assay observations and derived results. This workflow uses the stock `medchaimist --json tool mol_properties` command and works without a model key, running web service or MedChAImist session configuration. [MedChAImist CLI](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/README.md#L314-L333)
+Open **Settings → MCP servers** in MedChAImist and add ChemSpace as a server. MedChAImist's agent chooses tools and displays their responses. ChemSpace owns the maps, selections and original assay records. This uses the stock MedChAImist MCP client and a ChemSpace installation with the MCP extra. [MedChAImist main](https://github.com/AxelRolov/MedChAImist/tree/main)
 
-## Install the provider
+A local stdio connection requires no ChemSpace API token. The machine running the MedChAImist backend needs access to the ChemSpace executable and workspace. The host can use its own configured model for chat, or invoke a ChemSpace tool directly as in the examples below.
 
-Install ChemSpace as described in the [Explorer guide](../../docs/getting-started/explorer.md). An existing MedChAImist executable can be used directly. To install the verified 0.5.3 release in its own environment:
-
-```sh
-gh release download v0.5.3 --repo AxelRolov/MedChAImist --pattern 'medchaimist-0.5.3-py3-none-any.whl'
-uv tool install ./medchaimist-0.5.3-py3-none-any.whl
-```
-
-ChemSpace uses `medchaimist` from the local PATH. Set `CHEMSPACE_MEDCHAIMIST` to the absolute path of the installed executable if it lives in a separate environment. The release wheel’s SHA-256 is `5262f9654de65a16f6c81af8057a54a9c0e2c574ae7207671f9086b7a4b21cea`. [MedChAImist 0.5.3 release](https://github.com/AxelRolov/MedChAImist/releases/tag/v0.5.3)
-
-## Calculate properties for a saved selection
-
-The example uses the standalone CPU command. With the full application, use `cscopilot demo` and `cscopilot explorer analyze` or `get`.
-
-```sh
-export CHEMSPACE_WORKSPACE="$PWD/chemspace-workspace"
-export SESSION_ID=explorer
-chemspace-explorer demo --node N7 --html original.html --json > selection.json
-selection_ref=$(python -c 'import json; print(json.load(open("selection.json"))["selection_ref"])')
-chemspace-explorer analyze --selection "$selection_ref" --html properties.html > analysis.json
-```
-
-Open `properties.html` in a browser. The structure table joins MedChAImist’s properties to the **original compound ID, batch ID and isomeric SMILES**. N7 contains opposite stereoisomers A/A1 and B/B1. Both have a calculated molecular weight of about 90.1 Da and logP of −0.55. Their three original observations include the measured bound `< 10 nM`.
-
-Use `chemspace-explorer get --selection "$selection_ref"` to reopen the latest accepted result. Reading a saved result works with ChemSpace alone. For an exact earlier calculation, add `--analysis` with the `analysis_ref` returned by that calculation. The saved result records the provider version, operation, input digest and source membership. Each call analyzes up to 100 original structure records; larger selections can be narrowed in Explorer.
-
-Claude Code and Codex can call `explorer_analyze_properties` through the ChemSpace plugin. Ask “Calculate MedChAImist molecular properties for this saved selection and show each compound and batch alongside its observed assay values.” Configure the provider on the machine that runs the ChemSpace MCP server.
-
-## Optional export to the MedChAImist workbench
-
-For a chemist who also wants to open the selection in MedChAImist itself, install MedChAImist with its `mcp` extra and follow the steps below. This export uses MedChAImist’s native loader. [Tested host source](https://github.com/AxelRolov/MedChAImist/tree/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3)
-
-### Connect an existing selection
+## Connect to a local Explorer run
 
 Use a ChemSpace installation with its MCP extra and a MedChAImist installation with its MCP extra. The two applications can use separate Python environments. Use the workspace path, session ID, run ID and `selection_ref` from the local ChemSpace run. For a first example, import the bundled registry, map it and save node N7. Substitute the references printed by each command.
 
@@ -56,9 +25,20 @@ python examples/medchaimist/selection.py config \
   --command /absolute/path/to/cscopilot-mcp
 ```
 
-Add the printed `chemspace-explorer` entry to MedChAImist’s existing `mcp_servers.json` under its XDG data directory (usually `~/.local/share/medchaimist/`), or supply the printed JSON object as `MCP_SERVERS_JSON` to the MedChAImist process. The example pins the local workspace, session and run and selects the three read-only Explorer tools. The MedChAImist backend must be able to execute ChemSpace and read that same workspace. [MedChAImist configuration format](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/config.py)
+Add the printed `chemspace-explorer` entry to MedChAImist’s existing `mcp_servers.json` under its XDG data directory (usually `~/.local/share/medchaimist/`), or supply the printed JSON object as `MCP_SERVERS_JSON` to the MedChAImist process. The example pins the local workspace, session and run and exposes the three read-only Explorer operations plus search and fetch. The MedChAImist backend must be able to execute ChemSpace and read that same workspace. [MedChAImist configuration format](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/config.py)
 
 Start MedChAImist with this configuration. In **Settings → MCP servers**, check that `chemspace-explorer` connects. In Plan-Execute, ask “Use explorer_get_selection on SELECTION_REF and list each compound’s original isomeric SMILES, batch ID and the reported qualifier for each observation.” The pinned host code also accepts `agents: ["chemist"]` for its chemist specialist. [Host tool assignment](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/registry.py#L642-L658)
+
+## Save a selection from MedChAImist
+
+Add `--profile explorer` to the configuration command above to let the host import datasets, open maps, save selections and export source records. In MedChAImist, ask “On MAP_REF, save node N7 as Stereo pair and return its ChemSpace selection reference.” The resulting selection is available to the other clients that can access this ChemSpace run. Use `explorer-readonly` for a connection that only needs inspection.
+
+To exercise those same registered tools without a model turn, use the **MedChAImist interpreter** with the generated configuration:
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py save MAP_REF --node N7 --name "Stereo pair"
+/path/to/medchaimist/python examples/medchaimist/selection.py read SELECTION_REF --limit 3
+```
 
 ### Open the saved region in the workbench
 

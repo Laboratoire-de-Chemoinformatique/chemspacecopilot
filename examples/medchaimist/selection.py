@@ -1,4 +1,4 @@
-"""Configure a read-only ChemSpace connection or reopen a selection using MedChAImist."""
+"""Call ChemSpace Explorer from the installed MedChAImist MCP client."""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ from uuid import uuid4
 SERVER_NAME = "chemspace-explorer"
 
 
-def server_config(workspace, session_id, run_id, command):
+def server_config(workspace, session_id, run_id, command, profile="explorer-readonly"):
     """Produce the flat server map expected by MedChAImist's MCP_SERVERS_JSON."""
     executable = shutil.which(command)
     if not executable:
@@ -24,7 +24,7 @@ def server_config(workspace, session_id, run_id, command):
             "command": os.path.abspath(executable),
             "args": [
                 "--profile",
-                "explorer-readonly",
+                profile,
                 "--session-id",
                 session_id,
                 "--run-id",
@@ -36,23 +36,28 @@ def server_config(workspace, session_id, run_id, command):
     }
 
 
-def read_selection(selection_ref, cursor, limit):
+def _call_explorer(name, arguments):
     """Use the same MedChAImist tool loader and wrapper as the workbench."""
     from medchaimist.tools.mcp.client import load_mcp_tools
 
     for tool in load_mcp_tools():
-        if (
-            tool.name == "explorer_get_selection"
-            and (tool.metadata or {}).get("mcp_server") == SERVER_NAME
-        ):
-            answer = tool.invoke({"selection_ref": selection_ref, "cursor": cursor, "limit": limit})
+        if tool.name == name and (tool.metadata or {}).get("mcp_server") == SERVER_NAME:
+            answer = tool.invoke(arguments)
             if answer.get("error"):
                 raise RuntimeError(answer["error"])
             result = json.loads(answer["details"])
             if result.get("status") != "success":
-                raise RuntimeError(f"ChemSpace could not open the selection: {result.get('error')}")
+                raise RuntimeError(f"ChemSpace {name} failed: {result.get('error')}")
             return result["data"]
-    raise RuntimeError("MedChAImist did not discover explorer_get_selection on chemspace-explorer")
+    raise RuntimeError(
+        f"MedChAImist did not discover {name} on {SERVER_NAME}. Check the server profile."
+    )
+
+
+def read_selection(selection_ref, cursor, limit):
+    return _call_explorer(
+        "explorer_get_selection", {"selection_ref": selection_ref, "cursor": cursor, "limit": limit}
+    )
 
 
 def _region_plot(summary):
@@ -209,6 +214,20 @@ def main():
     configure.add_argument("--session-id", required=True)
     configure.add_argument("--run-id", required=True)
     configure.add_argument("--command", default="cscopilot-mcp", help="ChemSpace MCP executable")
+    configure.add_argument(
+        "--profile",
+        choices=("explorer-readonly", "explorer"),
+        default="explorer-readonly",
+        help="Use explorer to import datasets, save selections and export from MedChAImist.",
+    )
+    save = commands.add_parser(
+        "save", help="Call ChemSpace to save selected map nodes from MedChAImist"
+    )
+    save.add_argument("map_ref")
+    save.add_argument(
+        "--node", action="append", required=True, help="Map node to include (repeatable)"
+    )
+    save.add_argument("--name", required=True, help="Name for the saved selection")
     reader = commands.add_parser("read", help="Reopen a selection through the native host adapter")
     reader.add_argument("selection_ref")
     reader.add_argument("--cursor", type=int, default=0)
@@ -220,7 +239,18 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == "config":
-            result = server_config(args.workspace, args.session_id, args.run_id, args.command)
+            result = server_config(
+                args.workspace, args.session_id, args.run_id, args.command, args.profile
+            )
+        elif args.action == "save":
+            result = _call_explorer(
+                "explorer_save_selection",
+                {
+                    "map_ref": args.map_ref,
+                    "nodes": args.node,
+                    "name": args.name,
+                },
+            )
         elif args.action == "show":
             result = show_selection(args.selection_ref)
         else:

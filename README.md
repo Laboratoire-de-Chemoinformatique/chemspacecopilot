@@ -73,11 +73,11 @@ Install the ChemSpace Copilot plugin in either client to inspect chemical-space 
 and original assay records. Both plugins use the same server, skills and saved
 references. [Install and use the plugins](plugins/chemspace-copilot/README.md)
 
-### MedChAImist
+### MedChAImist, ChatGPT and Claude
 
-Calculate molecular properties for a saved selection in ChemSpace Explorer. The
-connector calls the installed MedChAImist CLI, associates the returned values with the
-original compound and batch IDs, and saves the analysis in ChemSpace. [Use MedChAImist from Explorer](examples/medchaimist/README.md)
+MedChAImist can call ChemSpace from its existing **Settings → MCP servers** connection. Its chemist agent can inspect a region, save a selection and retrieve the original records. Local clients launch the ChemSpace MCP server with the operating-system user's permissions. Explorer operations need no ChemSpace API key or model-provider key. [Connect MedChAImist to ChemSpace](examples/medchaimist/README.md)
+
+ChatGPT and Claude on the web can use the same tools through a reachable HTTPS MCP endpoint. For a private workspace, configure access through a gateway or a supported private tunnel. The current ChemSpace HTTP server can verify a deployment-managed bearer token. [Remote setup and access](docs/testing/explorer-clients.md)
 
 For the full file import, map, save and export workflow, see the
 [Explorer CLI guide](docs/getting-started/explorer.md).

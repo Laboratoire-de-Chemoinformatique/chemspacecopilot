@@ -1,0 +1,48 @@
+name: Installed Explorer clients
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.agents/plugins/**'
+      - '.claude-plugin/**'
+      - 'plugins/chemspace-copilot/**'
+      - 'src/cs_copilot/explorer/**'
+      - 'src/cs_copilot/mcp/**'
+      - 'src/cs_copilot/workflows/**'
+      - 'tests/integration/claude_plugin_probe.py'
+      - 'tests/integration/test_*handoff.py'
+      - 'tests/integration/test_codex_medchaimist.py'
+      - '.github/workflows/explorer-clients.yml'
+permissions:
+  contents: read
+jobs:
+  handoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@v8.0.0
+      - name: Install the built ChemSpace wheel with the locked MCP dependencies
+        run: |
+          uv sync --frozen --extra mcp --no-install-project
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          uv pip install --python .venv/bin/python --no-deps "$RUNNER_TEMP"/dist/*.whl
+      - name: Install the clients
+        run: npm install --prefix "$RUNNER_TEMP/clients" --no-audit --no-fund @anthropic-ai/claude-code@2.1.337 @openai/codex@0.172.0-alpha.2
+      - name: Save in Claude Code, reopen and export in Codex
+        working-directory: ${{ runner.temp }}
+        env:
+          CHEMSPACE_TEST_CLAUDE: ${{ runner.temp }}/clients/node_modules/.bin/claude
+          CHEMSPACE_TEST_CODEX: ${{ runner.temp }}/clients/node_modules/.bin/codex
+        run: |
+          "$CHEMSPACE_TEST_CLAUDE" --version
+          "$CHEMSPACE_TEST_CODEX" --version
+          "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q "$GITHUB_WORKSPACE/tests/integration/test_claude_codex_handoff.py"

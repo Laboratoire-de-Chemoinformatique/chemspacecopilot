@@ -53,3 +53,5 @@ A run on a different machine requires shared authorized storage. Keep the run
 variable unset to start a fresh run. Codex forwards these optional IDs and
 `CHEMSPACE_WORKSPACE` from its environment when it starts the MCP server.
 Restart the client after changing the variables.
+
+For example, in Claude Code ask “Use ChemSpace Explorer to import these registry and assay files, open the map and save N7 as Stereo pair.” In a fresh Codex session connected to the same ChemSpace run, ask “Open SELECTION_REF, compare it with the whole map, then export the original structures and assay rows.” Stock MedChAImist can reopen that selection through its native MCP settings. All three clients call the same ChemSpace service. [MedChAImist setup](../../examples/medchaimist/README.md)

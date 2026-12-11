@@ -13,7 +13,7 @@ import pytest
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples/medchaimist/selection.py"
 
 
-def config(workspace, session, run_id, server):
+def config(workspace, session, run_id, server, *options):
     output = subprocess.run(
         [
             sys.executable,
@@ -27,6 +27,7 @@ def config(workspace, session, run_id, server):
             run_id,
             "--command",
             str(server),
+            *options,
         ],
         check=True,
         capture_output=True,
@@ -58,8 +59,8 @@ def test_connection_pins_the_local_readonly_profile(tmp_path):
     not os.getenv("MEDCHAIMIST_PYTHON"),
     reason="Set MEDCHAIMIST_PYTHON to the MedChAImist[mcp] interpreter",
 )
-def test_native_medchaimist_reopens_existing_selection(tmp_path, monkeypatch):
-    from cs_copilot.explorer.service import import_dataset, open_map, save_selection
+def test_native_medchaimist_saves_and_reopens_selection(tmp_path, monkeypatch):
+    from cs_copilot.explorer.service import import_dataset, open_map
     from cs_copilot.workflows import RunContext
 
     workspace = tmp_path / "chemspace"
@@ -75,16 +76,27 @@ def test_native_medchaimist_reopens_existing_selection(tmp_path, monkeypatch):
         ),
     )
     mapped = open_map(run, dataset["dataset_ref"])
-    saved = save_selection(run, mapped["map_ref"], nodes=["N7"])
-    verify_native_readback(tmp_path, workspace, saved, environment=os.environ)
+    interpreter, host_env = native_host(tmp_path, workspace, mapped, os.environ, profile="explorer")
+    authored = run_host_command(
+        tmp_path,
+        interpreter,
+        host_env,
+        [str(EXAMPLE), "save", mapped["map_ref"], "--node", "N7", "--name", "Saved in MedChAImist"],
+    )
+    assert run.refresh().working_set["aliases"]["Saved in MedChAImist"] == [
+        authored["selection_ref"]
+    ]
+    verify_native_readback(tmp_path, workspace, authored, environment=os.environ)
 
 
-def native_host(tmp_path, workspace, saved, environment):
+def native_host(tmp_path, workspace, saved, environment, *, profile="explorer-readonly"):
     interpreter = shutil.which(os.environ["MEDCHAIMIST_PYTHON"])
     assert interpreter, "MEDCHAIMIST_PYTHON must point to the MedChAImist interpreter"
     server = shutil.which("cscopilot-mcp", path=str(Path(sys.executable).parent))
     assert server, "Install the ChemSpace wheel or editable package in the test interpreter"
-    host_config = config(workspace, saved["session_id"], saved["run_id"], server)
+    host_config = config(
+        workspace, saved["session_id"], saved["run_id"], server, "--profile", profile
+    )
     host_env = {
         **environment,
         "MCP_SERVERS_JSON": json.dumps(host_config),

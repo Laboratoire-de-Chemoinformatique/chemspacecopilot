@@ -10,7 +10,7 @@ single-agent ablation baseline are registered outside the production team.
 
 ## How it works
 
-Claude Code and Codex can create and inspect selections through their plugins. Explorer can call the installed MedChAImist CLI and attach calculated molecular properties to a saved region. The standalone CPU command opens the same selection and exports SDF and CSV for other tools. See the [Explorer client compatibility guide](testing/explorer-clients.md).
+Claude Code, Codex and MedChAImist call ChemSpace through MCP. Each client can use a saved selection to retrieve the same structures and original assays. ChatGPT and Claude web use a remote HTTPS connection. [Explorer setup](getting-started/explorer.md) · [Client compatibility and access](testing/explorer-clients.md)
 
 ```text
 Chainlit / CLI ──► Agno coordinator ──► specialist agents ──┐
