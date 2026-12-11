@@ -1,8 +1,20 @@
 """Include the same local Explorer implementation in the wheel and its rebuildable sdist."""
 
+import tomllib
 from pathlib import Path
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
+
+
+def _include_client_templates(repo, target, includes):
+    # Both distributions ship the same public files, in separate installation locations.
+    with (repo / "pyproject.toml").open("rb") as metadata:
+        targets = tomllib.load(metadata)["tool"]["hatch"]["build"]["targets"]
+    public_root = "share/chemspace-copilot/client-setup/"
+    for source, destination in targets["wheel"]["shared-data"].items():
+        if destination.startswith(public_root):
+            relative = destination.removeprefix(public_root)
+            includes[str(repo / source)] = (target / relative).as_posix()
 
 
 class CustomBuildHook(BuildHookInterface):
@@ -16,6 +28,7 @@ class CustomBuildHook(BuildHookInterface):
         source = repo / "src/cs_copilot"
         target = Path("src") / runtime if self.target_name == "sdist" else runtime
         includes = build_data["force_include"]
+        _include_client_templates(repo, target.parent / "client-setup", includes)
         patterns = (
             "commands.py",
             "examples/*.py",
