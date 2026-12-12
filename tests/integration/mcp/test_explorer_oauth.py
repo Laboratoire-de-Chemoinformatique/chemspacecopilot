@@ -1,6 +1,8 @@
 """Interoperate with the MCP SDK OAuth client/issuer over two loopback TLS origins."""
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -86,6 +88,30 @@ def test_oauth_discovery_pkce_introspection_and_readonly_run(tmp_path, saved):
                 )
                 assert not response.isError
                 source = response.structuredContent["data"]
+                pictures = await client.call_tool(
+                    "explorer_get_selection",
+                    {"selection_ref": saved["selection_ref"], "include_depictions": True},
+                )
+                assert not pictures.isError
+                visible = pictures.structuredContent["data"]
+                assert visible["membership_sha256"] == source["membership_sha256"]
+                assert visible["observations"] == source["observations"]
+                [text, *images] = pictures.content
+                assert text.type == "text" and len(images) == 2
+                for row, rec, image in zip(
+                    source["compounds"], visible["depictions"]["records"], images, strict=True
+                ):
+                    assert image.type == "image" and image.mimeType == "image/png"
+                    png = base64.b64decode(image.data, validate=True)
+                    assert (
+                        png.startswith(b"\x89PNG\r\n\x1a\n")
+                        and hashlib.sha256(png).hexdigest() == rec["sha256"]
+                    )
+                    assert (
+                        hashlib.sha256(row["smiles"].encode()).hexdigest()
+                        == rec["source_smiles_sha256"]
+                    )
+                    assert image.data not in text.text and "data" not in rec
                 for key in ("selection_ref", "run_id", "session_id", "membership_sha256"):
                     assert source[key] == saved[key]
                 response = await client.call_tool(

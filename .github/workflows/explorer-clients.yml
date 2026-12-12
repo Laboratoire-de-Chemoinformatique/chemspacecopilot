@@ -23,6 +23,7 @@ on:
       - 'tests/integration/mcp/oauth_test_provider.py'
       - 'tests/integration/mcp/test_explorer_oauth.py'
       - 'tests/integration/mcp/test_explorer_app.py'
+      - 'tests/integration/mcp/test_explorer_depiction_replay.py'
       - 'tests/integration/mcp/explorer_app_host.html'
       - 'tests/integration/mcp/test_agno_explorer.py'
       - 'tests/integration/mcp/test_langgraph_explorer.py'
@@ -100,7 +101,7 @@ jobs:
           "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q "$GITHUB_WORKSPACE/tests/integration/test_installed_client_setup.py"
           "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q -m live -k readonly "$GITHUB_WORKSPACE/tests/integration/mcp/test_streamable_http_smoke.py"
           "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q -m live "$GITHUB_WORKSPACE/tests/integration/mcp/test_explorer_oauth.py"
-      - name: Verify the installed Explorer map and region inspector in Chromium
+      - name: Verify the installed Explorer map, structure drawings and image replay
         working-directory: ${{ runner.temp }}
         env:
           CHEMSPACE_TEST_MCP_SERVER: ${{ runner.temp }}/explorer-venv/bin/chemspace-explorer-mcp
@@ -108,4 +109,6 @@ jobs:
           python_bin="$GITHUB_WORKSPACE/.venv/bin/python"
           uv pip install --python "$python_bin" playwright==1.65.3
           "$python_bin" -m playwright install --with-deps chromium
-          "$python_bin" -m pytest -q -m live "$GITHUB_WORKSPACE/tests/integration/mcp/test_explorer_app.py"
+          "$python_bin" -m pytest -q -m live \
+            "$GITHUB_WORKSPACE/tests/integration/mcp/test_explorer_app.py" \
+            "$GITHUB_WORKSPACE/tests/integration/mcp/test_explorer_depiction_replay.py"

@@ -60,7 +60,16 @@ def smoke(command: str, full_cli: str | None = None):
         restored = root / "restored-workspace"
         shutil.copytree(backup, restored)
         env["CHEMSPACE_WORKSPACE"] = str(restored)
-        resumed = run("get", "--selection", ref, "--html", "selection.html", cwd=second)
+        resumed = run(
+            "get",
+            "--selection",
+            ref,
+            "--html",
+            "selection.html",
+            "--structures-dir",
+            "drawings",
+            cwd=second,
+        )
         assert resumed["run_id"] == saved["run_id"] and resumed["selection_ref"] == ref
         assert resumed["dataset_ref"] == dataset["dataset_ref"]
         assert resumed["map_ref"] == mapped["map_ref"]
@@ -68,6 +77,14 @@ def smoke(command: str, full_cli: str | None = None):
         bound = resumed["measurement_evidence"]["r02"]
         assert (bound["normalized_value"], bound["normalized_relation"]) == (8.0, ">")
         assert "r02" in (second / "selection.html").read_text(encoding="utf-8")
+        pictures = resumed["depictions"]["records"]
+        assert [(r["compound_id"], r["batch_id"]) for r in pictures] == [("A", "A1"), ("B", "B1")]
+        assert pictures[0]["sha256"] != pictures[1]["sha256"]
+        for record in pictures:
+            png = (second / "drawings" / record["filename"]).read_bytes()
+            assert hashlib.sha256(png).hexdigest() == record["sha256"]
+        contact_sheet = (second / "drawings" / "index.html").read_text(encoding="utf-8")
+        assert contact_sheet.count("data:image/png;base64,") == 2 and "&lt; 10 nM" in contact_sheet
         reopened_region = run(
             "get", "--selection", rectangle["selection_ref"], "--html", "region.html", cwd=second
         )
