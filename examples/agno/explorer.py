@@ -37,14 +37,20 @@ async def explore(
     selection_ref: str | None = None,
     compare_with: str | None = None,
     compare_handoffs: tuple[str, str] | None = None,
+    continue_handoff: str | None = None,
+    compounds: list[str] | None = None,
     lab_example: bool = False,
     region: list[str] | None = None,
     structures_dir: Path | None = None,
 ) -> dict:
-    if compare_handoffs is not None and (
+    if (continue_handoff is None) != (compounds is None) or compounds == []:
+        raise ValueError("Continuing a handoff requires at least one compound ID")
+    if compare_handoffs is not None and continue_handoff is not None:
+        raise ValueError("Choose one handoff operation")
+    if (compare_handoffs is not None or continue_handoff is not None) and (
         run_id or selection_ref or compare_with or region or structures_dir or lab_example
     ):
-        raise ValueError("A handoff comparison uses only the two shared selections")
+        raise ValueError("Open shared selections in a fresh recipient session")
     if (run_id is None) != (selection_ref is None):
         raise ValueError("Resume requires both a run ID and a selection reference")
     if lab_example and run_id:
@@ -70,7 +76,7 @@ async def explore(
     ]
     if run_id:
         args.extend(["--run-id", run_id])
-    if compare_handoffs is not None:
+    if compare_handoffs is not None or continue_handoff is not None:
         args.append("--local-handoffs")
     storage = workspace
     if run_id:
@@ -125,6 +131,24 @@ async def explore(
             return await call(
                 "explorer_compare_handoffs", left_handoff_ref=left, right_handoff_ref=right
             )
+        if continue_handoff is not None:
+            child = await call(
+                "explorer_export_handoff", handoff_ref=continue_handoff, continue_analysis=True
+            )
+            mapped = await call("explorer_open_map", dataset_ref=child["dataset_ref"])
+            selected = await call(
+                "explorer_save_selection", map_ref=mapped["map_ref"], compounds=compounds
+            )
+            exported = await call(
+                "explorer_export_selection", selection_ref=selected["selection_ref"]
+            )
+            return {
+                "dataset_ref": child["dataset_ref"],
+                "continuation_ref": child["continuation_ref"],
+                "snapshot_sha256": child["snapshot_sha256"],
+                "selection": selected,
+                "export": exported,
+            }
         if compare_with is not None:
             return await call(
                 "explorer_compare_selections", left_ref=selection_ref, right_ref=compare_with
@@ -177,21 +201,41 @@ def main() -> None:
     parser.add_argument(
         "--compare-with", help="Compare with a second saved selection on the same map"
     )
-    parser.add_argument(
+    shared = parser.add_mutually_exclusive_group()
+    shared.add_argument(
         "--compare-handoffs",
         action="store_true",
         help="Compare two local handoff links in a fresh read-only session. Enter them at the prompts or supply one per line on standard input.",
     )
+    shared.add_argument(
+        "--continue-handoff",
+        action="store_true",
+        help="Open an export-enabled handoff in a fresh session, then map and export the requested compounds.",
+    )
+    parser.add_argument(
+        "--compound", action="append", help="Source compound ID to retain (repeatable)"
+    )
     args = parser.parse_args()
     handoffs = None
-    if args.compare_handoffs:
+    continuation = None
+    if args.continue_handoff != bool(args.compound):
+        parser.error("Use --continue-handoff with one or more --compound options")
+    if args.compare_handoffs or args.continue_handoff:
+        labels = (
+            ("Left handoff link", "Right handoff link")
+            if args.compare_handoffs
+            else ("Export-enabled handoff link",)
+        )
         if sys.stdin.isatty():
-            handoffs = (getpass("Left handoff link: "), getpass("Right handoff link: "))
+            lines = [getpass(label + ": ") for label in labels]
         else:
             lines = sys.stdin.read().splitlines()
-            if len(lines) != 2 or not all(lines):
-                parser.error("Supply two local handoff links, one per line on standard input")
+        if len(lines) != len(labels) or not all(lines):
+            parser.error(f"Supply {len(labels)} local handoff link(s), one per line")
+        if args.compare_handoffs:
             handoffs = (lines[0], lines[1])
+        else:
+            continuation = lines[0]
     result = asyncio.run(
         explore(
             args.workspace,
@@ -200,6 +244,8 @@ def main() -> None:
             selection_ref=args.selection_ref,
             compare_with=args.compare_with,
             compare_handoffs=handoffs,
+            continue_handoff=continuation,
+            compounds=args.compound,
             lab_example=args.lab_example,
             region=args.region,
             structures_dir=args.structures_dir,

@@ -89,6 +89,12 @@ def test_oauth_discovery_pkce_introspection_and_readonly_run(tmp_path, saved):
                         {"left_handoff_ref": "example-left", "right_handoff_ref": "example-right"},
                     )
                 ).isError
+                assert (
+                    await client.call_tool(
+                        "explorer_export_handoff",
+                        {"handoff_ref": "example-link", "continue_analysis": True},
+                    )
+                ).isError
                 response = await client.call_tool(
                     "explorer_get_selection", {"selection_ref": saved["selection_ref"]}
                 )

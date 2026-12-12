@@ -15,6 +15,68 @@ from cs_copilot.storage import S3
 from cs_copilot.workflows import RunContext
 
 
+def test_agno_continues_a_completed_selection_in_a_new_session(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("AGNO_TELEMETRY", "false")
+    with S3.scoped_session_prefix("sessions/publisher"):
+        producer = RunContext.create("mcp-session", session_id="publisher")
+        dataset = import_dataset(producer, *_reference_inputs())
+        mapped = open_map(producer, dataset["dataset_ref"])
+        parent = save_selection(producer, mapped["map_ref"], nodes=["N7"])
+        inspect = share_selection(producer, parent["selection_ref"])["handoff_ref"]
+        share = share_selection(producer, parent["selection_ref"], include_exports=True)
+        producer.complete()
+    owner = workspace / "sessions" / "publisher"
+
+    def owner_files():
+        return {
+            p: hashlib.sha256(p.read_bytes()).hexdigest() for p in owner.rglob("*") if p.is_file()
+        }
+
+    before = owner_files()
+    script = Path(__file__).resolve().parents[3] / "examples/agno/explorer.py"
+    command = [
+        sys.executable,
+        str(script),
+        "--workspace",
+        str(workspace),
+        "--continue-handoff",
+        "--compound",
+        "A",
+    ]
+    for session, link in (("viewer", inspect), ("analyst", share["handoff_ref"])):
+        process = subprocess.run(
+            [*command, "--session-id", session],
+            input=link + "\n",
+            cwd=tmp_path,
+            text=True,
+            capture_output=True,
+            timeout=90,
+        )
+        assert link not in process.stdout + process.stderr
+        if session == "viewer":
+            assert process.returncode != 0
+            assert "export" in process.stderr.lower()
+        else:
+            assert process.returncode == 0, process.stderr
+            result = json.loads(process.stdout)
+    assert before == owner_files()
+    child = result["selection"]
+    assert child["session_id"] == "analyst"
+    assert child["dataset_ref"] == result["dataset_ref"] != dataset["dataset_ref"]
+    assert child["map_ref"] != mapped["map_ref"]
+    assert [(row["compound_id"], row["batch_id"], row["smiles"]) for row in child["compounds"]] == [
+        ("A", "A1", parent["compounds"][0]["smiles"])
+    ]
+    assert [
+        (r["observation_id"], r["relation"], r["value"], r["unit"]) for r in child["observations"]
+    ] == [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM")]
+    assert result["export"]["counts"] == child["counts"]
+    assert result["continuation_ref"] and len(result["snapshot_sha256"]) == 64
+
+
 def test_agno_compares_two_shared_selections_from_a_fresh_session(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))

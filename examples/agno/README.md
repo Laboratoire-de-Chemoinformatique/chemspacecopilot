@@ -50,6 +50,21 @@ one per line. Agno returns the compound, batch and observation IDs shared by the
 the IDs unique to each side, and counts for the map nodes occupied by those selections.
 For N7 (A and B) compared with B and C, the shared evidence is compound B, batch B1 and observation r03.
 
+To continue an analysis after the original run closes, ask the originating client
+to share the selection with exports enabled. Run Agno in the same local workspace
+and paste the link at the hidden prompt (or pass it on standard input).
+
+```sh
+python examples/agno/explorer.py --workspace ./lab --session-id follow-up --continue-handoff --compound A
+```
+
+Agno opens a child dataset containing the shared records, computes its own map,
+saves compound A, and exports its SDF and assay CSV. The response includes the
+child selection and export references, a reference to its source evidence and
+the snapshot checksum. For the example N7 selection, A is batch A1 with two
+observations, `r01 = 10 nM` and `r02 < 10 nM`. Use compound IDs when following a
+structure onto a new map. Node IDs describe positions on one specific map.
+
 To try lab-specific CSV headers through Agno, run the synthetic example below. It calls `explorer_preview_import` with the [explicit column mapping](../lab-import/columns.json), passes the returned checksum to `explorer_import_dataset`, and saves both original sample IDs. This automated example uses a known mapping. In a live agent, present the field assignments, measurement samples and exclusions to the chemist before using the preview checksum to import.
 
 ```sh

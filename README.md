@@ -88,6 +88,8 @@ With the example map open, ask **“Compare node N7 with compounds B and C. Show
 
 You can take that comparison into a fresh client. Ask Claude Code to save N7 as the first selection and compounds B and C as the second, then to share a local link for each. Give both links to Codex or MedChAImist and ask **“Which compounds, batches and observations do these selections have in common?”** On the bundled map the answer is B, batch B1 and observation r03. The comparison shows the nodes occupied by the two selections. Agno can consume the same links through its native MCP tools. [Agno example](examples/agno/README.md)
 
+To continue a completed analysis, give a fresh local client an export-enabled selection link and ask **“Open these records as a new dataset, select compound A, and export its original assay rows.”** From the bundled N7 selection, the follow-up returns batch A1 with both the exact 10 nM measurement and the observation below 10 nM. The receiving run owns its map, selection and exports. A saved provenance record identifies the original selection and its checksum.
+
 ### MedChAImist, ChatGPT and Claude
 
 MedChAImist can call ChemSpace from its existing **Settings → MCP servers** connection. Its chemist agent can inspect a region, save a selection and retrieve the original records. Local clients launch the ChemSpace MCP server with the operating-system user's permissions. Explorer operations need no ChemSpace API key or model-provider key. [Connect MedChAImist to ChemSpace](examples/medchaimist/README.md)
