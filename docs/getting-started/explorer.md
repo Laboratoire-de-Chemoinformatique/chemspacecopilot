@@ -8,16 +8,16 @@ On Linux with Python 3.12, open a terminal at the repository root and run
 python3.12 -m venv .venv-explorer
 . .venv-explorer/bin/activate
 python -m pip install ./packaging/explorer
-chemspace-explorer
+chemspace-explorer demo --html gtm.html
 ```
 
-This opens the bundled map. Run `chemspace-explorer doctor` for installation diagnostics or `chemspace-explorer import --reference` to start saving work. An administrator can build the redistributable wheel with `uv build packaging/explorer --out-dir dist/explorer`. The base wheel has six direct dependencies. The optional MCP install makes the same maps and saved selections available to your local clients.
+Open `gtm.html` in a browser. The command writes the map locally and leaves the browser closed. Run `chemspace-explorer doctor` for installation diagnostics or `chemspace-explorer import --reference` to start saving work. An administrator can build the redistributable wheel with `uv build packaging/explorer --out-dir dist/explorer`. The base wheel has six direct dependencies. The optional MCP install makes the same maps and saved selections available to your local clients.
 
 The examples below use the full application's `cscopilot explorer` command. For the standalone install use `chemspace-explorer` in its place. For example, `chemspace-explorer save --map "$map_ref" --node N7 --name "Stereo pair"` saves the same selection as the full application.
 
-### Measured CPU installation on Linux
+### Earlier Linux benchmark for the small N7 fixture
 
-In one automated run, the first map was visible **66.5 seconds** after starting virtual-environment creation. The test ran outside the checkout on Debian 13 x86-64 with a four-core CPU quota, 16 GiB of memory, Python 3.12.14 and pip 25.0.1. It used a fresh home, workspace, virtual environment and pip cache.
+This historical test used the illustrative fixture, now requested with `demo --node N7 --html demo.html`. It does not time the larger GTM. In that run the first map was visible **66.5 seconds** after starting virtual-environment creation. The test ran outside the checkout on Debian 13 x86-64 with a four-core CPU quota, 16 GiB of memory, Python 3.12.14 and pip 25.0.1. It used a fresh home, workspace, virtual environment and pip cache.
 
 | Phase | Wall time |
 |---|---:|
@@ -33,7 +33,7 @@ The 123,168-byte candidate wheel came from source revision `c837739` (wheel SHA-
 With uv installed, open a terminal in the directory containing the CPU wheel. These two commands install a persistent Python 3.12 tool and register it with your local clients. Use either client name or both.
 
 ```sh
-uv tool install --python 3.12 './cs_copilot_explorer-0.4.1rc9-py3-none-any.whl[mcp]'
+uv tool install --python 3.12 './cs_copilot_explorer-0.4.1rc10-py3-none-any.whl[mcp]'
 "$(uv tool dir --bin)/chemspace-explorer" setup codex claude
 ```
 
@@ -46,7 +46,7 @@ python -m pip install './packaging/explorer[mcp]'
 chemspace-explorer setup codex claude
 ```
 
-To use the same wheel with pip, replace the source package path with `'./cs_copilot_explorer-0.4.1rc9-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
+To use the same wheel with pip, replace the source package path with `'./cs_copilot_explorer-0.4.1rc10-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
 
 MedChAImist can use the same local `chemspace-explorer-mcp` executable in its existing MCP server settings. The CPU server supports the `explorer` and `explorer-readonly` profiles. Full ChemSpace also supports the broader Agno and scientific workflows. [Client compatibility](../testing/explorer-clients.md)
 
@@ -100,14 +100,42 @@ docker run --rm --network none -v chemspace-explorer-work:/work --entrypoint cat
 
 To import local files, also mount their directory with `--mount "type=bind,src=$PWD,dst=/inputs,readonly"` and use paths such as `/inputs/registry.csv`. The image runs as user `explorer` (UID 10001). To use an organizational HTTPS proxy, pass `--secret id=pip_ca,src=/path/to/combined-ca-bundle.pem` to the build. Docker mounts the CA bundle only while pip downloads packages.
 
-## Preview the example
+## Compare ChEMBL and NCI on one GTM
+
+The offline HTML demo uses one 25 × 25 ChemographyKit GTM trained only on 1,024 NCI structures. We projected 897 EGFR compounds from ChEMBL 37 onto those same nodes. No ChEMBL record entered training. Open the combined view or either library by itself.
+
+```sh
+chemspace-explorer demo --html comparison.html --workspace ./lab --json
+chemspace-explorer demo --library chembl --html chembl.html
+chemspace-explorer demo --library nci --html nci.html
+```
+
+In the combined view, pink rings show ChEMBL counts on NCI density. At N6 there are 23 ChEMBL compounds, eight NCI structures and 24 IC₅₀ observations. Drag over the map to select a region. The library tabs keep the same region. They use a common color scale for summed posterior probabilities per 1,000 library records. The node with the highest posterior probability determines membership. Sixty-six nodes have members from both samples. A shared node alone establishes neither similarity nor biological activity.
+
+Click **IC₅₀** to choose a single human EGFR binding assay. Each node shows median pIC₅₀ from exact values in that assay. The data retain all 978 records from 79 assays, including 280 lower bounds. Bounds remain in the inspector and CSV. The NCI sample has no assay records. The CSV repeats a structure for each matching observation and leaves measurement fields blank for NCI.
+
+The browser works offline. Its selection is temporary. To save a region to the run, use the `map_ref` and `session_id` printed by the first command with the same workspace.
+
+```sh
+chemspace-explorer save --workspace ./lab --session-id SESSION --map MAP_REF --node N6 --name "Shared node"
+```
+
+From Claude Code, Codex or MedChAImist, ask the connected Explorer server to import `gtm-v1`, open its map and inspect N6. For separate datasets, choose `gtm-chembl-v1` or `gtm-nci-v1`. The server verifies the snapshot and stored projection before using the bundled fit. The model ID is a fingerprint of the fitted state. Opening the example does not load a serialized model. For new data follow [Project a dataset against an existing GTM](fitted-explorer.md). Ordinary imports without a projection use the descriptor grid.
+
+### Source and reproducibility
+
+[ChEMBL 37 from EMBL-EBI](https://www.ebi.ac.uk/chembl/) and the adapted ChEMBL data are licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). The sample uses two activity pages for CHEMBL203 and filters to qualified single-protein IC₅₀ records. The NCI structures are from RDKit’s `NCI/first_5K.smi`. See the [filter details, attribution and batch conventions](../../src/cs_copilot/examples/gtm_v1/NOTICE.md). The samples are illustrative subsets of both databases.
+
+With the full application environment, run `python scripts/build_gtm_example.py /tmp/gtm-refit` from the checkout to refit from the frozen CSVs. Pass `--activity-pages FIRST.json SECOND.json` to reconstruct them from archived ChEMBL 37 responses and RDKit instead. `fit.json` records the query, offsets, parameters and hashes. The model hash covers the ordered latent coordinates, fitted means and precision as little-endian doubles. The generator checks the batched assignments and densities against a second full-matrix projection. Numeric fingerprints may vary across BLAS, PyTorch and CPU versions.
+
+## Preview the illustrative assay fixture
 
 Use `cscopilot demo --node N7` to preview the bundled chemical-space map. To save a selection and take its original records into another tool, use the Explorer commands below. They work offline with the local storage backend and require no model credentials.
 
-## Save the demo as HTML
+## Save a synthetic N7 selection as HTML
 
 ```sh
-chemspace-explorer demo --html selection.html --workspace ./lab
+chemspace-explorer demo --node N7 --html selection.html --workspace ./lab
 ```
 
 Open the printed HTML path in a browser to inspect node N7, its two compounds and three observations. Choose `--node N3` to save a different region, or add `--json` for the references, population counts and original rows. The full application accepts the same options with `cscopilot demo`.

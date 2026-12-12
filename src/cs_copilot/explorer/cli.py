@@ -452,8 +452,9 @@ def execute(args, *, distribution="cs-copilot") -> dict:
 
         if os.path.lexists(args.html.expanduser()):
             raise FileExistsError(f"Output already exists: {args.html}")
-        node = args.node if args.node is not None else "N7"
-        inspect_reference(node)
+        node = args.node
+        if node is not None:
+            inspect_reference(node)
     with _workspace_scope(root, local=demo or downloading):
         if args.command == "doctor":
             return _doctor(root, distribution)
@@ -491,6 +492,17 @@ def execute(args, *, distribution="cs-copilot") -> dict:
                 else RunContext.create("mcp-session", session_id=session)
             )
             if demo:
+                if node is None:
+                    from cs_copilot.examples.gtm import gtm_inputs
+
+                    dataset = service.import_dataset(run, *gtm_inputs(args.library or "both"))
+                    mapped = service.open_map(run, dataset["dataset_ref"])
+                    if mapped["method"]["name"] != "fitted-gtm/v1":
+                        raise ValueError("The GTM example requires the packaged fitted projection")
+                    mapped.update(
+                        workspace=str(root), storage_backend="local", counts=dataset["counts"]
+                    )
+                    return _with_downloads(run, mapped, {"view_ref": args.html})
                 from rdkit import rdBase
 
                 # The fixture includes one invalid structure. Its reason is reported below.

@@ -11,6 +11,7 @@ from .artifacts import ExplorerStore
 from .service import _document, _json, _load_dataset
 
 KIND = "explorer_gtm_projection"
+EXAMPLE_KIND = "explorer_gtm_example"
 PRODUCER = "gtm_project_explorer_dataset"
 MAX_GRID_SIDE = 128
 MAX_PROJECTION_BYTES = 64 * 1024 * 1024
@@ -187,11 +188,19 @@ def publish_projection(run: RunContext, dataset_ref: str, model_ref: str, doc: d
 
 
 def read_projection(run: RunContext, ref: str, dataset_ref: str, dataset: dict) -> dict:
-    """Verify a native projection's ledger, model bytes and immutable parent references."""
+    """Accept only the exact packaged example or a verified native model and projection."""
+    store = ExplorerStore(run)
+    info = store.describe(ref)
+    if info["kind"] == EXAMPLE_KIND:
+        from cs_copilot.examples.gtm import example_projection
+
+        expected = example_projection(dataset, dataset_ref)
+        if info["parents"] != [dataset_ref] or store.read(ref) != _json(expected):
+            raise ValueError("Stored GTM example differs from the packaged projection")
+        return expected
     record = _automatic_record(run, ref, KIND, PRODUCER)
     if record.size_bytes > MAX_PROJECTION_BYTES:
         raise ValueError("A fitted projection must be at most 64 MiB")
-    store = ExplorerStore(run)
     doc = _document(store, ref, KIND)
     parents = record.provenance.get("parents", [])
     if len(parents) != 2 or parents != [dataset_ref, doc.get("model_ref")]:

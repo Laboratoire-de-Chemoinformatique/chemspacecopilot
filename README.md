@@ -67,6 +67,17 @@ External client ──► MCP profiles and adapters ─────────�
 
 ## Quick Start
 
+### Project ChEMBL onto an NCI reference GTM
+
+From a Python 3.12 environment at the repository root, run
+
+```sh
+python -m pip install ./packaging/explorer
+chemspace-explorer demo --html gtm.html
+```
+
+Open `gtm.html` locally. The GTM was fitted on 1,024 NCI structures. Pink rings mark 897 human EGFR compounds from ChEMBL 37 projected onto that frozen model. Drag a rectangle, switch between libraries and inspect the structures and qualified measurements. The HTML works offline without model credentials. [Dataset, fit and commands](docs/getting-started/explorer.md#compare-chembl-and-nci-on-one-gtm)
+
 ### Claude Code and Codex plugins
 
 For Explorer, install the CPU package with its MCP extra in a Python 3.12 environment. From a source checkout, run:
@@ -78,13 +89,13 @@ chemspace-explorer setup codex claude
 
 Choose one or both client names. From an existing full ChemSpace installation, use `cscopilot setup codex claude`. Both packages register the client's local plugin.
 
-Start Codex or Claude Code normally with your subscription. Ask “Use ChemSpace to draw both stereoisomers in N7 of the example map and show their original assay measurements.” The plugin starts a local ChemSpace server. Image-capable clients receive PNG drawings with the original compound and batch IDs. [Install and use the plugins](plugins/chemspace-copilot/README.md)
+Start Codex or Claude Code normally with your subscription. Ask “Use ChemSpace to import gtm-v1, open the NCI reference GTM and show me the ChEMBL and NCI compounds at N6.” The plugin starts a local ChemSpace server. Image-capable clients receive PNG drawings with the original compound and batch IDs. [Install and use the plugins](plugins/chemspace-copilot/README.md)
 
 For your own registry and assay CSVs, preview the exact column mapping, sample records and exclusions before importing. After review, import with the preview checksum to confirm the files and mapping still match. You can do both in one writable Explorer chat or with the CLI. [Preview and import your records](docs/getting-started/explorer.md#import-your-records)
 
 To share a saved region, ask the first client for a local handoff link. By default the link lets a second chat inspect the selected structures and measurements. If you also want the files, ask the first client to **include exports of the selected structures and original assay rows**. Paste that link into a fresh writable Codex or Claude Code chat and ask it to export the SDF and CSV. ChemSpace records the files and their manifest in the receiving run. Both clients use the same OS account and private local workspace. [Try the two-chat example](plugins/chemspace-copilot/README.md#open-a-saved-selection-in-another-client)
 
-With the example map open, ask **“Compare node N7 with compounds B and C. Show which compounds and assay observations are shared.”** Explorer can show both selections on one scale inside a compatible MCP App or save the comparison as a PNG from the CLI. [Compare two saved selections](docs/getting-started/explorer.md#compare-two-saved-selections)
+For a separate synthetic assay check, open the illustrative `explorer-v1` fixture and ask **“Compare node N7 with compounds B and C. Show which compounds and assay observations are shared.”** Explorer can show both selections on one scale inside a compatible MCP App or save the comparison as a PNG from the CLI. [Compare two saved selections](docs/getting-started/explorer.md#compare-two-saved-selections)
 
 You can take that comparison into a fresh client. Ask Claude Code to save N7 as the first selection and compounds B and C as the second, then to share a local link for each. Give both links to Codex or MedChAImist and ask **“Which compounds, batches and observations do these selections have in common?”** On the bundled map the answer is B, batch B1 and observation r03. The comparison shows the nodes occupied by the two selections. Agno can consume the same links through its native MCP tools. [Agno example](examples/agno/README.md)
 
@@ -99,7 +110,7 @@ For hosted ChatGPT or Claude, a lab can expose one saved Explorer run over HTTPS
 For the full file import, map, save and export workflow, see the
 [Explorer CLI guide](docs/getting-started/explorer.md).
 
-### Explore a reference map
+### Check the small illustrative assay fixture
 
 From a checkout with `uv`, open the bundled example and inspect its stereoisomer pair.
 
@@ -111,7 +122,7 @@ uv run --frozen cscopilot demo --node N7 --json
 
 Each cell displays its count of original compounds. N7 contains two stereoisomers
 and three synthetic assay observations, including both `= 10 nM` and `< 10 nM`.
-The demo uses an illustrative frozen grid and runs offline after installation.
+This terminal fixture uses an illustrative frozen grid and runs offline after installation.
 It needs no model key or database. JSON output includes the selected source rows
 and the reasons for exclusions. Launch `cscopilot` on its own for the Agno chat.
 

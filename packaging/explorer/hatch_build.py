@@ -37,6 +37,8 @@ class CustomBuildHook(BuildHookInterface):
             "agents/instructions.py",
             "examples/*.py",
             "examples/explorer_v1/*",
+            "examples/gtm_v1/*",
+            "explorer/gtm.html",
             "explorer/*.py",
             "storage/*.py",
             "workflows/*.py",

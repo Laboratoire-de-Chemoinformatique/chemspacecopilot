@@ -6,9 +6,11 @@ Install Codex CLI, Claude Code, or both, and sign in to the client with your usu
 
 ```sh
 python3.12 -m venv ~/.venvs/chemspace-explorer
-~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc9-py3-none-any.whl[mcp]'
+~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc10-py3-none-any.whl[mcp]'
 ~/.venvs/chemspace-explorer/bin/chemspace-explorer setup codex claude
 ```
+
+Ask your client to “Import gtm-v1, open the NCI reference GTM and inspect the ChEMBL and NCI compounds at N6.” Use `chemspace-explorer demo --html gtm.html` to browse the full interactive overlay locally.
 
 For one client, give only its name. If working from a checkout, use `'./packaging/explorer[mcp]'` in the install command. If you also use the full Agno team or other scientific workflow profiles, keep your full installation and run `cscopilot setup codex claude` there. From a full source checkout, its one-command equivalent is `uv run --frozen --extra mcp cscopilot setup codex claude`.
 

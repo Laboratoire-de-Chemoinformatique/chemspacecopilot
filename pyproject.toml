@@ -1,6 +1,6 @@
 [project]
 name = "cs_copilot"
-version = "0.4.1rc9"
+version = "0.4.1rc10"
 description = "LLM-powered agent system for GTM-based chemical space analysis"
 authors = [
     {name = "Alexey Orlov",email = "data2scale@gmail.com"},

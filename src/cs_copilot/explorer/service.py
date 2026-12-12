@@ -328,17 +328,27 @@ def _node_counts(grid, points):
 
 def open_map(run: RunContext, dataset_ref: str, projection_ref: str | None = None) -> dict:
     """Open a verified native GTM projection, the bundled example, or a fixed descriptor grid."""
+    from cs_copilot.examples.gtm import example_projection, example_snapshots, fit_info
+
     from .figure import map_png
+    from .projection import EXAMPLE_KIND, map_geometry, read_projection
 
     store = ExplorerStore(run)
     parents = (dataset_ref,)
     evidence = {}
     dataset, _ = _load_dataset(store, dataset_ref, verify_sources=projection_ref is not None)
+    example = projection_ref is None and dataset["snapshot_sha256"] in example_snapshots()
+    if example:
+        dataset, _ = _load_dataset(store, dataset_ref, verify_sources=True)
+        projection_ref = store.put(
+            EXAMPLE_KIND,
+            _json(example_projection(dataset, dataset_ref)),
+            mime_type="application/json",
+            parents=parents,
+        )
     if projection_ref is None:
         grid, method, points = _make_projection(dataset)
     else:
-        from .projection import map_geometry, read_projection
-
         projection = read_projection(run, projection_ref, dataset_ref, dataset)
         grid, method, points, evidence = map_geometry(projection, projection_ref)
         parents += (projection_ref,)
@@ -366,9 +376,17 @@ def open_map(run: RunContext, dataset_ref: str, projection_ref: str | None = Non
         "excluded_records": len(evidence.get("projection_exclusions", dataset["exclusions"])),
         "derived_observations": dataset.get("derived_observations", {}),
     }
+    if projection_ref is not None and store.describe(projection_ref)["kind"] == EXAMPLE_KIND:
+        from .gtm_view import render_gtm_example
+
+        view = render_gtm_example(
+            view_context, dataset["compounds"], dataset["observations"], fit_info()
+        )
+    else:
+        view = render_view(view_context, dataset["compounds"], dataset["observations"])
     header["view_ref"] = store.put(
         "explorer_view",
-        render_view(view_context, dataset["compounds"], dataset["observations"]),
+        view,
         mime_type="text/html",
         parents=(*parents, figure),
     )

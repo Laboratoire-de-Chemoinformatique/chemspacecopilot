@@ -56,14 +56,24 @@ def main(
     commands = parser.add_subparsers(dest="command")
     add_commands(commands)
     add_command(commands)
-    demo = commands.add_parser("demo", help="Explore the offline reference map.")
+    demo = commands.add_parser(
+        "demo", help="Open the fitted GTM with --html, or inspect assay records in the terminal."
+    )
     demo.set_defaults(action="demo")
-    demo.add_argument("--node", help="Inspect a grid node such as N7.")
+    examples = demo.add_mutually_exclusive_group()
+    examples.add_argument(
+        "--library",
+        choices=["chembl", "nci", "both"],
+        help="Show one library or both on the shared GTM with --html.",
+    )
+    examples.add_argument(
+        "--node", help="Use the illustrative assay fixture and inspect a node such as N7."
+    )
     demo.add_argument(
         "--html",
         type=Path,
         metavar="FILE",
-        help="Save a durable selection and write its offline HTML to a new file (default node: N7).",
+        help="Write the offline ChEMBL and NCI GTM to a new file. With --node, save an assay fixture selection instead.",
     )
     demo.add_argument("--workspace", type=Path, help="Local workspace for the saved HTML demo.")
     demo.add_argument("--session-id", help="Owning session for the saved HTML demo.")
@@ -71,6 +81,8 @@ def main(
         "--json", action="store_true", help="Print the map and selected rows as JSON."
     )
     args = parser.parse_args(argv)
+    if args.command == "demo" and args.library and args.html is None:
+        demo.error("--library requires --html FILE")
     if args.command == "setup":
         try:
             setup_clients(args.clients, args.workspace, distribution=distribution)
@@ -87,7 +99,13 @@ def main(
             result = execute(args, distribution=distribution)
         except (OSError, ValueError, KeyError, RuntimeError) as error:
             parser.exit(1, f"{program}: {error}\n")
-        if args.command == "demo" and not args.json:
+        if args.command == "demo" and not args.json and args.node is None:
+            print(f"Fitted GTM · {result['counts']['source_compounds']:,} compounds")
+            print(f"HTML       {result['downloaded']['view_ref']}")
+            print(f"Workspace  {result['workspace']}")
+            print(f"Session    {result['session_id']}")
+            print(f"Map        {result['map_ref']}")
+        elif args.command == "demo" and not args.json:
             print(f"Saved illustrative reference selection {result['node']}")
             print(f"Compounds  {result['counts']['source_compounds']}")
             print(f"Assays     {result['counts']['assay_observations']} observations")

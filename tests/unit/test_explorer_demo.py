@@ -58,6 +58,8 @@ def test_html_demo_reopens_the_same_selection_and_view(tmp_path, monkeypatch, ca
     main(
         [
             "demo",
+            "--node",
+            "N7",
             "--html",
             str(target),
             "--workspace",

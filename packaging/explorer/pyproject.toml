@@ -1,6 +1,6 @@
 [project]
 name = "cs-copilot-explorer"
-version = "0.4.1rc9"
+version = "0.4.1rc10"
 description = "Local CPU-based chemical-space maps, saved selections and registry exports"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

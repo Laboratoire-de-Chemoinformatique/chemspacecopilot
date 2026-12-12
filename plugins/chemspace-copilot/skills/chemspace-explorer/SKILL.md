@@ -5,7 +5,15 @@ description: Open chemical-space maps, inspect the compounds and original assay 
 
 # ChemSpace Explorer
 
-Use the connected ChemSpace Copilot MCP server. In a resource-capable client,
+Use the connected ChemSpace Copilot MCP server. For an interactive map example,
+call `explorer_import_dataset` with `{"example": "gtm-v1"}` and pass its
+`dataset_ref` to `explorer_open_map`. This projects 897 ChEMBL EGFR compounds
+onto a GTM fitted on 1,024 NCI structures. Inspect or save node N6 for examples
+from both libraries. Keep the sources separate and preserve assay qualifiers.
+The map's `view_ref` identifies the offline HTML. For a single library, import
+`gtm-chembl-v1` or `gtm-nci-v1` on the same GTM.
+
+For the small synthetic N7 assay fixture in a resource-capable client,
 the bundled illustrative map is available at `cscopilot://examples/explorer-v1`.
 Read `cscopilot://examples/explorer-v1/nodes/N7` for the two-stereoisomer region.
 To save or share that region from a fresh chat, call `explorer_import_dataset`

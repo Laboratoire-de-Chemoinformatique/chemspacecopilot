@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>ChemSpace Explorer · NCI reference GTM</title>
+<style>
+*{box-sizing:border-box}
+:root{font:15px/1.4 system-ui,sans-serif;color:#152d3e;background:#eef3f5;--muted:#526a79;--line:#d7e2e6;--teal:#007667}
+body,h1,h2,h3,p,dl,dd{margin:0}
+button,input{font:inherit;color:inherit;border:1px solid var(--line);background:white;border-radius:7px;padding:8px 12px}
+button{cursor:pointer;font-size:13px;font-weight:600}
+button:hover{background:#eaf7f5}
+button:disabled{opacity:.48;cursor:default}
+:focus-visible{outline:3px solid #179fca;outline-offset:2px}
+header{background:#102739;color:white}
+.wrap{width:min(1160px,94%);margin:auto}
+.flex{display:flex;align-items:center;gap:10px}
+.between{justify-content:space-between}
+header .wrap{height:62px}
+.brand{font-size:19px;letter-spacing:-.6px}
+.brand span{font-weight:400;color:#cbdce5}
+header button{background:none;color:#d5e7ef;border-color:#4b6271}
+header button:hover{background:#254051}
+.offline{color:#b7d5d6;font-size:13px;margin-right:10px}
+.offline:before{content:'';display:inline-block;width:7px;height:7px;background:#69e1bd;border-radius:50%;margin-right:8px}
+.intro{padding:18px 0}
+h1{font-size:clamp(21px,2.2vw,28px);letter-spacing:-.8px;font-weight:650}
+h2{font-size:20px;letter-spacing:-.5px;font-weight:650}
+small,.hint{font-size:13px;color:var(--muted)}
+#search{width:235px;font-size:14px}
+#find{position:relative;gap:6px}
+#error{position:absolute;right:0;top:100%;background:white;color:#96370e;z-index:2}
+#error:not(:empty){padding:8px;box-shadow:0 3px 10px #12293a29}
+main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(370px,1fr);gap:18px;padding-bottom:20px}
+.panel{border:1px solid var(--line);border-radius:14px;background:white;box-shadow:0 2px 4px #10273908;overflow:hidden}
+#landscape{padding:17px 22px 16px;background:#0c2133;color:white;border-color:#0c2133}
+#landscape h2{font-size:17px}
+#landscape .hint,#landscape small{color:#b9cfdc}
+.tabs{border-radius:8px;background:#1b374b;padding:3px;display:flex;gap:1px}
+.tabs button{padding:6px 11px;border:none;background:none;color:#c8dde9;font-size:13px}
+.tabs button[aria-pressed=true]{background:#edf7f6;color:#103244}
+.tabs button:hover{color:#4cccb6}
+#plot{width:min(100%,max(432px,calc(100vh - 310px)));max-width:590px;margin:15px auto 0;position:relative}
+canvas{width:100%;aspect-ratio:1;display:block;outline:1px solid #7692a2;border-radius:2px;touch-action:none;cursor:crosshair}
+#hover{position:absolute;pointer-events:none;background:#fff;color:#112f40;padding:7px 11px;border-radius:6px;font-size:12px;box-shadow:0 4px 15px #0a1f3090;white-space:pre-line}
+#xlabel,#ylabel{position:absolute;inset:0;pointer-events:none;font:11px ui-monospace,monospace;color:#bbceda}
+#xlabel span,#ylabel span{position:absolute;transform:translate(-50%,50%)}
+#xlabel span{bottom:-13px}
+#ylabel span{left:-16px}
+.legend{margin:30px auto 8px;max-width:590px;font-size:12px;gap:9px}
+#scale{height:9px;flex:1;border-radius:2px;border:1px solid #688293}
+#instruction{text-align:center;font-size:12px}
+aside{padding:20px 22px;display:flex;flex-direction:column;gap:14px}
+.kicker{color:var(--teal);font-size:11px;letter-spacing:1.4px;font-weight:750;text-transform:uppercase}
+#status{font-size:14px;margin-top:4px;color:var(--muted)}
+#status b{color:#112e41}
+#detail{flex:1;display:flex;flex-direction:column;justify-content:space-evenly;gap:12px}
+#detail[hidden]{display:none}
+#focus{font-size:18px;font-weight:650}
+#pager button{font-size:19px;line-height:19px;width:34px;padding:5px}
+#index{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+#hero{width:100%;height:clamp(125px,20vh,202px);object-fit:contain;display:block}
+#strip{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+#strip button{padding:2px;min-width:0;overflow:hidden}
+#strip button[aria-pressed=true]{border-color:var(--teal);box-shadow:0 0 0 1px var(--teal)}
+#strip img{width:100%;height:45px;object-fit:contain;display:block}
+dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px 14px;background:#f2f7f8;border-radius:8px}
+dt{font-size:12px;color:var(--muted)}
+dd{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+#smiles{display:block;overflow-wrap:anywhere;font-size:13px;margin-top:4px;min-height:36px}
+#download{background:var(--teal);color:white;border:0;padding:11px;width:100%;font-size:14px}
+#download:hover{background:#005d51}
+#empty{margin:auto;color:var(--muted)}
+dialog{max-width:min(580px,94%);border:none;border-radius:14px;color:inherit;padding:24px}
+dialog::backdrop{background:#001827ad}
+dialog p{margin:14px 0}
+dialog code{font-size:12px;overflow-wrap:anywhere}
+@media(max-width:1040px){.wrap{width:96%}#landscape{padding:16px 25px}#plot{width:min(95%,max(420px,calc(100vh - 310px)))}.tabs button{padding:6px 8px}aside{padding:16px}}
+@media(max-width:865px){main{grid-template-columns:1fr;gap:12px}.wrap{max-width:640px}.intro{flex-wrap:wrap;gap:12px}#find,#search{flex:1}#plot{width:94%}#landscape{padding:14px 17px 14px 25px}.offline{display:none}#hero{height:180px}.wrap{width:95%}header .wrap{height:54px}.brand{font-size:17px}#landscape h2{font-size:15px}.tabs button{font-size:12px}#mapHead{flex-wrap:wrap}#status{font-size:13px}.legend{flex-wrap:wrap}#unit{width:100%}}
+@media(max-width:420px){#landscape{padding-left:20px;padding-right:12px}#mapHead{gap:6px}#landscape h2{font-size:14px}.tabs button{padding:6px}#plot{margin-top:12px}#openMethod{font-size:12px;padding:6px}.brand{gap:5px}}
+
+[hidden]{display:none!important}
+#mapNote{min-height:22px;display:flex;align-items:center;gap:7px;margin:8px auto 0;font-size:12px;flex-wrap:wrap}
+#marker{width:11px;height:11px;border-radius:100%;border:2px solid #ff77b2}
+#assay{border:1px solid #4b6271;background:#112e42;color:white;border-radius:5px;padding:3px 6px;font-size:12px;max-width:100%}
+#plot{margin-top:8px;width:min(95%,max(430px,calc(100vh - 350px)))}
+#libraries{gap:4px}
+#libraries button{flex:1;white-space:nowrap;padding:6px 5px;border-color:#cbdcdf}
+#libraries button[aria-pressed=true]{background:#dff5f1;color:#00695d;border-color:#6ebcaf}
+#assayData{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#assayData strong{font-size:14px;color:#15364b}
+#assayData p{margin-top:3px}
+#assayData a,dialog a,footer a{color:#007467}
+#assayData p.match{background:#dcf4ee}
+aside{padding:16px 19px;gap:10px}
+#detail{gap:8px}
+#strip img{height:39px}
+#hero{height:clamp(120px,17vh,180px)}
+dl{padding:9px 12px}
+#smiles{font-size:12px}
+footer{padding-bottom:12px}
+@media(max-width:560px){.tabs button{font-size:12px;padding:6px 8px}#mapHead h2{font-size:15px}#mapNote{line-height:1.3}.tabs{width:100%}.tabs button{flex:1}}
+</style>
+</head>
+<body>
+<header><div class="wrap flex between">
+<div class="brand flex"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="#66dfc4" stroke-width="2.1"><path d="M4 10 16 3l12 7v13l-12 6-12-6zM4 10l12 7 12-7M16 17v12"/></g><g fill="#fff"><circle cx="16" cy="17" r="3.5"/><circle cx="28" cy="10" r="3"/><circle cx="4" cy="10" r="3"/></g></svg><b>ChemSpace</b> <span>Explorer</span></div>
+<div class="flex"><span class="offline">Offline</span><button id="openMethod">About this GTM</button></div>
+</div></header>
+<div class="wrap intro flex between">
+<div><h1 id="title">ChEMBL on the NCI map</h1><p class="hint" id="summary"></p></div>
+<form class="flex" id="find"><input id="search" aria-label="Find compound or node" type="search" placeholder="Compound or node ID" autocomplete="off" required><button>Find</button><small id="error" role="alert"></small></form>
+</div>
+<main class="wrap">
+<section class="panel" id="landscape">
+<div class="flex between" id="mapHead"><h2>NCI reference GTM</h2><div class="tabs" aria-label="Map layer" role="group">
+<button data-layer="overlay">Overlay</button><button data-layer="ChEMBL37">ChEMBL</button><button data-layer="NCI">NCI</button><button data-layer="activity">IC₅₀</button>
+</div></div>
+<div class="hint" id="mapNote"><span id="marker" hidden></span><span id="layerNote"></span>
+<select id="assay" aria-label="ChEMBL assay" hidden></select></div>
+<div id="plot">
+<canvas width="1200" height="1200" id="map" tabindex="0" aria-label="GTM lattice. Arrow keys move by one node. Shift plus arrow extends the region." aria-describedby="instruction"></canvas>
+<div id="xlabel"></div><div id="ylabel"></div><div id="hover" hidden></div>
+</div>
+<div class="legend flex"><span id="unit"></span><span id="low"></span><div id="scale"></div><span id="high"></span></div>
+<p id="instruction" class="hint">Click a node or drag across a region. Use arrow keys to move and Shift to extend.</p>
+</section>
+<aside class="panel">
+<div><div class="flex between"><div><div class="kicker">Selection</div><h2 id="selection"></h2></div><button id="all">Select all</button></div>
+<div id="status" aria-live="polite"></div></div>
+<div id="libraries" class="flex"><button data-filter="both">Both</button><button data-filter="ChEMBL37">ChEMBL</button><button data-filter="NCI">NCI</button></div>
+<hr style="width:100%;border:0;border-top:1px solid var(--line);margin:0">
+<p id="empty" hidden>No compounds have their highest responsibility here. Select a marked node or drag a larger region.</p>
+<div id="detail">
+<div class="flex between"><div><div id="focus"></div><small id="coord"></small></div><div id="pager" class="flex"><button id="prev" aria-label="Previous compound">‹</button><span id="index"></span><button id="next" aria-label="Next compound">›</button></div></div>
+<img id="hero" alt="">
+<div id="strip"></div>
+<dl><div><dt>MW · Da</dt><dd id="mw"></dd></div><div><dt>cLogP</dt><dd id="logp"></dd></div><div><dt>TPSA · Å²</dt><dd id="tpsa"></dd></div></dl>
+<div id="assayData"></div>
+<div><span class="kicker">Source SMILES</span><code id="smiles"></code></div>
+</div>
+<button id="download">Download selection CSV</button>
+</aside>
+</main>
+<footer class="wrap hint">NCI sample via RDKit · ChEMBL 37, EMBL-EBI · <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 3.0</a> · Fitted with ChemographyKit</footer>
+<dialog id="about">
+<div class="flex between"><h2>Generative topographic mapping</h2><button id="close">Close</button></div>
+<p id="method"></p>
+<p>Training used 1,024 organic structures from RDKit’s NCI sample. ChEMBL EGFR compounds are projected onto the frozen NCI model without refitting. An assigned node does not establish structural similarity, model coverage or activity. The two axes index latent nodes, starting at the lower left. They have no physical units. The grid has 25 × 25 nodes. Each molecule belongs to the node with the highest posterior probability. Ties go to the lowest node ID.</p>
+<p><b>Overlay</b> uses NCI density as the background. Pink rings indicate ChEMBL members, with area proportional to their number. In each library’s density view, node mass is the sum of posterior probabilities per 1,000 records. The two library layers in the comparison use a common log(1 + mass) scale and interpolation for display. Dots mark nodes with members. Region counts use hard assignments.</p>
+<p><b>IC₅₀</b> shows median pIC₅₀ (−log₁₀ mol/L) of exact observations in one selected ChEMBL assay. Bounds are retained in the records and omitted from this statistic. Dark nodes have no exact measurement in that assay. No activities are inferred for NCI.</p>
+<p>The ChEMBL 37 sample comes from single-protein human EGFR binding assays (CHEMBL203). The registry uses a library label in the batch field. All compounds keep source SMILES. Molecular weight, cLogP and TPSA are RDKit calculations. Changing a selection here only changes this tab.</p>
+<p>Data adapted from <a href="https://www.ebi.ac.uk/chembl/" target="_blank" rel="noopener noreferrer">ChEMBL, EMBL-EBI</a> under <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 3.0</a> and the NCI sample distributed with RDKit. The ChEMBL subset and derived data retain that license.</p>
+<details><summary>Fit settings and SHA-256 checksums</summary><code id="details" style="display:block;white-space:pre-wrap"></code></details>
+</dialog>
+<noscript>Enable JavaScript to interact with this offline map.</noscript>
+<script id="gtm-data" type="application/json">{{GTM_DATA}}</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const show = (id, text) => { byId(id).textContent = text; };
+const {grid, layers, rows, observations, fit, method} = JSON.parse(byId("gtm-data").textContent);
+const canvas = byId("map"), ctx = canvas.getContext("2d");
+const size = grid.length, pixels = canvas.width, step = pixels / size;
+const background = document.createElement("canvas");
+background.width = background.height = pixels;
+const base = background.getContext("2d");
+const nodes = new Map(), libraries = Object.keys(layers);
+const compare = libraries.length===2;
+const number = n => n.toLocaleString("en-US");
+const mass = n => n > 0 && n < 0.001 ? "<0.001" : n.toFixed(3);
+const counts = Object.fromEntries(libraries.map(k => [k,rows.filter(r=>r.batch===k).length]));
+const records = new Map(rows.map(r=>[r.id,{...r,assays:[]}]));
+const assays = new Map();
+for (const a of observations) {
+  const row = records.get(a.compound_id);
+  row.assays.push(a);
+  if (!assays.has(a.assay_id)) assays.set(a.assay_id,[]);
+  assays.get(a.assay_id).push(a);
+}
+const assaySelect = byId("assay");
+for (const [key,items] of [...assays].sort((a,b)=>b[1].length-a[1].length)) {
+  const exact = items.filter(a=>a.relation==="=").length;
+  assaySelect.add(new Option(key+" · "+exact+" exact / "+items.length,key));
+}
+grid.forEach((line,y) => line.forEach((id,x) => {
+  const node = {id,x,y,members:[],total:{ChEMBL37:0,NCI:0},mass:{}};
+  for (const k of libraries) node.mass[k] = layers[k][x*size+y]*1000/counts[k];
+  nodes.set(id,node);
+}));
+for (const r of records.values()) {
+  const n = nodes.get(r.node);
+  n.members.push(r); n.total[r.batch]++;
+}
+const occupied = [...nodes.values()].filter(n => n.members.length);
+const shared = occupied.filter(n => n.total.ChEMBL37 && n.total.NCI);
+const maxDensity = Math.max(...libraries.map(k=>Math.max(...layers[k])*1000/counts[k]));
+const maxMembers = Math.max(...occupied.map(n=>n.total.ChEMBL37));
+const density = {};
+show("title",compare ? "ChEMBL on the NCI map" : counts.NCI ? "NCI reference library" : "ChEMBL · human EGFR");
+show("summary",compare ? number(counts.ChEMBL37)+" ChEMBL compounds  ·  "+number(counts.NCI)+" NCI compounds  ·  "+shared.length+" shared nodes" : number(rows.length)+" compounds  ·  "+occupied.length+" occupied nodes  ·  "+size+" × "+size+" GTM");
+show("method", "ChemographyKit " + method.chemographykit_version + " · RDKit " + method.descriptor_profile.rdkit_version + " · 1,024 Morgan count features · radius 2 · stereochemistry removed for fitting.");
+show("details", JSON.stringify(fit, null, 2));
+byId("openMethod").onclick = () => byId("about").showModal();
+byId("close").onclick = () => byId("about").close();
+for (let i=1; i<=size; i++) {
+  if (i!==1 && i%5!==0) continue;
+  for (const [id,axis] of [["xlabel","left"],["ylabel","bottom"]]) {
+    const tick = document.createElement("span");
+    tick.style[axis] = (i-.5)*100/size + "%";
+    tick.textContent = i;
+    byId(id).append(tick);
+  }
+}
+const colors = ["#102641","#194477","#116a99","#008f9c","#23beaa","#91e3b8","#ffe47a","#ff974d"];
+const palette = colors.map(c => c.slice(1).match(/../g).map(v => parseInt(v,16)));
+byId("scale").style.background = "linear-gradient(to right," + colors.join(",") + ")";
+const clamp = v => Math.min(size-1,Math.max(0,v));
+const cell = (x,y) => nodes.get(grid[clamp(y)][clamp(x)]);
+const center = node => [(node.x+.5)*step,(size-node.y-.5)*step];
+let layer = compare ? "overlay" : libraries[0], filter = compare ? "both" : libraries[0], selection, current, selectedRows, index, start = null;
+function color(t) {
+  const p = Math.min(1,Math.max(0,t))*(palette.length-1);
+  const i = Math.min(Math.floor(p),palette.length-2);
+  return palette[i].map((v,j) => Math.round(v+(palette[i+1][j]-v)*(p-i)));
+}
+// Interpolate only the display. Clip each cubic segment to the endpoint range.
+function cubic(a,b,c,d,t) {
+  const v = b + .5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)));
+  return Math.max(Math.min(b,c),Math.min(Math.max(b,c),v));
+}
+function sample(values,t) {
+  const i = Math.floor(t);
+  return cubic(values[clamp(i-1)],values[clamp(i)],values[clamp(i+1)],values[clamp(i+2)],t-i);
+}
+function landscape(max) {
+  const plane = grid.slice().reverse().map(line => line.map(id => Math.log1p(density[id])/Math.log1p(max)));
+  const stripe = plane.map(line => Float32Array.from({length:pixels},(_,i) => sample(line,(i+.5)/step-.5)));
+  const image = base.createImageData(pixels,pixels);
+  const ramp = Array.from({length:1025},(_,i) => color(i/1024));
+  const last = new Float32Array(pixels);
+  for (let y=0; y<pixels; y++) {
+    const v = (y+.5)/step-.5, k = Math.floor(v);
+    const [a,b,c,d] = [-1,0,1,2].map(delta => stripe[clamp(k+delta)]);
+    let left = 0;
+    for (let x=0; x<pixels; x++) {
+      const t = cubic(a[x], b[x], c[x], d[x], v-k);
+      const rgb = ramp[Math.round(t*1024)];
+      const offset = 4*(x+y*pixels);
+      const contour = (x && Math.floor(t*7)!==Math.floor(left*7)) || (y && Math.floor(t*7)!==Math.floor(last[x]*7));
+      for (let i=0; i<3; i++) image.data[offset+i] = contour ? rgb[i]*.63+95 : rgb[i];
+      image.data[offset+3] = 255;
+      last[x] = left = t;
+    }
+  }
+  base.putImageData(image,0,0);
+}
+function scoreAssay() {
+  const values = new Map();
+  for (const a of assays.get(assaySelect.value)) {
+    if (a.relation!=="=") continue;
+    const id = records.get(a.compound_id).node;
+    if (!values.has(id)) values.set(id,[]);
+    values.get(id).push(9-Math.log10(Number(a.value)));
+  }
+  for (const n of nodes.values()) {
+    const nums = (values.get(n.id)||[]).sort((a,b)=>a-b);
+    const m = Math.floor(nums.length/2);
+    n.score = nums.length ? (nums[m]+nums[nums.length-1-m])/2 : null;
+  }
+}
+function drawLayer() {
+  const activity = layer==="activity", overlay = layer==="overlay";
+  const key = overlay ? "NCI" : layer;
+  const min = activity ? 4 : 0, max = activity ? 10 : maxDensity;
+  byId("marker").hidden = !overlay;
+  assaySelect.hidden = !activity;
+  show("layerNote",overlay ? "Pink rings show ChEMBL counts on the NCI density map." : activity ? "Median pIC₅₀ · exact values only" : key==="NCI" ? "Reference library · fitted on NCI structures" : "Human EGFR · projected without refitting");
+  show("unit",activity ? "Median pIC₅₀" : "Density per 1,000 · log scale");
+  show("low",activity?"≤ 4":"0"); show("high",activity?"≥ 10":max.toFixed(1));
+  if (activity) {
+    scoreAssay();
+    base.fillStyle=colors[0]; base.fillRect(0,0,pixels,pixels);
+  } else {
+    for (const n of nodes.values()) density[n.id] = n.mass[key];
+    landscape(max);
+  }
+  for (const n of nodes.values()) {
+    const [x,y] = center(n);
+    if (activity && n.score!==null) {
+      base.fillStyle = "rgb("+color((n.score-min)/(max-min))+")";
+      base.fillRect(x-step/2+1,y-step/2+1,step-2,step-2);
+    }
+    const member = activity ? n.score!==null : n.total[key];
+    base.beginPath(); base.arc(x,y,member ? 3.6 : 1.7,0,Math.PI*2);
+    base.fillStyle = member ? "#ffffffde" : "#b8d9f835";
+    base.fill();
+    if (member) { base.lineWidth=1.5; base.strokeStyle="#041e3285"; base.stroke(); }
+    if (overlay && n.total.ChEMBL37) {
+      base.beginPath();
+      base.arc(x,y,step*.42*Math.sqrt(n.total.ChEMBL37/maxMembers),0,Math.PI*2);
+      base.fillStyle="#ed47842e"; base.fill();
+      base.lineWidth=6; base.strokeStyle="#32152ca8"; base.stroke();
+      base.lineWidth=3; base.strokeStyle="#ff85b6"; base.stroke();
+    }
+  }
+}
+function bounds(a,b) {
+  return {x0:Math.min(a.x,b.x),y0:Math.min(a.y,b.y),x1:Math.max(a.x,b.x),y1:Math.max(a.y,b.y)};
+}
+function paint(a,b) {
+  ctx.drawImage(background,0,0);
+  const {x0,y0,x1,y1} = bounds(a,b);
+  const x=x0*step, y=(size-1-y1)*step, w=(x1-x0+1)*step, h=(y1-y0+1)*step;
+  ctx.beginPath();
+  if (a===b && layer!=="activity") ctx.arc(x+step/2,y+step/2,step*.47,0,Math.PI*2);
+  else ctx.rect(x+2,y+2,w-4,h-4);
+  ctx.lineWidth=10; ctx.strokeStyle="#061325c9"; ctx.stroke();
+  ctx.lineWidth=5; ctx.strokeStyle="#fff"; ctx.stroke();
+}
+function display(i) {
+  index = i;
+  const row = selectedRows[i], n = nodes.get(row.node);
+  show("focus",row.id);
+  show("coord",row.node+"  ·  x "+(n.x+1)+"  ·  y "+(n.y+1));
+  show("index",(i+1)+" / "+number(selectedRows.length));
+  byId("prev").disabled = i===0;
+  byId("next").disabled = i===selectedRows.length-1;
+  byId("hero").src = row.image;
+  byId("hero").alt = "Structure of "+row.id;
+  show("mw",row.mw.toFixed(2)); show("logp",row.logp.toFixed(2)); show("tpsa",row.tpsa.toFixed(2));
+  show("smiles",row.smiles);
+  const data = byId("assayData");
+  data.replaceChildren();
+  if (!row.assays.length) data.textContent = "NCI sample · No assay records in this library.";
+  for (const a of row.assays) {
+    const p = document.createElement("p"), val = document.createElement("strong");
+    val.textContent = "IC₅₀ "+a.relation+" "+a.value+" "+a.unit;
+    const link = document.createElement("a");
+    link.textContent = a.assay_id;
+    link.href = "https://www.ebi.ac.uk/chembl/explore/assay/"+a.assay_id;
+    link.target="_blank"; link.rel="noopener noreferrer";
+    p.append(val, " · ", link, " · #"+a.observation_id);
+    p.title = "Reported "+a.relation+" "+a.reported_value+" "+a.reported_units+" · "+a.document_chembl_id;
+    if (layer==="activity" && a.assay_id===assaySelect.value) p.className = "match";
+    data.append(p);
+  }
+  const strip = byId("strip");
+  strip.replaceChildren();
+  const offset = Math.max(0,Math.min(i-2,selectedRows.length-5));
+  selectedRows.slice(offset,offset+5).forEach((r,j) => {
+    const button = document.createElement("button"), img = new Image();
+    img.src = r.image; img.alt = r.id;
+    button.append(img); button.title = r.id;
+    button.setAttribute("aria-pressed",j+offset===index);
+    button.onclick = () => { display(j+offset); strip.querySelector('[aria-pressed=true]').focus({preventScroll:true}); };
+    strip.append(button);
+  });
+}
+function select(a,b=a,record=null) {
+  selection = a;
+  current = b;
+  const {x0,y0,x1,y1} = bounds(a,b);
+  const region = [...nodes.values()].filter(n => x0<=n.x && n.x<=x1 && y0<=n.y && n.y<=y1);
+  const ids = new Set(region.map(n => n.id));
+  let available = [...records.values()].filter(r => ids.has(r.node));
+  if (layer==="activity") {
+    available = available.map(r=>({...r,assays:r.assays.filter(a=>a.assay_id===assaySelect.value)}))
+      .filter(r=>r.assays.length);
+  }
+  selectedRows = available.filter(r=>filter==="both" || r.batch===filter);
+  byId("libraries").hidden = layer!=="overlay";
+  document.querySelectorAll("[data-filter]").forEach(btn=>{
+    const key = btn.dataset.filter;
+    btn.setAttribute("aria-pressed",key===filter);
+    const total = available.filter(r=>key==="both" || r.batch===key).length;
+    btn.textContent = (key==="both" ? "Both" : key==="NCI" ? "NCI" : "ChEMBL")+" · "+number(total);
+  });
+  show("selection",a===b ? "Node "+a.id : region.length===nodes.size ? "Entire map" : grid[y0][x0]+" – "+grid[y1][x1]);
+  const count = selectedRows.length;
+  const total = selectedRows.reduce((s,r) => s+r.assays.length,0);
+  show("status",number(count)+(count===1?" compound":" compounds")+"  ·  "+number(region.length)+(a===b?" node":" nodes")+
+    (assays.size ? "  ·  "+number(total)+(total===1?" IC₅₀ record":" IC₅₀ records") : ""));
+  byId("empty").hidden = !!count;
+  show("empty", layer==="activity" ? "No records for this assay in the selected region." : "No members in this selection. Choose a marked node or a wider region.");
+  byId("download").disabled = !count;
+  byId("detail").hidden = !count;
+  if (count) display(record ? selectedRows.indexOf(record) : 0);
+  paint(a,b);
+}
+byId("prev").onclick = () => display(index-1);
+byId("next").onclick = () => display(index+1);
+byId("all").onclick = () => select(cell(0,0),cell(size-1,size-1));
+function setLayer(next) {
+  layer = next;
+  filter = layer==="overlay" ? "both" : layer==="activity" ? "ChEMBL37" : layer;
+  document.querySelectorAll("[data-layer]").forEach(b => b.setAttribute("aria-pressed",b.dataset.layer===layer));
+  drawLayer();
+}
+document.querySelectorAll("[data-layer]").forEach(button => {
+  const key = button.dataset.layer;
+  button.hidden = key==="overlay" ? !compare : key==="activity" ? !assays.size : !counts[key];
+  button.onclick = () => {setLayer(key);select(selection,current);};
+});
+document.querySelectorAll("[data-filter]").forEach(button => {
+  button.onclick = () => {filter=button.dataset.filter; select(selection,current);};
+});
+assaySelect.onchange = () => {drawLayer();select(selection,current);};
+function point(event) {
+  const rect = canvas.getBoundingClientRect();
+  return cell(Math.floor((event.clientX-rect.left)*size/rect.width), size-1-Math.floor((event.clientY-rect.top)*size/rect.height));
+}
+const bubble = byId("hover");
+canvas.onpointerdown = event => {
+  if (event.button!==0 || !event.isPrimary) return;
+  canvas.setPointerCapture(event.pointerId);
+  start = point(event); bubble.hidden = true; paint(start,start);
+};
+canvas.onpointermove = event => {
+  if (!event.isPrimary) return;
+  const n = point(event);
+  if (start) {paint(start,n); return;}
+  if (event.pointerType==="touch") return;
+  bubble.hidden = false;
+  bubble.textContent = n.id+"   ·   x "+(n.x+1)+"   y "+(n.y+1)+"\n"+
+    libraries.map(k=>(k==="NCI"?"NCI":"ChEMBL")+"   "+n.total[k]+" assigned   ·   "+mass(n.mass[k])+" / 1k").join("\n");
+  if (layer==="activity") bubble.textContent += "\\nMedian pIC₅₀   "+(n.score===null?"No exact value":n.score.toFixed(2));
+  const x = (n.x+.5)*canvas.clientWidth/size, y = (size-n.y-.5)*canvas.clientHeight/size;
+  bubble.style.left = Math.max(0,x+bubble.offsetWidth+14>canvas.clientWidth ? x-bubble.offsetWidth-14 : x+14)+"px";
+  bubble.style.top = Math.min(y,canvas.clientHeight-bubble.offsetHeight)+"px";
+};
+canvas.onpointerup = event => {
+  if (start && event.isPrimary) { select(start,point(event)); start=null; }
+};
+canvas.onlostpointercapture = () => {start=null;paint(selection,current);};
+canvas.onpointerleave = () => {bubble.hidden=true;};
+canvas.onkeydown = event => {
+  const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowDown:[0,-1],ArrowUp:[0,1]}[event.key];
+  if (!delta) return;
+  event.preventDefault(); bubble.hidden = true;
+  const n = cell(current.x+delta[0],current.y+delta[1]);
+  select(event.shiftKey ? selection : n,n);
+};
+byId("search").oninput = () => show("error","");
+byId("find").onsubmit = event => {
+  event.preventDefault();
+  const query = byId("search").value.trim().toUpperCase();
+  const row = records.get(query) || records.get("CHEMBL"+query) || records.get("NCI-"+query);
+  const n = nodes.get(row ? row.node : query);
+  if (n) {
+    if (row && (layer==="activity" || (filter!==row.batch && filter!=="both"))) setLayer(row.batch);
+    select(n,n,row);
+    show("error","");
+  }
+  else show("error","Unknown ID. Try a node such as N135.");
+};
+byId("download").onclick = () => {
+  const lines = [["compound_id","batch_id","smiles","node","x","y","mw_da","clogp","tpsa_angstrom2","activity_id","assay_chembl_id","IC50_relation","IC50_nM","document_chembl_id","reported_value","reported_units"]];
+  for (const row of selectedRows) {
+    const n = nodes.get(row.node);
+    for (const a of row.assays.length ? row.assays : [{}]) {
+      lines.push([row.id,row.batch,row.smiles,row.node,n.x+1,n.y+1,row.mw,row.logp,row.tpsa,
+        a.observation_id,a.assay_id,a.relation,a.value,a.document_chembl_id,a.reported_value,a.reported_units]);
+    }
+  }
+  const csv = lines.map(line => line.map(v => '"'+String(v ?? '').replaceAll('"','""')+'"').join(",")).join("\r\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([csv+"\r\n"],{type:"text/csv;charset=utf-8"}));
+  link.download = "chemspace-gtm-"+selection.id+"-"+current.id+".csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),1000);
+};
+setLayer(layer);
+const candidates = shared.length ? shared : occupied;
+const relevance = n => compare ? Math.min(n.total.NCI,n.total.ChEMBL37) : n.members.length;
+select(candidates.reduce((best,n) => relevance(n)>relevance(best) ? n : best));
+</script>
+</body>
+</html>

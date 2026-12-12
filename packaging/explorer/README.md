@@ -1,8 +1,8 @@
 # ChemSpace Explorer
 
-ChemSpace Explorer imports registry and assay CSVs, opens a molecular-weight/logP map, saves selections, and exports original SDF structures and measurements. The bundled example includes an illustrative precomputed map. The application runs locally on a CPU using Python 3.12 and requires no model credentials.
+ChemSpace Explorer imports registry and assay CSVs, opens a molecular-weight/logP map, saves selections, and exports original SDF structures and measurements. Run `chemspace-explorer demo --html gtm.html` to explore ChEMBL compounds projected onto a fitted NCI reference GTM. Use `--library chembl` or `--library nci` for a single library on that same map. The bundled ChEMBL 37 sample and its derived data retain the [CC BY-SA 3.0 license](https://creativecommons.org/licenses/by-sa/3.0/). The application runs locally on a CPU using Python 3.12 and requires no model credentials.
 
-From the repository root, run `python -m pip install ./packaging/explorer` in a Python 3.12 virtual environment. To share a wheel, run `uv build packaging/explorer --out-dir dist/explorer` and install the resulting wheel with pip. Then run `chemspace-explorer` to view the example or `chemspace-explorer import --reference` to start a durable run. Use `chemspace-explorer --help` to see the workflow commands and `chemspace-explorer doctor` to inspect your local installation.
+From the repository root, run `python -m pip install ./packaging/explorer` in a Python 3.12 virtual environment. To share a wheel, run `uv build packaging/explorer --out-dir dist/explorer` and install the resulting wheel with pip. Then run `chemspace-explorer demo --html map.html` for the interactive example or `chemspace-explorer import --reference` to start a durable run. Use `chemspace-explorer --help` to see the workflow commands and `chemspace-explorer doctor` to inspect your local installation.
 
 The standalone command stores the same artifacts and run ledger as the full ChemSpace Copilot application. Use a common local `CHEMSPACE_WORKSPACE` and session ID to share a run.
 
@@ -16,7 +16,7 @@ For your own CSVs, run `chemspace-explorer preview --registry registry.csv --ass
 
 ## Connect an MCP client
 
-Install the optional server from the checkout with `python -m pip install './packaging/explorer[mcp]'`. For a local wheel, use `python -m pip install './cs_copilot_explorer-0.4.1rc9-py3-none-any.whl[mcp]'`. The extra adds the MCP SDK to the CPU application.
+Install the optional server from the checkout with `python -m pip install './packaging/explorer[mcp]'`. For a local wheel, use `python -m pip install './cs_copilot_explorer-0.4.1rc10-py3-none-any.whl[mcp]'`. The extra adds the MCP SDK to the CPU application.
 
 With Codex or Claude Code installed, run `chemspace-explorer setup codex`, `chemspace-explorer setup claude`, or `chemspace-explorer setup codex claude`. To configure another local MCP client, set its stdio command to the absolute path of `chemspace-explorer-mcp`. The default `explorer` profile supports importing, mapping, selecting and exporting. To inspect an existing run, pass `--profile explorer-readonly --session-id SESSION --run-id RUN` and set `CHEMSPACE_WORKSPACE` to its local workspace.
 

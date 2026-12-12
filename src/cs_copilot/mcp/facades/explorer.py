@@ -78,14 +78,18 @@ def _run(agent: Any) -> Any:
 def _import_inputs(registry_csv, assays_csv, structures_sdf, example, agent):
     if example is not None:
         from cs_copilot.examples.explorer import reference_inputs
+        from cs_copilot.examples.gtm import EXAMPLES, gtm_inputs
 
-        if example != "explorer-v1":
-            raise ValueError("The bundled example is explorer-v1")
         if any(item is not None for item in (registry_csv, assays_csv, structures_sdf)):
             raise ValueError("Choose the bundled example or provide source attachments")
+
+        if example in EXAMPLES:
+            return (*gtm_inputs(EXAMPLES[example]), None)
+        if example != "explorer-v1":
+            raise ValueError("Choose gtm-v1, gtm-chembl-v1, gtm-nci-v1 or explorer-v1")
         return reference_inputs()
     if registry_csv is None or assays_csv is None:
-        raise ValueError("Supply both registry_csv and assays_csv, or set example to explorer-v1")
+        raise ValueError("Supply registry_csv and assays_csv or choose a bundled example")
     from cs_copilot.explorer.artifacts import ExplorerStore
 
     store = ExplorerStore(_run(agent))
@@ -159,7 +163,7 @@ class ExplorerFacade:
         assays_csv: Attachment | None = None,
         structures_sdf: Attachment | None = None,
         *,
-        example: Literal["explorer-v1"] | None = None,
+        example: Literal["gtm-v1", "gtm-chembl-v1", "gtm-nci-v1", "explorer-v1"] | None = None,
         column_mapping: ColumnMapping | None = None,
         agent: Any = None,
     ) -> dict:
@@ -176,7 +180,7 @@ class ExplorerFacade:
         assays_csv: Attachment | None = None,
         structures_sdf: Attachment | None = None,
         *,
-        example: Literal["explorer-v1"] | None = None,
+        example: Literal["gtm-v1", "gtm-chembl-v1", "gtm-nci-v1", "explorer-v1"] | None = None,
         column_mapping: ColumnMapping | None = None,
         expected_preview_sha256: PreviewDigest | None = None,
         agent: Any = None,
