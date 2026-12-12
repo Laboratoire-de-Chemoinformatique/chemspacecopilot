@@ -409,7 +409,16 @@ def _region_nodes(map_doc, region):
     south, north = sorted((y1, y2))
     corners = [grid[south][west], grid[north][east]]
     nodes = sorted(node for row in grid[south : north + 1] for node in row[west : east + 1])
-    return nodes, {"region": corners, "region_bounds": [west, south, east, north]}
+    return nodes, {
+        "region": corners,
+        "region_bounds": [west, south, east, north],
+        "region_corner_nodes": [
+            grid[south][west],
+            grid[south][east],
+            grid[north][west],
+            grid[north][east],
+        ],
+    }
 
 
 def _load_population(store, map_ref, *, nodes=None, compounds=None, region=None):
@@ -589,7 +598,8 @@ def save_selection(
             dataset["compounds"],
             dataset["observations"],
             selected_keys={_key(row) for row in rows},
-            **region_metadata,
+            region=region_metadata.get("region"),
+            region_bounds=region_metadata.get("region_bounds"),
         ),
         mime_type="text/html",
         parents=(map_ref,),

@@ -377,6 +377,7 @@ def test_region_resolves_corners_and_empty_nodes_beyond_fitted_map_preview(case)
     region = service.save_selection(run, mp["map_ref"], region=["N380", "N399"])
     assert region["region"] == ["N379", "N400"] and region["projection_ref"] == projection_ref
     assert region["region_bounds"] == [18, 18, 19, 19]
+    assert region["region_corner_nodes"] == ["N379", "N399", "N380", "N400"]
     assert [r["batch_id"] for r in region["compounds"]] == ["01"]
     assert not region["observations"]
     store = ExplorerStore(run)

@@ -29,15 +29,18 @@ def test_region_corners_and_membership_reopen_under_original_node_filter(run, ma
     store = ExplorerStore(run)
     assert "region" not in ref_nodes
     assert "region_bounds" not in ref_nodes
+    assert "region_corner_nodes" not in ref_nodes
     assert "region" not in json.loads(store.read(ref_nodes["selection_ref"]))
     saved = service.save_selection(run, map_ref, region=["N6", "N4"], name="Review")
     assert saved["region"] == ["N3", "N7"]
     assert saved["region_bounds"] == [0, 1, 1, 2]
+    assert saved["region_corner_nodes"] == ["N3", "N4", "N6", "N7"]
     assert saved["membership_sha256"] == ref_nodes["membership_sha256"]
     doc = json.loads(store.read(saved["selection_ref"]))
     assert doc["schema_version"] == 1 and doc["region"] == saved["region"]
     assert doc["selector"] == {"nodes": cells}
     assert "region_bounds" not in doc
+    assert "region_corner_nodes" not in doc
     assert saved["counts"] == {
         "source_compounds": 3,
         "structure_records": 3,
@@ -62,12 +65,14 @@ def test_region_corners_and_membership_reopen_under_original_node_filter(run, ma
         **old_page,
         "region": ["N3", "N7"],
         "region_bounds": [0, 1, 1, 2],
+        "region_corner_nodes": ["N3", "N4", "N6", "N7"],
     }
     page = service.get_selection(reopened, saved["selection_ref"], cursor=3, limit=1)
     assert page["region"] == ["N3", "N7"] and [
         r["observation_id"] for r in page["observations"]
     ] == ["r04"]
     assert page["region_bounds"] == saved["region_bounds"]
+    assert page["region_corner_nodes"] == saved["region_corner_nodes"]
     result = service.compare_selections(
         reopened, saved["selection_ref"], ref_nodes["selection_ref"]
     )
@@ -81,6 +86,7 @@ def test_region_corners_and_membership_reopen_under_original_node_filter(run, ma
 
 def test_single_node_and_region_of_empty_nodes_remain_distinct(run, map_ref):
     single = service.save_selection(run, map_ref, region=["N7", "N7"])
+    assert single["region_corner_nodes"] == ["N7", "N7", "N7", "N7"]
     explicit = service.save_selection(run, map_ref, nodes=["N7"])
     assert (
         single["region"] == ["N7", "N7"]
@@ -94,6 +100,9 @@ def test_single_node_and_region_of_empty_nodes_remain_distinct(run, map_ref):
     )
 
     first = service.save_selection(run, map_ref, region=["N0", "N1"])
+    assert first["region_corner_nodes"] == ["N0", "N1", "N0", "N1"]
+    column = service.inspect_view(run, map_ref, region=["N6", "N3"])
+    assert column["region_corner_nodes"] == ["N3", "N3", "N6", "N6"]
     second = service.save_selection(run, map_ref, region=["N2", "N2"])
     assert first["counts"] == {
         "source_compounds": 0,
