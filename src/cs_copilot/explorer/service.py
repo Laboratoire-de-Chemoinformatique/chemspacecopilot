@@ -14,7 +14,7 @@ from cs_copilot.workflows import RunContext
 
 from .artifacts import ExplorerStore
 from .measurements import derived_measurements
-from .registry import export_structures, prepare_import
+from .registry import REQUIRED_FIELDS, export_structures, prepare_import
 from .viewer import _intervals, render_view
 
 _MAX_INLINE_MAP_CELLS = 256
@@ -83,7 +83,7 @@ def _mapping_provenance(preview):
     return {}
 
 
-def _dataset_snapshot(hashes, column_mapping):
+def _dataset_snapshot(hashes, column_mapping, continuation_ref=None):
     # Existing snapshots commit to the original file hashes alone. When their
     # interpretation changes, commit to the versioned mapping as well.
     identity = (
@@ -91,6 +91,8 @@ def _dataset_snapshot(hashes, column_mapping):
         if column_mapping
         else hashes
     )
+    if continuation_ref is not None:
+        identity = {"subset": identity, "continuation_ref": continuation_ref}
     return hashlib.sha256(_json(identity)).hexdigest()
 
 
@@ -111,6 +113,27 @@ def import_dataset(
     expected_preview_sha256: str | None = None,
 ) -> dict:
     """Validate the reviewed source records and mapping before publishing any artifacts."""
+    result = _import_files(
+        run,
+        registry_csv,
+        assays_csv,
+        structures_sdf,
+        column_mapping=column_mapping,
+        expected_preview_sha256=expected_preview_sha256,
+    )
+    return _remember(run, "import_dataset", result)
+
+
+def _import_files(
+    run,
+    registry_csv,
+    assays_csv,
+    structures_sdf,
+    *,
+    column_mapping,
+    expected_preview_sha256=None,
+    origin=None,
+):
     records, preview = prepare_import(
         registry_csv, assays_csv, structures_sdf, column_mapping=column_mapping
     )
@@ -125,9 +148,28 @@ def import_dataset(
         for name, (data, mime) in inputs.items()
     }
     hashes = {name: hashlib.sha256(data).hexdigest() for name, (data, _) in inputs.items()}
-    snapshot = _dataset_snapshot(hashes, provenance.get("column_mapping"))
     counts = _counts(records["compounds"], records["observations"])
+    lineage = {}
+    parents = list(refs.values())
+    if origin is not None:
+        lineage["derived_from"] = {**origin, "counts": counts}
+        lineage["continuation_ref"] = _publish(
+            store,
+            "explorer_continuation",
+            {
+                "source": origin,
+                "counts": counts,
+                "source_sha256": hashes,
+                "registry_fields": ["compound_id", "batch_id", "smiles"],
+                "preview_sha256": preview["preview_sha256"],
+            },
+        )
+        parents.append(lineage["continuation_ref"])
+    snapshot = _dataset_snapshot(
+        hashes, provenance.get("column_mapping"), lineage.get("continuation_ref")
+    )
     doc = {
+        **lineage,
         **records,
         **provenance,
         "source_refs": refs,
@@ -135,21 +177,18 @@ def import_dataset(
         "snapshot_sha256": snapshot,
         "derived_observations": derived_measurements(records["observations"]),
     }
-    ref = _publish(store, "explorer_dataset", doc, *refs.values())
-    return _remember(
-        run,
-        "import_dataset",
-        {
-            **_scope(run),
-            "dataset_ref": ref,
-            "effective_mapping": preview["effective_mapping"],
-            "preview_sha256": preview["preview_sha256"],
-            "snapshot_sha256": snapshot,
-            "counts": counts,
-            "excluded_records": len(records["exclusions"]),
-            "exclusions": records["exclusions"][:100],
-        },
-    )
+    ref = _publish(store, "explorer_dataset", doc, *parents)
+    return {
+        **_scope(run),
+        **lineage,
+        "dataset_ref": ref,
+        "effective_mapping": preview["effective_mapping"],
+        "preview_sha256": preview["preview_sha256"],
+        "snapshot_sha256": snapshot,
+        "counts": counts,
+        "excluded_records": len(records["exclusions"]),
+        "exclusions": records["exclusions"][:100],
+    }
 
 
 def _counts(compounds, observations):
@@ -171,7 +210,10 @@ def _registered_source_refs(store, dataset_ref, dataset):
         names.append("structures.sdf")
     if not isinstance(refs, dict) or set(refs) != set(names):
         raise ValueError("Unexpected original dataset source files")
-    if store.describe(dataset_ref)["parents"] != [refs[name] for name in names]:
+    parents = [refs[name] for name in names]
+    if "continuation_ref" in dataset:
+        parents.append(dataset["continuation_ref"])
+    if store.describe(dataset_ref)["parents"] != parents:
         raise ValueError("Original dataset files differ from the registered parents")
     return {name: refs[name] for name in names}
 
@@ -179,7 +221,10 @@ def _registered_source_refs(store, dataset_ref, dataset):
 def _load_dataset(store, dataset_ref, *, verify_sources=False):
     """Reconcile mapped and fitted interpretations; return the exact source bytes checked."""
     dataset = _document(store, dataset_ref, "explorer_dataset")
-    if not verify_sources and "column_mapping" not in dataset:
+    continued = "continuation_ref" in dataset
+    if continued != ("derived_from" in dataset):
+        raise ValueError("Incomplete continued dataset lineage")
+    if not verify_sources and "column_mapping" not in dataset and not continued:
         return dataset, None
     originals = {}
     hashes = {}
@@ -190,7 +235,7 @@ def _load_dataset(store, dataset_ref, *, verify_sources=False):
         originals[name] = store.read(ref)  # Verifies bytes against the registered digest.
         hashes[name] = info["sha256"]
     mapping = dataset.get("column_mapping")
-    snapshot = _dataset_snapshot(hashes, mapping)
+    snapshot = _dataset_snapshot(hashes, mapping, dataset.get("continuation_ref"))
     if dataset.get("source_sha256") != hashes or dataset.get("snapshot_sha256") != snapshot:
         raise ValueError("Original dataset checksums disagree with the snapshot")
     records, preview = prepare_import(
@@ -206,7 +251,24 @@ def _load_dataset(store, dataset_ref, *, verify_sources=False):
         )
     if any(dataset.get(name) != rows for name, rows in records.items()):
         raise ValueError("Dataset rows disagree with the original source records")
+    if continued:
+        anchor = dataset["continuation_ref"]
+        receipt = _document(store, anchor, "explorer_continuation")
+        counts = _counts(records["compounds"], records["observations"])
+        if (
+            store.describe(anchor)["parents"]
+            or dataset["derived_from"] != {**receipt["source"], "counts": counts}
+            or receipt["counts"] != counts
+            or receipt["source_sha256"] != hashes
+            or receipt["preview_sha256"] != preview["preview_sha256"]
+            or receipt["registry_fields"] != ["compound_id", "batch_id", "smiles"]
+        ):
+            raise ValueError("Continued dataset disagrees with its registered source provenance")
     return dataset, originals
+
+
+def _lineage(dataset):
+    return {k: dataset[k] for k in ("derived_from", "continuation_ref") if k in dataset}
 
 
 def _make_projection(dataset):
@@ -218,7 +280,9 @@ def _make_projection(dataset):
     )
     grid = reference["grid"]
     fixture = (
-        "column_mapping" not in dataset and dataset["source_sha256"] == reference["input_sha256"]
+        "column_mapping" not in dataset
+        and "continuation_ref" not in dataset
+        and dataset["source_sha256"] == reference["input_sha256"]
     )
     method = (
         {"name": "illustrative-reference/v1", "description": reference["description"]}
@@ -296,6 +360,7 @@ def open_map(run: RunContext, dataset_ref: str, projection_ref: str | None = Non
     map_doc = {**header, "points": points}
     view_context = {
         **map_doc,
+        **_lineage(dataset),
         "run_id": run.layout.run_id,
         "snapshot_sha256": dataset["snapshot_sha256"],
         "excluded_records": len(evidence.get("projection_exclusions", dataset["exclusions"])),
@@ -317,7 +382,9 @@ def open_map(run: RunContext, dataset_ref: str, projection_ref: str | None = Non
             for key in ("grid", "node_counts", "node_density"):
                 header.pop(key)
             header["geometry_in_map_ref"] = True
-    return _remember(run, "open_map", {**_scope(run), **header, "map_ref": ref})
+    return _remember(
+        run, "open_map", {**_scope(run), **header, **_lineage(dataset), "map_ref": ref}
+    )
 
 
 def _load_map_inputs(store, map_ref, *, verify_sources=False):
@@ -523,6 +590,7 @@ def _page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset):
     end = cursor + limit
     result = {
         **_scope(run),
+        **_lineage(dataset),
         "dataset_ref": map_doc["dataset_ref"],
         "map_ref": map_ref,
         "figure_ref": map_doc["figure_ref"],
@@ -586,7 +654,7 @@ def _with_page_depictions(run, page, *, include_depictions, dataset=None):
         # Mapped and fitted readers already reconciled the canonical rows with
         # the registered source files while opening the map. Original v1 maps
         # need only the registry here, without parsing unrelated structures.
-        if "column_mapping" not in dataset:
+        if "column_mapping" not in dataset and "continuation_ref" not in dataset:
             _verify_registry_smiles(store, page["dataset_ref"], dataset, rows[:MAX_RECORDS])
     return {**page, "depictions": depict_page(rows)}
 
@@ -638,6 +706,7 @@ def save_selection(
     digest = hashlib.sha256(_json(membership)).hexdigest()
     selected_view = {
         **map_doc,
+        **_lineage(dataset),
         "map_ref": map_ref,
         "run_id": run.layout.run_id,
         "snapshot_sha256": dataset["snapshot_sha256"],
@@ -801,6 +870,13 @@ def _mapped_assay_csv(data, assays, mapping):
     return bom + "".join(records).encode("utf-8")
 
 
+def _assay_export_mapping(dataset):
+    mapping = dataset.get("column_mapping", {}).get("assays")
+    if mapping is None and "continuation_ref" in dataset:
+        return {key: key for key in REQUIRED_FIELDS["assays"]}
+    return mapping
+
+
 def _encode_selection_files(rows, assays, assays_csv, structures_sdf, assay_mapping):
     if assay_mapping is not None:
         encoded_csv = _mapped_assay_csv(assays_csv, assays, assay_mapping)
@@ -829,7 +905,7 @@ def _load_selection_export(store, selection_ref):
         assays,
         originals["assays.csv"],
         originals.get("structures.sdf"),
-        dataset.get("column_mapping", {}).get("assays"),
+        _assay_export_mapping(dataset),
     )
     return records, encoded
 

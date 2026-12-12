@@ -203,7 +203,7 @@ def _handoff_targets(*handoff_refs):
 
 
 @contextmanager
-def _verified_handoff(handoff_ref, *, cursor, limit, require_exports=False):
+def _scoped_handoff_source(handoff_ref, *, require_exports=False):
     """Read the exact bound source under its context-local, read-only storage session."""
     [(target, include_exports)] = _handoff_targets(handoff_ref)
     if require_exports and not include_exports:
@@ -214,6 +214,16 @@ def _verified_handoff(handoff_ref, *, cursor, limit, require_exports=False):
     with S3.scoped_session_prefix(f"sessions/{session}"), S3.secure_local_reads():
         # scoped_session_prefix already matches the source: load does not touch the fallback.
         run = RunContext.load(run_id, session_id=session)
+        yield run, target, include_exports
+
+
+@contextmanager
+def _verified_handoff(handoff_ref, *, cursor, limit, require_exports=False):
+    with _scoped_handoff_source(handoff_ref, require_exports=require_exports) as (
+        run,
+        target,
+        include_exports,
+    ):
         actual, page = verified_selection(run, target["selection_ref"], cursor=cursor, limit=limit)
         if actual != target:
             raise ValueError(
@@ -325,8 +335,26 @@ def compare_local_handoffs(left_handoff_ref: str, right_handoff_ref: str) -> dic
             ) from None
 
 
-def export_handoff(recipient_run: RunContext, handoff_ref: str) -> dict:
+def verify_continuation_source(handoff_ref: str, expected_source: dict) -> None:
+    """Revalidate permission, immutable source and membership before replaying a continuation."""
+    from .continuation import _verified_inputs
+
+    with _scoped_handoff_source(handoff_ref, require_exports=True) as (run, target, _):
+        if target != expected_source:
+            raise ValueError("Continuation source differs from the authorized selection")
+        _verified_inputs(run, target["selection_ref"], expected=target)
+
+
+def export_handoff(
+    recipient_run: RunContext, handoff_ref: str, *, continue_analysis: bool = False
+) -> dict:
     """Publish only granted selection files and a local provenance record in the recipient run."""
+    if type(continue_analysis) is not bool:
+        raise ValueError("continue_analysis must be a boolean")
+    if continue_analysis:
+        from .continuation import _continue_export
+
+        return _continue_export(recipient_run, handoff_ref)
     with _verified_handoff(handoff_ref, cursor=0, limit=1, require_exports=True) as (
         source_run,
         source,
@@ -342,6 +370,10 @@ def export_handoff(recipient_run: RunContext, handoff_ref: str) -> dict:
             )
         files = read_selection_export(source_run, source["selection_ref"])
         counts = page["counts"]
+    return _publish_handoff_export(recipient_run, source, counts, files)
+
+
+def _publish_handoff_export(recipient_run, source, counts, files):
     # Cross-run references are recorded as evidence inside the receipt. The ledger's
     # artifact parent links can then stay entirely within the authorized recipient run.
     with (
