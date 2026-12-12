@@ -125,12 +125,15 @@ Flags:
 | `--allowed-host` | none | Host header allowed by MCP DNS-rebinding protection. Repeat for multiple public/proxy hosts. |
 | `--allowed-origin` | none | Origin header allowed by MCP DNS-rebinding protection. Repeat for multiple browser/client origins. |
 | `--disable-dns-rebinding-protection` | False | Disable MCP Host/Origin checks. Use only behind a trusted proxy or tunnel with equivalent controls. |
-| `--auth-token-env` | `CS_COPILOT_MCP_AUTH_TOKEN` | Environment variable containing a required HTTP bearer token. Auth is disabled when the variable is unset. |
+| `--auth-token-env` | `CS_COPILOT_MCP_AUTH_TOKEN` | Environment variable containing the shared credential in static bearer mode. |
 | `--auth-token` | unset | Direct bearer token value. Prefer `--auth-token-env` so secrets do not appear in process listings. |
 | `--auth-client-id` | `cs_copilot-mcp-client` | Client id attached to accepted static bearer tokens. |
 | `--auth-scope` | none | Required bearer-token scope. Can be supplied multiple times. |
 | `--auth-issuer-url` | endpoint URL | Issuer URL advertised in MCP protected-resource metadata. |
 | `--auth-resource-url` | endpoint URL | Public MCP resource URL advertised in auth metadata. Set this to the HTTPS URL seen by remote clients. |
+| `--auth-introspection-url` | unset | Select delegated OAuth for one existing `explorer-readonly` run over Streamable HTTP. Requires explicit issuer, resource URL, scope, session and run. |
+| `--auth-introspection-client-id` | unset | Confidential client that calls the issuer’s HTTPS introspection endpoint. Supply its secret in `CS_COPILOT_MCP_INTROSPECTION_SECRET`. |
+| `--auth-subject` | unset | Exact issuer-issued subject authorized to read the pinned run in delegated OAuth mode. |
 | `--session-id` | auto-generated | Storage prefix used as the session root. |
 | `--run-id` | new run | Resume an existing v2 run in the selected session. Its stored workflow must be compatible with the selected profile. |
 | `--profile` | `standard` | Strict tool discovery and invocation allowlist. `standard` is the all-capabilities profile; domain profiles are least-privilege surfaces. Can also be set with `CS_COPILOT_MCP_PROFILE`. |
@@ -225,14 +228,15 @@ through a reachable HTTPS URL. For a local workstation or private network,
 use OpenAI Secure MCP Tunnel when available, or a trusted reverse proxy/tunnel
 that terminates HTTPS and restricts access.
 
-OpenAI's current ChatGPT app auth guidance says ChatGPT cannot present custom
-API keys. Do not enable `CS_COPILOT_MCP_AUTH_TOKEN` for a plain ChatGPT
-connector unless your tunnel or reverse proxy injects the header before the
-request reaches cs_copilot. For a direct ChatGPT production connector, use
-Secure MCP Tunnel / OpenAI client identification controls, or implement proper
-OAuth 2.1 resource metadata and per-tool `securitySchemes`. The static bearer
-token option in this package is intended for clients such as Codex and for
-private proxy/tunnel deployments that can attach `Authorization`.
+For a hosted ChatGPT app or Claude connector reading one Explorer run, configure
+the native delegated OAuth endpoint. ChemSpace publishes protected-resource
+metadata and tool scopes. The host signs in through your authorization server,
+and ChemSpace checks each token against the configured subject, audience and
+scopes. Supply the host with the public HTTPS MCP URL. [Private Explorer setup](testing/explorer-clients.md#http-access-for-incoming-clients)
+
+For a deployment using `CS_COPILOT_MCP_AUTH_TOKEN`, a trusted gateway can
+authenticate the ChatGPT user and attach the fixed upstream credential.
+Clients such as Codex can also supply a configured bearer token directly.
 
 If you use a reverse proxy for ChatGPT, keep Host/Origin validation aligned
 with the external URL. A proxy that forwards `Host: <your-host>` needs

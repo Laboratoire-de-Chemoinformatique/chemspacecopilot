@@ -1,6 +1,6 @@
 # Open a saved Explorer selection in Claude or ChatGPT
 
-Use the same saved map and selection across clients. These recipes expose three native MCP tools for one existing run. They read original records, inspect a map, and compare selections. ChemSpace still writes operational events when it serves requests. A model host can receive the records that its user asks a tool to return.
+Use the same saved map and selection across clients. The local and fixed-token recipes below expose three native MCP tools for one existing run. They read original records, inspect a map, and compare selections. ChemSpace writes operational events when it serves tool requests. A model host can receive the records that its user asks a tool to return.
 
 ## Prepare the run
 
@@ -29,6 +29,10 @@ The manifest targets macOS. The backend uses POSIX descriptor-relative file oper
 
 ## Private HTTPS for a single account
 
+For institutional sign-in in hosted ChatGPT or Claude, use Explorer’s delegated OAuth endpoint. Bind one existing run and one authorized subject to a dedicated HTTPS URL. The host obtains a token from your identity provider, and ChemSpace verifies the token when the host reads the run. Both `chemspace-explorer-mcp` and `cscopilot-mcp` support this mode with the MCP extra. [Hosted client setup and discovery check](../mcp/chatgpt_remote.md)
+
+### Existing gateway with a fixed upstream token
+
 Run the upstream on a Linux workstation or server with the workspace and the full MCP environment. Keep the upstream process and the TLS gateway on the same machine. Provide a random `CS_COPILOT_MCP_AUTH_TOKEN` through your service manager or secret store. Set the external URL to the address used by the client.
 
 ```sh
@@ -43,8 +47,8 @@ The launcher requires a nonempty upstream token and an existing local run. It bi
 | Host | How to connect |
 | --- | --- |
 | **ChatGPT with Secure MCP Tunnel** | Where your account and workspace permit it, a local outbound tunnel can connect ChatGPT to the private installation. Follow the tunnel setup and use the **fixed-run stdio** command below as the local MCP command. In ChatGPT Plugins, choose **Add custom MCP server → Tunnel** and select the associated tunnel. [OpenAI’s connection guide](https://developers.openai.com/plugins/deploy/connect-chatgpt) · [Tunnel provisioning steps](../mcp/secure_mcp_tunnel.md) |
-| **ChatGPT with an HTTPS gateway** | Provide a client-reachable HTTPS endpoint. For account sign-in, the gateway must implement MCP OAuth 2.1 with protected-resource and issuer discovery, a client registration or identification mode supported by ChatGPT, PKCE and audience/scope validation. Restrict authorization to the intended account. After verification the gateway replaces the inbound Authorization header with the private upstream bearer. Advertise the protected tools’ OAuth security schemes as required by the host. Add the HTTPS `/mcp` URL as a custom MCP server and complete sign-in. The native ChemSpace verifier accepts one configured token. Implementing the OAuth side and externally advertised tool metadata belongs to the gateway deployment. [OpenAI authentication](https://developers.openai.com/plugins/build/auth) |
-| **Claude remote connector** | Provide an authenticated HTTPS endpoint reachable from Anthropic’s network. In connector settings add the full `/mcp` URL. Where available, choose **API key → Authorization: Bearer** and supply the token value alone. With this configuration the TLS gateway forwards the Authorization header to the upstream. Everyone who can use that connector shares its credential, so limit access to one owner. An identity-aware OAuth gateway is also possible. A workstation-only VPN address requires another reachable route. [Anthropic’s remote connector and sign-in options](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) |
+| **ChatGPT with a fixed-token upstream** | Configure the gateway to authenticate the intended user, advertise the OAuth metadata and protected tool scopes to ChatGPT, and attach the private upstream bearer after authorization. Add the gateway’s HTTPS `/mcp` URL as the custom MCP server and sign in. [OpenAI authentication](https://developers.openai.com/plugins/build/auth) |
+| **Claude remote connector with a fixed token** | Provide an authenticated HTTPS endpoint reachable from Anthropic’s network. In connector settings add the full `/mcp` URL. Where available, choose **API key → Authorization: Bearer** and supply the token value alone. The TLS gateway forwards that header to the upstream. Everyone who can use this connector shares its credential, so limit access to one owner. [Anthropic’s remote connector and sign-in options](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) |
 
 For the OpenAI tunnel's stdio profile, configure this command with the **absolute values** from your saved run. Set `CHEMSPACE_WORKSPACE` and `USE_S3=false` in the tunnel service environment. This route starts the local command directly and has no HTTP upstream bearer.
 
