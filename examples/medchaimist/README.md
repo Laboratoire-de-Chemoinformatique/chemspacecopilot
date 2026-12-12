@@ -39,6 +39,20 @@ python examples/medchaimist/selection.py config --local-handoffs \
   --command /absolute/path/to/chemspace-explorer-mcp
 ```
 
+If you installed only the Explorer wheel, you can enter the configuration directly. Replace both example paths with your server executable and your plugin's workspace. Merge this entry into your existing `mcp_servers.json`.
+
+```json
+{
+  "chemspace-explorer": {
+    "transport": "stdio",
+    "command": "/absolute/path/to/chemspace-explorer-mcp",
+    "args": ["--profile", "explorer-readonly", "--local-handoffs"],
+    "env": {"USE_S3": "false", "CHEMSPACE_WORKSPACE": "/absolute/path/to/chemspace-workspace"},
+    "agents": ["chemist"]
+  }
+}
+```
+
 Use that entry in MedChAImist's native MCP settings. In Codex or Claude Code ask for a **local handoff link** to a saved selection. In MedChAImist ask **“Open this link using explorer_open_handoff and show the original assay rows.”** The link is enough to read the selection in a fresh chat. For a workbench table of selected map nodes, structures, assays and provenance, pass the same link to `selection.py show` using the MedChAImist interpreter. Pass it to `selection.py read` with `--cursor` and `--limit` to read a particular page.
 
 MedChAImist can also create a link. Add `--local-handoffs` to a writable server entry attached to the source run. Ask the chemist agent to share the saved selection, or run `selection.py share SELECTION_REF` with the MedChAImist interpreter.
