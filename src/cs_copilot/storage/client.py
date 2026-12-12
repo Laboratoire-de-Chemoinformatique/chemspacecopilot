@@ -78,6 +78,7 @@ _SESSION_PREFIX: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "cs_copilot_s3_prefix",
     default=None,
 )
+_SECURE_LOCAL_READS = contextvars.ContextVar("cs_copilot_secure_local_reads", default=False)
 _WRITE_BOUNDARY: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "cs_copilot_storage_write_boundary",
     default=None,
@@ -847,6 +848,18 @@ class S3(metaclass=_S3Meta):
 
     @classmethod
     @contextmanager
+    def secure_local_reads(cls) -> Iterator[None]:
+        """Read durable, session-relative files without following links in this context."""
+        if is_s3_enabled():
+            raise ValueError("Secure local reads require local storage")
+        token = _SECURE_LOCAL_READS.set(True)
+        try:
+            yield
+        finally:
+            _SECURE_LOCAL_READS.reset(token)
+
+    @classmethod
+    @contextmanager
     def observe_writes(
         cls,
         boundary: str,
@@ -1479,6 +1492,15 @@ class S3(metaclass=_S3Meta):
         """
         config = get_s3_config()
         write_mode = cls._is_write_mode(mode)
+        if _SECURE_LOCAL_READS.get():
+            if (
+                mode not in {"r", "rt", "rb"}
+                or cls._is_explicit_local_path(rel)
+                or cls._is_s3_url(rel)
+            ):
+                raise PermissionError("Expected a read-only path relative to the local session")
+            source = cls._open_local_verified_source(rel)
+            return source if mode == "rb" else io.TextIOWrapper(source, encoding="utf-8")
         if not write_mode:
             read_key = cls._verified_read_key(rel)
             staged = (

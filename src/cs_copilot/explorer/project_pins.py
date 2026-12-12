@@ -227,11 +227,37 @@ class _PinLedger:
         }
 
 
-def _open_target(workspace, session, run_id, selection, *, cursor=0, limit=1):
+def verified_selection(run, selection, *, cursor=0, limit=1):
+    """Verify the immutable selection and its registered source graph before returning a page."""
     from cs_copilot.explorer.artifacts import ExplorerStore
-    from cs_copilot.explorer.cli import _workspace_scope
     from cs_copilot.explorer.service import get_selection
     from cs_copilot.workflows.working_set import artifact_id_for_ref
+
+    store = ExplorerStore(run)
+    info = store.describe(selection)
+    if info["kind"] != "explorer_selection":
+        raise ValueError("Expected a saved Explorer selection")
+    pending, visited = [selection], set()
+    while pending:
+        ref = pending.pop()
+        if ref in visited:
+            continue
+        visited.add(ref)
+        record = run.verify_artifact(artifact_id_for_ref(ref, run.layout.run_id))
+        pending.extend(record.provenance.get("parents", ()))
+    opened = get_selection(run, selection, cursor=cursor, limit=limit)
+    target = {
+        "session_id": run.layout.session_id,
+        "run_id": run.layout.run_id,
+        "selection_ref": selection,
+        "selection_sha256": info["sha256"],
+        "membership_sha256": opened["membership_sha256"],
+    }
+    return target, opened
+
+
+def _open_target(workspace, session, run_id, selection, *, cursor=0, limit=1):
+    from cs_copilot.explorer.cli import _workspace_scope
 
     if not workspace.is_absolute() or workspace.anchor.startswith(("//", "\\\\")):
         raise ValueError("A project pin requires an absolute local workspace path")
@@ -243,28 +269,8 @@ def _open_target(workspace, session, run_id, selection, *, cursor=0, limit=1):
             run = RunContext.load(run_id, session_id=session)
             if run.layout.session_id != session or run.layout.run_id != run_id:
                 raise ValueError("Pin source run or session differs from its stored identity")
-            store = ExplorerStore(run)
-            info = store.describe(selection)
-            if info["kind"] != "explorer_selection":
-                raise ValueError("A project pin must point to a saved Explorer selection")
-            pending, visited = [selection], set()
-            while pending:
-                ref = pending.pop()
-                if ref in visited:
-                    continue
-                visited.add(ref)
-                record = run.verify_artifact(artifact_id_for_ref(ref, run_id))
-                pending.extend(record.provenance.get("parents", ()))
-            opened = get_selection(run, selection, cursor=cursor, limit=limit)
-            target = {
-                "workspace": str(workspace),
-                "session_id": session,
-                "run_id": run_id,
-                "selection_ref": selection,
-                "selection_sha256": info["sha256"],
-                "membership_sha256": opened["membership_sha256"],
-            }
-            return target, opened
+            target, opened = verified_selection(run, selection, cursor=cursor, limit=limit)
+            return {"workspace": str(workspace), **target}, opened
 
 
 def execute_project(args, workspace=None):
