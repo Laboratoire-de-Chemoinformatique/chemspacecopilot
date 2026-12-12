@@ -139,7 +139,7 @@ def test_app_negotiation_keeps_native_tool_and_result(saved, extension, resource
 
 
 @asynccontextmanager
-async def browser_host(browser_api, tool, asset, call_tool):
+async def browser_host(browser_api, tool, asset, call_tool, *, secure=False):
     async with browser_api() as playwright:
         executable = playwright.chromium.executable_path
         if not Path(executable).is_file():
@@ -148,9 +148,18 @@ async def browser_host(browser_api, tool, asset, call_tool):
         try:
             page = await browser.new_page(viewport={"width": 1000, "height": 950})
             external = []
-            page.on("request", lambda req: external.append(req.url))
             await page.expose_function("nativeRead", call_tool)
-            await page.set_content((Path(__file__).parent / "explorer_app_host.html").read_text())
+            html = (Path(__file__).parent / "explorer_app_host.html").read_text()
+            if secure:
+                # An in-memory HTTPS document enables Web Crypto inside the opaque sandbox.
+                url = "https://explorer-host.test/"
+                await page.route(
+                    url, lambda route: route.fulfill(content_type="text/html", body=html)
+                )
+                await page.goto(url)
+            else:
+                await page.set_content(html)
+            page.on("request", lambda req: external.append(req.url))
 
             async def open_view(result, arguments, tool_definition=tool):
                 await page.evaluate(
@@ -246,6 +255,189 @@ async def render_app(saved, browser_api, browser_expect):
 def test_local_host_renders_and_pages_the_negotiated_resource(saved):
     playwright = pytest.importorskip("playwright.async_api")
     asyncio.run(render_app(saved, playwright.async_playwright, playwright.expect))
+
+
+def test_on_demand_drawings_match_the_displayed_structures_and_scope(saved):
+    from cs_copilot.explorer.service import import_dataset, open_map
+    from cs_copilot.storage import S3
+    from cs_copilot.workflows import RunContext
+
+    playwright = pytest.importorskip("playwright.async_api")
+    expect = playwright.expect
+    with S3.scoped_session_prefix("sessions/" + saved["session_id"]):
+        run = RunContext.load(saved["run_id"], session_id=saved["session_id"])
+        source = import_dataset(
+            run,
+            (
+                "compound_id,batch_id,smiles\nA,01,C[C@H](O)C(=O)O\nA,02,C[C@@H](O)C(=O)O\n"
+                + "L,03,"
+                + "C" * 129
+                + "\nD,04,CCO\nE,05,O\n"
+            ).encode(),
+            b"observation_id,compound_id,batch_id,assay_id,endpoint,relation,value,unit\nr,A,01,example,IC50,<,10,nM\n",
+        )
+        multi_batch = open_map(run, source["dataset_ref"])
+
+    async def check():
+        async with connection(saved, APP_CAPABILITY) as session:
+            tools = {t.name: t for t in (await session.list_tools()).tools}
+            tool = tools[TOOL]
+            [asset] = (await session.read_resource(tool.meta["ui"]["resourceUri"])).contents
+            calls = []
+            mutation = None
+
+            async def fetch(name, args):
+                result = await session.call_tool(name, args)
+                assert not result.isError
+                return result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+            async def read(params):
+                calls.append(params)
+                result = await fetch(params["name"], params["arguments"])
+                if mutation:
+                    mutation(result)
+                return result
+
+            args = {"selection_ref": saved["selection_ref"], "limit": 2, "cursor": 0}
+            first = await fetch(TOOL, args)
+            async with browser_host(
+                playwright.async_playwright, tool, asset, read, secure=True
+            ) as (page, mount, external):
+                await mount(first, args)
+                frame = page.frame_locator("iframe")
+                structures = frame.get_by_role("table", name="Structure records")
+                images = structures.get_by_role("img")
+                show = frame.get_by_role("button", name="Show 2D drawings")
+                hide = frame.get_by_role("button", name="Hide 2D drawings")
+                await expect(show).to_be_enabled()
+                assert not calls
+                await show.focus()
+                await page.keyboard.press("Enter")
+                await expect(images).to_have_count(2)
+                assert calls == [{"name": TOOL, "arguments": {**args, "include_depictions": True}}]
+                for i, (compound, batch, stereo) in enumerate(
+                    [("A", "A1", "C[C@H](O)"), ("B", "B1", "C[C@@H](O)")], 1
+                ):
+                    row = structures.get_by_role("row").nth(i)
+                    await expect(row).to_contain_text(stereo)
+                    await expect(
+                        row.get_by_role("img", name=f"2D structure of {compound}, batch {batch}")
+                    ).to_be_visible()
+                pixels = await images.evaluate_all("""nodes => nodes.map(c => ({
+                    png: c.toDataURL(), ink: c.getContext("2d").getImageData(0,0,c.width,c.height).data.some(
+                    (v,i) => i % 4 !== 3 && v < 160)}))""")
+                assert all(item["ink"] for item in pixels) and pixels[0]["png"] != pixels[1]["png"]
+                await frame.get_by_role("button", name="Next").click()
+                await expect(frame.locator("#assays")).to_contain_text("r03")
+                await expect(images).to_have_count(0)
+                assert calls[-1]["arguments"] == {**args, "cursor": 2, "include_depictions": True}
+                await frame.get_by_role("button", name="Previous").click()
+                await expect(images).to_have_count(2)
+                await hide.click()
+                await expect(images).to_have_count(0)
+                assert len(calls) == 3
+
+                def strip_images(result):
+                    result["content"] = [b for b in result["content"] if b["type"] != "image"]
+
+                def swap_images(result):
+                    result["content"][1:] = reversed(result["content"][1:])
+
+                def drop_one_image(result):
+                    result["content"].pop()
+
+                def change_source(result):
+                    result["structuredContent"]["data"]["compounds"][0]["smiles"] = "CCO"
+
+                for transform, note in [
+                    (strip_images, "0 of 2"),
+                    (drop_one_image, "0 of 2"),
+                    (swap_images, "0 of 2"),
+                    (change_source, "differs from the displayed source page"),
+                ]:
+                    mutation = transform
+                    await show.click()
+                    await expect(frame.locator("#drawing-status")).to_contain_text(note)
+                    await expect(images).to_have_count(0)
+                    await expect(structures).to_contain_text("C[C@H](O)")
+                    await expect(frame.locator("#assays")).to_contain_text("r02")
+                    await hide.click()
+
+                for key, value in [
+                    ("source_smiles_sha256", "0" * 64),
+                    ("batch_id", "B1"),
+                    ("width", 1),
+                ]:
+
+                    def change_first_record(result, field=key, replacement=value):
+                        result["structuredContent"]["data"]["depictions"]["records"][0][
+                            field
+                        ] = replacement
+
+                    mutation = change_first_record
+                    await show.click()
+                    await expect(images).to_have_count(1)
+                    await expect(images).to_have_attribute(
+                        "aria-label", "2D structure of B, batch B1"
+                    )
+                    await hide.click()
+                mutation = None
+                # An original opt-in read can be rendered directly from the text envelope
+                # and native PNGs, with no additional tool call by the widget.
+                example = {**args, "limit": 3, "include_depictions": True}
+                initial_images = await fetch(TOOL, example)
+                assert (
+                    "data"
+                    not in initial_images["structuredContent"]["data"]["depictions"]["records"][0]
+                )
+                before = len(calls)
+                await mount({"content": initial_images["content"]}, example)
+                await expect(images).to_have_count(2)
+                await expect(frame.locator("#assays")).to_contain_text("r03")
+                assert len(calls) == before
+                if target := os.getenv("CHEMSPACE_MCP_DRAWINGS_SCREENSHOT"):
+                    await frame.locator("main").screenshot(path=target, animations="disabled")
+                inspect = "explorer_inspect_view"
+                for selector in (
+                    {"nodes": ["N7"]},
+                    {"compounds": ["A", "B"]},
+                    {"region": ["N4", "N8"]},
+                ):
+                    view_args = {"map_ref": saved["map_ref"], "cursor": 0, "limit": 1, **selector}
+                    await mount(await fetch(inspect, view_args), view_args, tools[inspect])
+                    await show.click()
+                    await expect(images).to_have_count(1)
+                    assert calls[-1] == {
+                        "name": inspect,
+                        "arguments": {**view_args, "include_depictions": True},
+                    }
+                    await expect(frame.locator("#structures")).to_contain_text("C[C@H](O)")
+                batch_args = {"map_ref": multi_batch["map_ref"], "cursor": 0, "limit": 5}
+                await mount(await fetch(inspect, batch_args), batch_args, tools[inspect])
+                await show.click()
+                await expect(frame.locator("#drawing-status")).to_contain_text(
+                    "3 of 4 drawings verified in this preview of 5"
+                )
+                await expect(images).to_have_count(3)
+                await expect(images.nth(0)).to_have_attribute(
+                    "aria-label", "2D structure of A, batch 01"
+                )
+                await expect(images.nth(1)).to_have_attribute(
+                    "aria-label", "2D structure of A, batch 02"
+                )
+                await expect(structures.get_by_role("row").nth(3)).to_contain_text("drawing limit")
+                await expect(structures.get_by_role("row").nth(5)).to_contain_text(
+                    "Outside drawing preview"
+                )
+                await expect(frame.locator("#assays")).to_contain_text("<")
+                legacy = deepcopy(tool.inputSchema)
+                del legacy["properties"]["include_depictions"]
+                await mount(first, args, tool.model_copy(update={"inputSchema": legacy}))
+                await expect(structures).to_contain_text("C[C@H](O)")
+                await expect(frame.locator("#drawing-toggle")).to_be_hidden()
+                assert not external
+
+    asyncio.run(check())
 
 
 def test_inspect_rectangle_pins_map_and_pages_original_evidence(saved):
@@ -668,13 +860,17 @@ async def render_shared_selection(saved, browser_api, expect):
         )
         [asset] = (await reader.read_resource(tool.meta["ui"]["resourceUri"])).contents
         args = {"handoff_ref": handle, "limit": 1, "cursor": 0}
-        calls = []
+        calls, depiction_calls = [], []
         changed_field = None
 
         async def read_page(params):
             assert params["name"] == tool.name
             arguments = params["arguments"]
-            assert arguments == {**args, "cursor": arguments["cursor"]}
+            expected = {**args, "cursor": arguments["cursor"]}
+            if "include_depictions" in arguments:
+                expected["include_depictions"] = True
+                depiction_calls.append(arguments)
+            assert arguments == expected
             calls.append(arguments["cursor"])
             result = await reader.call_tool(tool.name, arguments)
             assert result.structuredContent["status"] == "success", result.content
@@ -688,7 +884,11 @@ async def render_shared_selection(saved, browser_api, expect):
         assert data["membership_sha256"] == saved["membership_sha256"]
         assert data["run_id"] == saved["run_id"] and data["session_id"] == saved["session_id"]
         assert "map_summary" not in data
-        async with browser_host(browser_api, tool, asset, read_page) as (page, mount, external):
+        async with browser_host(browser_api, tool, asset, read_page, secure=True) as (
+            page,
+            mount,
+            external,
+        ):
             await mount(first, args)
             frame = page.frame_locator("iframe")
             await expect(frame.get_by_role("heading", name="Selected nodes")).to_be_visible()
@@ -712,6 +912,22 @@ async def render_shared_selection(saved, browser_api, expect):
             await frame.locator("#previous").click()
             await expect(frame.locator("#assays")).to_contain_text("r02")
             assert calls == [0, 1, 2, 1]
+            show = frame.get_by_role("button", name="Show 2D drawings")
+            hide = frame.get_by_role("button", name="Hide 2D drawings")
+            await show.click()
+            await expect(
+                frame.get_by_role("img", name="2D structure of B, batch B1")
+            ).to_be_visible()
+            assert depiction_calls == [{**args, "cursor": 1, "include_depictions": True}]
+            await hide.click()
+            changed_field = "selection_sha256"
+            await show.click()
+            await expect(frame.locator("#drawing-status")).to_contain_text(
+                "differs from the displayed source page"
+            )
+            await expect(frame.get_by_role("img")).to_have_count(0)
+            await expect(frame.locator("#assays")).to_contain_text("r02")
+            await hide.click()
 
             for changed_field in (
                 "handoff_ref",

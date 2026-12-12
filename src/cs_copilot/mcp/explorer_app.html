@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-+bjwGxZxzWDLoG/zfawB+zlYgyRXz1m59uJPpXIK/F4='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-M7Tt0fwR1UbxxW73MIyYaU02+5QQAWuNQC/rce5pt7o='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ChemSpace Explorer</title>
 <style>
 :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
@@ -52,6 +52,11 @@ table { border-collapse: collapse; font-size: .9rem; }
 .source th { white-space: nowrap; }
 .source td { overflow-wrap: anywhere; min-width: 3rem; }
 #page { margin-top: 1rem; display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+.structure-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .3rem 1rem; }
+#drawing-toggle { padding: .27rem .65rem; font-size: .85rem; }
+.depiction { width: min(14rem, 39vw); min-width: 7rem; vertical-align: middle; }
+.depiction canvas { display: block; width: 100%; height: auto; background: white; border-radius: .25rem; }
+#drawing-status { font-size: .84rem; margin-top: .3rem; }
 details { margin-top: .8rem; }
 summary { cursor: pointer; }
 #references dd, #comparison-refs dd { font: .82rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
@@ -120,7 +125,10 @@ button:disabled { opacity: .48; cursor: default; }
       </fieldset>
     </div>
   </section>
-  <section aria-labelledby="structures-title"><h2 id="structures-title">Structure records</h2><div id="structures"></div></section>
+  <section aria-labelledby="structures-title"><div class="structure-heading"><h2 id="structures-title">Structure records</h2>
+    <button id="drawing-toggle" type="button" aria-controls="structures" aria-pressed="false" hidden>Show 2D drawings</button></div>
+    <div id="structures"></div><p id="drawing-status" class="note" role="status"></p>
+  </section>
   <section aria-labelledby="assays-title"><h2 id="assays-title">Assay observations</h2><div id="assays"></div></section>
   <nav id="page" aria-label="Source record pages">
     <button id="previous" type="button" disabled>Previous</button><button id="next" type="button" disabled>Next</button>
@@ -147,6 +155,7 @@ let parentOrigin = null, initialized = false, cancelled = false, receivedResult 
 let tool = null, input = null, canCall = false, page = null, cursor = 0, limit = 100;
 let nextId = 2, pending = null, resize = null, lastHeight = 0;
 let regionSupported = false, geometry = null, deferredInspection = null;
+let drawingSupported = false, drawingsWanted = false, drawingGeneration = 0;
 
 function element(tag, text, className) {
   const item = document.createElement(tag);
@@ -360,6 +369,116 @@ function recordTable(title, fields, rows) {
     for (const [key] of fields) tr.insertCell().textContent = record[key] ?? "—";
   }
   scroller.append(table); return scroller;
+}
+function clearDrawings() {
+  drawingGeneration++;
+  $("structures").querySelectorAll(".depiction").forEach(cell => cell.remove());
+  $("drawing-status").textContent = "";
+}
+function canRequestDrawings() {
+  const key = readTools.get(tool);
+  return drawingSupported && canCall && key && input && page && input[key] === page[key] &&
+    ["map_ref", "dataset_ref", "run_id", "session_id", key].every(k => typeof page[k] === "string" && page[k]) &&
+    (tool !== "explorer_get_selection" || !!page.membership_sha256) &&
+    (tool !== handoffTool || sourceIdentity.every(k => typeof page[k] === "string" && page[k]));
+}
+function drawingControl() {
+  const button = $("drawing-toggle"), canRequest = canRequestDrawings();
+  button.hidden = !readTools.has(tool) || (!drawingsWanted && !(canRequest && page?.compounds?.length));
+  button.disabled = !!pending || cancelled || (!drawingsWanted && !canRequest);
+  button.setAttribute("aria-pressed", String(drawingsWanted));
+  button.textContent = drawingsWanted ? "Hide 2D drawings" : "Show 2D drawings";
+}
+function resultData(result) {
+  let envelope = result?.structuredContent;
+  const text = result?.content?.find(block => block?.type === "text")?.text;
+  if (!envelope && typeof text === "string") { try { envelope = JSON.parse(text); } catch {} }
+  if (result?.isError || envelope?.status === "error") throw new Error(envelope?.error?.message || text || "Explorer tool returned an error.");
+  if (envelope?.status !== "success" || !object(envelope.data)) throw new Error("The Explorer result is unavailable.");
+  return envelope.data;
+}
+function samePageRows(original, received, fields) {
+  return Array.isArray(original) && Array.isArray(received) && original.length === received.length &&
+    original.every((row, i) => object(row) && object(received[i]) && fields.every(([key]) => row[key] === received[i][key]));
+}
+function drawingsMatchPage(data) {
+  const shape = key => JSON.stringify(data[key] ?? null) === JSON.stringify(page[key] ?? null);
+  return sourceIdentity.every(key => data[key] === page[key]) &&
+    ["region", "region_bounds", "region_corner_nodes", "next_cursor"].every(shape) &&
+    ["structure_records", "source_compounds", "assay_observations"].every(key => data.counts?.[key] === page.counts?.[key]) &&
+    samePageRows(page.compounds, data.compounds, structureFields) && samePageRows(page.observations, data.observations, assayFields);
+}
+async function sha256(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function drawStructure(row, meta, block) {
+  const unavailable = "Drawing could not be verified.";
+  if (!object(meta) || typeof row.smiles !== "string" || typeof row.compound_id !== "string" || typeof row.batch_id !== "string" ||
+      meta.compound_id !== row.compound_id || meta.batch_id !== row.batch_id ||
+      await sha256(new TextEncoder().encode(row.smiles)) !== meta.source_smiles_sha256) return unavailable;
+  if (typeof meta.unavailable === "string") return meta.unavailable.slice(0, 200) || "Drawing unavailable.";
+  if (!block) return "Image unavailable in this host response.";
+  if (meta.mime_type !== "image/png" || block.mimeType !== "image/png" || meta.width !== 320 || meta.height !== 220 ||
+      typeof block.data !== "string" || block.data.length > 65536) return unavailable;
+  let bitmap;
+  try {
+    const bytes = Uint8Array.from(atob(block.data), c => c.charCodeAt(0));
+    const header = new DataView(bytes.buffer);
+    if (bytes.length < 33 || bytes.length > 49152 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a ||
+        header.getUint32(8) !== 13 || header.getUint32(12) !== 0x49484452 || header.getUint32(16) !== meta.width ||
+        header.getUint32(20) !== meta.height || await sha256(bytes) !== meta.sha256) return unavailable;
+    bitmap = await createImageBitmap(new Blob([bytes], {type: "image/png"}));
+    if (bitmap.width !== meta.width || bitmap.height !== meta.height) return unavailable;
+    const canvas = element("canvas"); canvas.width = meta.width; canvas.height = meta.height;
+    canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", "2D structure of " + row.compound_id + ", batch " + row.batch_id);
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    return canvas;
+  } catch { return unavailable; }
+  finally { bitmap?.close(); }
+}
+async function showDrawings(result, data) {
+  clearDrawings();
+  if (!drawingsWanted || !page?.compounds?.length) return;
+  const revision = drawingGeneration, rows = page.compounds, note = $("drawing-status"), summary = data.depictions;
+  if (!drawingsMatchPage(data)) { note.textContent = "The drawing response differs from the displayed source page."; return; }
+  if (!globalThis.crypto?.subtle || typeof createImageBitmap !== "function") {
+    note.textContent = "Original SMILES shown. This host lacks verified PNG display."; return;
+  }
+  if (!object(summary) || summary.page_structure_count !== rows.length || !Array.isArray(summary.records) ||
+      summary.records.length !== Math.min(rows.length, 4) || !summary.records.every(object)) {
+    note.textContent = "Drawing metadata unavailable for this page. Original SMILES are shown."; return;
+  }
+  const records = summary.records, images = Array.isArray(result.content) ? result.content.filter(b => b?.type === "image") : [];
+  const complete = images.length === records.filter(r => typeof r.unavailable !== "string").length;
+  note.textContent = "Verifying the drawings against the original SMILES…";
+  let index = 0;
+  const rendered = await Promise.all(records.map((record, i) => {
+    const image = complete && typeof record.unavailable !== "string" ? images[index++] : null;
+    return drawStructure(rows[i], record, image);
+  }));
+  if (cancelled || !drawingsWanted || revision !== drawingGeneration) return;
+  const table = $("structures").querySelector("table");
+  if (!table || table.tBodies[0].rows.length !== rows.length) return;
+  const th = element("th", "2D structure", "depiction"); th.scope = "col"; table.tHead.rows[0].prepend(th);
+  let shown = 0;
+  for (const [i, tr] of Array.from(table.tBodies[0].rows).entries()) {
+    const cell = element("td", undefined, "depiction");
+    if (rendered[i] instanceof HTMLCanvasElement) { shown++; cell.append(rendered[i]); }
+    else cell.textContent = rendered[i] ?? "Outside drawing preview";
+    tr.prepend(cell);
+  }
+  const renderer = summary.renderer;
+  const provenance = renderer?.name === "RDKit" && typeof renderer.version === "string" && renderer.version.length <= 60 ?
+    " · RDKit " + renderer.version : "";
+  note.textContent = shown + " of " + records.length + " drawings verified" +
+    (rows.length > records.length ? " in this preview of " + rows.length + " structure records" : " on this page") + provenance;
+}
+function updateDrawings(result, data) {
+  const revision = drawingGeneration + 1;
+  showDrawings(result, data).catch(() => {
+    if (!cancelled && drawingsWanted && revision === drawingGeneration) $("drawing-status").textContent = "Drawing unavailable. Original SMILES are shown.";
+  });
 }
 function comparisonCells(map) {
   if (map?.origin !== "lower-left" || map.count_unit !== "distinct_source_compounds" ||
@@ -575,14 +694,10 @@ function updateNavigation() {
   $("next").disabled = !ready || !count(next) || next <= cursor;
   $("page-hint").textContent = count(next) && next > cursor ? "Next cursor " + next : "";
   refreshRegionControls();
+  drawingControl();
 }
 function showPage(result, offset, expectedRegion) {
-  let envelope = result?.structuredContent;
-  const text = result?.content?.find(block => block?.type === "text")?.text;
-  if (!envelope && typeof text === "string") { try { envelope = JSON.parse(text); } catch {} }
-  if (result?.isError || envelope?.status === "error") throw new Error(envelope?.error?.message || text || "Explorer tool returned an error.");
-  if (envelope?.status !== "success" || !object(envelope.data)) throw new Error("The Explorer result is unavailable.");
-  const data = envelope.data;
+  const data = resultData(result);
   if (tool === "explorer_compare_selections" || (!tool && data.left_ref && data.right_ref)) {
     showComparison(data); return;
   }
@@ -594,6 +709,9 @@ function showPage(result, offset, expectedRegion) {
   const shared = tool === handoffTool;
   if (shared && (!input || sourceIdentity.some(key => typeof data[key] !== "string" || !data[key] || (page && data[key] !== page[key])))) {
     throw new Error("Could not verify the shared selection’s source identity.");
+  }
+  if (drawingsWanted && page && readTools.has(tool) && sourceIdentity.some(key => data[key] !== page[key])) {
+    throw new Error("This page belongs to a different source.");
   }
   const nextGeometry = shared ? null : mapGrid(data.map_summary);
   if (tool === inspectTool) {
@@ -627,6 +745,7 @@ function showPage(result, offset, expectedRegion) {
   else mapFigure(data.map_summary);
   regionControls(corners);
   sourceTable("structures", "Structure records", structureFields, data.compounds, values.structure_records);
+  updateDrawings(result, data);
   sourceTable("assays", "Assay observations", assayFields, data.observations, values.assay_observations);
   const references = $("references");
   references.replaceChildren();
@@ -648,23 +767,33 @@ function initialResult(result) {
   }
   try { showPage(result, cursor); } catch (error) { status(error.message); }
 }
-function requestPage(args, offset, expectedRegion) {
+function requestPage(args, offset, expectedRegion, drawingsOnly = false) {
   if (pending || cancelled || !canCall || !readTools.has(tool) || !input || !page || !count(offset)) return;
   const id = nextId++;
-  pending = {id, offset, expectedRegion, timer: setTimeout(() => { finishRequest(); status("Page request timed out. Retry from the current page."); }, 30000)};
-  updateNavigation(); status("Loading source records…");
-  post({id, method: "tools/call", params: {name: tool, arguments: {...args, cursor: offset}}});
+  pending = {id, offset, expectedRegion, drawingsOnly, timer: setTimeout(() => { finishRequest(); status("Page request timed out. Retry from the current page."); }, 30000)};
+  updateNavigation();
+  const request = {...args, cursor: offset};
+  delete request.include_depictions;
+  if (drawingsWanted && (drawingSupported || input.include_depictions === true)) request.include_depictions = true;
+  if (drawingsOnly) $("drawing-status").textContent = "Loading structure drawings…";
+  else status("Loading source records…");
+  post({id, method: "tools/call", params: {name: tool, arguments: request}});
 }
-function inspectRegion(region, offset = 0, expected = null) {
+function inspectRegion(region, offset = 0, expected = null, drawingsOnly = false) {
   if (!regionMode()) return;
   const args = {map_ref: input.map_ref, limit};
   if (region) args.region = region;
-  requestPage(args, offset, expected);
+  requestPage(args, offset, expected, drawingsOnly);
 }
-function changePage(offset) {
-  if (regionMode()) inspectRegion(page.region || null, offset, page.region ? {requested: page.region, canonical: page.region, bounds: page.region_bounds} : null);
-  else requestPage(input, offset);
+function changePage(offset, drawingsOnly = false) {
+  if (regionMode()) inspectRegion(page.region || null, offset, page.region ? {requested: page.region, canonical: page.region, bounds: page.region_bounds} : null, drawingsOnly);
+  else requestPage(input, offset, undefined, drawingsOnly);
 }
+$("drawing-toggle").addEventListener("click", () => {
+  if (pending || cancelled) return;
+  if (drawingsWanted) { drawingsWanted = false; clearDrawings(); drawingControl(); }
+  else if (canRequestDrawings()) { drawingsWanted = true; changePage(cursor, true); }
+});
 $("first-corner").addEventListener("change", refreshRegionControls);
 $("opposite-corner").addEventListener("change", refreshRegionControls);
 $("inspect-region").addEventListener("click", () => {
@@ -693,6 +822,7 @@ function onMessage(event) {
     const definition = msg.result.hostContext?.toolInfo?.tool;
     tool = definition?.name;
     regionSupported = tool === inspectTool && !!definition.inputSchema?.properties?.region;
+    drawingSupported = readTools.has(tool) && !!definition.inputSchema?.properties?.include_depictions;
     canCall = readTools.has(tool) && object(msg.result.hostCapabilities?.serverTools);
     setTheme(msg.result.hostContext?.theme);
     post({method: "ui/notifications/initialized", params: {}});
@@ -711,11 +841,15 @@ function onMessage(event) {
   if (msg.method === "ping" && msg.id !== undefined) { post({id: msg.id, result: {}}); return; }
   if (cancelled) return;
   if (pending && msg.id === pending.id && !msg.method) {
-    const {offset, expectedRegion} = pending; finishRequest();
+    const {offset, expectedRegion, drawingsOnly} = pending; finishRequest();
     try {
       if (msg.error) throw new Error(msg.error.message || "The host declined the page request.");
-      showPage(msg.result, offset, expectedRegion);
-    } catch (error) { status(error.message); }
+      if (drawingsOnly) updateDrawings(msg.result, resultData(msg.result));
+      else showPage(msg.result, offset, expectedRegion);
+    } catch (error) {
+      if (drawingsOnly) $("drawing-status").textContent = "Drawing unavailable. Original SMILES are shown.";
+      else status(error.message);
+    }
     return;
   }
   if (msg.id !== undefined) return;
@@ -727,6 +861,7 @@ function onMessage(event) {
     case "ui/notifications/tool-input":
       if (!input && object(params.arguments)) {
         input = params.arguments;
+        drawingsWanted = input.include_depictions === true && readTools.has(tool);
         cursor = count(input.cursor) ? input.cursor : 0;
         limit = count(input.limit) && input.limit > 0 ? input.limit : 100;
         if (deferredInspection) { const result = deferredInspection; deferredInspection = null; initialResult(result); }
