@@ -142,6 +142,8 @@ async def codex_tools(
                 return envelope["data"]
 
             async def read_resource(uri):
+                if other_than_run is not None:
+                    assert not uri.startswith(f"cscopilot://runs/{other_than_run}/")
                 result = await rpc.call(
                     "mcpServer/resource/read",
                     threadId=thread_id,

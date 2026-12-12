@@ -10,11 +10,46 @@ import sys
 from pathlib import Path
 
 import pytest
-from rdkit import Chem
 
 from .claude_plugin_probe import save_selection
 from .test_codex_medchaimist import _offline_sandbox, codex_tools, install_codex_plugin
 from .test_medchaimist_handoff import verify_native_readback
+
+
+def verify_n7_export(sdf, assays_csv, hashes, expected_observations):
+    """Check downloaded bytes against the two original SDF records and three assay rows."""
+    from rdkit import Chem
+
+    assert hashes == {
+        "sdf": hashlib.sha256(sdf).hexdigest(),
+        "csv": hashlib.sha256(assays_csv).hexdigest(),
+    }
+    # Digests of records A/A1, B/B1 and CSV rows r01–r03 in the shipped source files.
+    assert hashes == {
+        "sdf": "a8384429460f75894e33421d24e4cb9e453880f8b758c58210abd78915827c00",
+        "csv": "920d196def9c53381f39143e43dd1acfd759ccf937fb4e0e3927d717106060aa",
+    }
+    structures = [
+        (
+            mol.GetProp("compound_id"),
+            mol.GetProp("batch_id"),
+            mol.GetProp("series_tag"),
+            Chem.MolToSmiles(mol),
+        )
+        for mol in Chem.ForwardSDMolSupplier(io.BytesIO(sdf))
+    ]
+    assert structures == [
+        ("A", "A1", "pair-A", "C[C@H](O)C(=O)O"),
+        ("B", "B1", "pair-B", "C[C@@H](O)C(=O)O"),
+    ]
+    assays = list(csv.DictReader(io.StringIO(assays_csv.decode("utf-8"), newline="")))
+    assert assays == expected_observations
+    assert [(r["observation_id"], r["relation"], r["value"], r["unit"]) for r in assays] == [
+        ("r01", "=", "10", "nM"),
+        ("r02", "<", "10", "nM"),
+        ("r03", "=", "20", "nM"),
+    ]
+    return structures, assays
 
 
 async def _verify_in_codex(command, project, env, saved):
@@ -59,30 +94,10 @@ async def _verify_in_codex(command, project, env, saved):
             assert manifest[key] == page[key]
         sdf = await read_resource(manifest["sdf_ref"])
         csv_bytes = await read_resource(manifest["csv_ref"])
-        assert manifest["output_sha256"] == {
-            "sdf": hashlib.sha256(sdf).hexdigest(),
-            "csv": hashlib.sha256(csv_bytes).hexdigest(),
-        }
-        structures = [
-            (
-                mol.GetProp("compound_id"),
-                mol.GetProp("batch_id"),
-                mol.GetProp("series_tag"),
-                Chem.MolToSmiles(mol),
-            )
-            for mol in Chem.ForwardSDMolSupplier(io.BytesIO(sdf))
-        ]
-        assert structures == [
-            ("A", "A1", "pair-A", "C[C@H](O)C(=O)O"),
-            ("B", "B1", "pair-B", "C[C@@H](O)C(=O)O"),
-        ]
-        assays = list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8"), newline="")))
-        assert assays == page["observations"] == saved["observations"]
-        assert [(r["observation_id"], r["relation"], r["value"], r["unit"]) for r in assays] == [
-            ("r01", "=", "10", "nM"),
-            ("r02", "<", "10", "nM"),
-            ("r03", "=", "20", "nM"),
-        ]
+        assert saved["observations"] == page["observations"]
+        structures, assays = verify_n7_export(
+            sdf, csv_bytes, manifest["output_sha256"], page["observations"]
+        )
         stored = json.loads(await read_resource(selection_ref))
         dataset = json.loads(await read_resource(page["dataset_ref"]))
         membership = {

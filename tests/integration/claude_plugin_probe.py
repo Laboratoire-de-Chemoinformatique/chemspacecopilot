@@ -41,9 +41,10 @@ def _stream(message, block, reason):
 
 
 class _SelectionTurn:
-    def __init__(self, map_ref, *, share=False, example=None):
+    def __init__(self, map_ref, *, share=False, include_exports=False, example=None):
         self.map_ref = map_ref
         self.example = example
+        self.include_exports = include_exports
         self.operations = (
             ["save_selection"] if map_ref else ["import_dataset", "open_map", "save_selection"]
         )
@@ -92,6 +93,8 @@ class _SelectionTurn:
                 args = {"dataset_ref": self.results["import_dataset"]["dataset_ref"]}
             elif op == "share_selection":
                 args = {"selection_ref": self.results["save_selection"]["selection_ref"]}
+                if self.include_exports:
+                    args["include_exports"] = True
             else:
                 args = {
                     "map_ref": self.map_ref or self.results["open_map"]["map_ref"],
@@ -241,6 +244,8 @@ def _prompt(binary, project, env, turn, *, expected_tools=None):
                 prompt += (
                     " Explicitly share the saved selection and give me its local handoff reference."
                 )
+                if turn.include_exports:
+                    prompt += " Allow the recipient to export the selected CSV and SDF."
             send(
                 {
                     "type": "user",

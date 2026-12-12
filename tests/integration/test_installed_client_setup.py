@@ -14,11 +14,16 @@ from pathlib import Path
 import pytest
 
 from .claude_plugin_probe import _messages, _prompt, _SelectionTurn
+from .test_claude_codex_handoff import verify_n7_export
 from .test_codex_medchaimist import EXPLORER_TOOLS, codex_tools
 from .test_medchaimist_handoff import EXAMPLE, config, run_host_command
 
 PLUGIN = "chemspace-copilot@chemspace-local"
-LOCAL_TOOLS = EXPLORER_TOOLS | {"explorer_share_selection", "explorer_open_handoff"}
+LOCAL_TOOLS = EXPLORER_TOOLS | {
+    "explorer_share_selection",
+    "explorer_open_handoff",
+    "explorer_export_handoff",
+}
 READONLY_TOOLS = {
     "explorer_inspect_view",
     "explorer_get_selection",
@@ -168,7 +173,7 @@ def _check_installed_commands(root, cli):
 
 
 def _share_with_configured_claude(claude, project, env):
-    turn = _SelectionTurn(None, share=True, example="explorer-v1")
+    turn = _SelectionTurn(None, share=True, include_exports=True, example="explorer-v1")
     with ThreadingHTTPServer(("127.0.0.1", 0), _messages(turn)) as host:
         thread = threading.Thread(target=host.serve_forever, daemon=True)
         thread.start()
@@ -190,9 +195,44 @@ def _share_with_configured_claude(claude, project, env):
             thread.join(timeout=5)
     assert not turn.error, turn.error
     assert list(turn.results) == turn.operations
+    assert turn.results["share_selection"]["include_exports"] is True
     # Pass on the reference visible in the native Claude reply.
     assert reply.strip() == turn.results["share_selection"]["handoff_ref"]
     return turn.results["save_selection"], reply.strip()
+
+
+async def _open_and_export_in_codex(codex, project, env, handoff, source_run_id):
+    async with codex_tools(
+        [codex],
+        project,
+        env,
+        plugin_id=PLUGIN,
+        expected_tools=LOCAL_TOOLS,
+        other_than_run=source_run_id,
+    ) as (invoke, read_resource):
+        page = await invoke("explorer_open_handoff", handoff_ref=handoff)
+        assert page["include_exports"] is True
+        exported = await invoke("explorer_export_handoff", handoff_ref=handoff)
+        assert exported["run_id"] != source_run_id
+        assert exported["counts"] == page["counts"]
+        assert exported["membership_sha256"] == page["membership_sha256"]
+        for key in ("selection_sha256", "selection_ref", "run_id", "session_id"):
+            assert exported["source"][key] == page[key]
+        for key in ("manifest_ref", "csv_ref", "sdf_ref"):
+            assert exported[key].startswith(f"cscopilot://runs/{exported['run_id']}/artifacts/")
+        # Read through the native client's actual tool session. Codex may use a
+        # separate MCP process when it initially discovers available resources.
+        run = json.loads(
+            await read_resource(f"cscopilot://runs/{exported['run_id']}/manifest.json")
+        )
+        assert run["run_id"] == exported["run_id"] and run["session_id"] == exported["session_id"]
+        manifest = json.loads(await read_resource(exported["manifest_ref"]))
+        for key in ("csv_ref", "sdf_ref", "counts", "membership_sha256", "output_sha256"):
+            assert manifest[key] == exported[key]
+        sdf = await read_resource(exported["sdf_ref"])
+        assays = await read_resource(exported["csv_ref"])
+        verify_n7_export(sdf, assays, manifest["output_sha256"], page["observations"])
+        return page
 
 
 def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_path):
@@ -255,18 +295,9 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
     receiver = tmp_path / "fresh Codex project"
     receiver.mkdir()
 
-    async def open_shared():
-        async with codex_tools(
-            [codex],
-            receiver,
-            env,
-            plugin_id=PLUGIN,
-            expected_tools=LOCAL_TOOLS,
-            other_than_run=saved["run_id"],
-        ) as (invoke, _):
-            return await invoke("explorer_open_handoff", handoff_ref=handoff)
-
-    reopened = asyncio.run(open_shared())
+    reopened = asyncio.run(
+        _open_and_export_in_codex(codex, receiver, env, handoff, saved["run_id"])
+    )
     assert reopened["handoff_ref"] == handoff
     assert reopened["selection_ref"] == saved["selection_ref"]
     assert reopened["membership_sha256"] == saved["membership_sha256"]
