@@ -88,6 +88,17 @@ def test_oauth_discovery_pkce_introspection_and_readonly_run(tmp_path, saved):
                 source = response.structuredContent["data"]
                 for key in ("selection_ref", "run_id", "session_id", "membership_sha256"):
                     assert source[key] == saved[key]
+                response = await client.call_tool(
+                    "explorer_inspect_view", {"map_ref": source["map_ref"], "region": ["N7", "N5"]}
+                )
+                assert not response.isError
+                rectangle = response.structuredContent["data"]
+                assert (rectangle["region"], rectangle["region_bounds"]) == (
+                    ["N4", "N8"],
+                    [1, 1, 2, 2],
+                )
+                for key in ("run_id", "session_id", "map_ref", "compounds", "observations"):
+                    assert rectangle[key] == source[key]
                 assert [(r["compound_id"], r["batch_id"]) for r in source["compounds"]] == [
                     ("A", "A1"),
                     ("B", "B1"),

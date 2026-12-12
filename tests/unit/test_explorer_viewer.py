@@ -59,6 +59,25 @@ def test_scriptless_tables_preserve_source_assays_and_stereo(reference):
     assert not doc.xpath("//script[@src]|//link[@href]|//img[@src]")
 
 
+def test_offline_region_marks_empty_cells_and_keeps_source_rows_scoped(reference):
+    doc = html.fromstring(
+        render_view(
+            *reference,
+            selected_keys={("A", "A1"), ("B", "B1")},
+            region=["N4", "N8"],
+            region_bounds=[1, 1, 2, 2],
+        ).decode()
+    )
+    assert set(doc.xpath("//a[@data-in-region]/b/text()")) == {"N4", "N5", "N7", "N8"}
+    assert doc.xpath("//a[@aria-label='N4, 0 distinct compounds, inside saved region']")
+    assert doc.xpath("//dt[text()='Region corners']/following-sibling::dd[1]/text()") == [
+        "N4 to N8"
+    ]
+    assert doc.xpath("//dt[text()='Cells in region']/following-sibling::dd[1]/text()") == ["4"]
+    records = doc.get_element_by_id("overview").text_content()
+    assert "< 10 nM" in records and "r04" not in records
+
+
 def test_saved_views_filter_embedded_content_and_retain_empty_cells(reference):
     doc = html.fromstring(render_view(*reference, selected_keys={("B", "B1")}).decode())
     assert "Saved selection" in doc.text_content()
@@ -200,3 +219,20 @@ def test_fitted_view_keeps_native_node_coordinates_and_source_counts(reference, 
         assert len(lookup) == side * side and ["N2", 1, 1, 2] in lookup
         assert lookup[-1] == [f"N{side * side}", 0, side, side]
         assert len(doc.xpath("//section[@class='records']")) == 2
+        region_doc = html.fromstring(
+            render_view(
+                source,
+                rows,
+                assays,
+                selected_keys={("B", "B1")},
+                region=[grid[1][0], grid[3][4]],
+                region_bounds=[0, 1, 4, 3],
+            ).decode()
+        )
+        encoded = region_doc.xpath("//img[@class='fitted-heatmap']/@src")[0]
+        highlighted = base64.b64decode(encoded.split(",", 1)[1])
+        assert highlighted == map_png(grid, counts, method, region_bounds=(0, 1, 4, 3))
+        assert highlighted != png
+        assert region_doc.xpath(
+            "//dt[text()='Cells in region']/following-sibling::dd[1]/text()"
+        ) == ["15"]

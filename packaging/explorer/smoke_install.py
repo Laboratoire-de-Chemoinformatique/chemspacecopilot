@@ -51,6 +51,7 @@ def smoke(command: str, full_cli: str | None = None):
         second_selection = run(
             "save", "--map", mapped["map_ref"], "--compound", "B", "--compound", "C"
         )
+        rectangle = run("save", "--map", mapped["map_ref"], "--region", "N8", "N4")
         ref = saved["selection_ref"]
         # All writers have exited. Restore to a new root with the original path absent.
         # This catches stored absolute filenames that a same-workspace restart would miss.
@@ -67,6 +68,13 @@ def smoke(command: str, full_cli: str | None = None):
         bound = resumed["measurement_evidence"]["r02"]
         assert (bound["normalized_value"], bound["normalized_relation"]) == (8.0, ">")
         assert "r02" in (second / "selection.html").read_text(encoding="utf-8")
+        reopened_region = run(
+            "get", "--selection", rectangle["selection_ref"], "--html", "region.html", cwd=second
+        )
+        assert reopened_region["region"] == ["N4", "N8"]
+        assert reopened_region["membership_sha256"] == resumed["membership_sha256"]
+        assert reopened_region["observations"] == resumed["observations"]
+        assert "N4 to N8" in (second / "region.html").read_text(encoding="utf-8")
         if full_cli:
             full = run("explorer", "get", "--selection", ref, cwd=second, executable=full_cli)
             assert full["membership_sha256"] == saved["membership_sha256"]
@@ -103,7 +111,7 @@ def smoke(command: str, full_cli: str | None = None):
         assert [mol.GetProp("series_tag") for mol in mols] == ["pair-A", "pair-B"]
         assert len({Chem.MolToSmiles(mol) for mol in mols}) == 2
         print(
-            "Verified installed Explorer import, map, cold restore, selection comparison PNG and CSV/SDF export."
+            "Verified installed Explorer import, map, region, cold restore, selection comparison PNG and CSV/SDF export."
         )
 
 

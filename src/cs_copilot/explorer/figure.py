@@ -8,13 +8,30 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
 
-def map_png(grid, counts, method):
+def map_png(grid, counts, method, *, region_bounds=None):
     figure = Figure(figsize=(6.4, 4.8), dpi=110, layout="constrained")
     canvas = FigureCanvasAgg(figure)
     axes = figure.subplots()
     values = [[counts[node] for node in row] for row in grid]
     maximum = max(1, max(max(row) for row in values))
     image = axes.imshow(values, origin="lower", cmap="Blues", vmin=0, vmax=maximum)
+    if region_bounds is not None:
+        from matplotlib.patches import Rectangle
+        from matplotlib.patheffects import withStroke
+
+        left, bottom, right, top = region_bounds
+        outline = Rectangle(
+            (left - 0.5, bottom - 0.5),
+            right - left + 1,
+            top - bottom + 1,
+            fill=False,
+            edgecolor="#6137a0",
+            linewidth=2,
+            clip_on=False,
+            zorder=4,
+            path_effects=[withStroke(linewidth=4, foreground="white")],
+        )
+        axes.add_patch(outline)
     if len(grid) <= 8 and len(grid[0]) <= 8:
         for y, row in enumerate(grid):
             for x, node in enumerate(row):

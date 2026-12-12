@@ -117,10 +117,12 @@ def _intervals(edges: list) -> list[str]:
     ]
 
 
-def _dense_map(grid, counts, method, detail_nodes, targets):
+def _dense_map(grid, counts, method, detail_nodes, targets, region_bounds):
     from .figure import map_png
 
-    raster = base64.b64encode(map_png(grid, counts, method)).decode("ascii")
+    raster = base64.b64encode(map_png(grid, counts, method, region_bounds=region_bounds)).decode(
+        "ascii"
+    )
     # The image covers every cell. A compact lookup keeps every exact count accessible
     # without generating thousands of focusable controls and tables in a printed view.
     lookup = [
@@ -155,6 +157,8 @@ def render_view(
     assays: list[dict],
     *,
     selected_keys: set[tuple[str, str]] | None = None,
+    region: list[str] | None = None,
+    region_bounds: list[int] | None = None,
 ) -> bytes:
     """Render a map or saved membership. The HTML embeds bounded source previews per node.
 
@@ -167,6 +171,11 @@ def render_view(
     nodes = [node for row in grid for node in row]
     if len(set(nodes)) != len(nodes):
         raise ValueError("Map node identifiers must be unique")
+    # The selection service resolves these against the complete registered grid.
+    if (region is None) != (region_bounds is None):
+        raise ValueError("Rendering a saved region requires its corner names and grid bounds")
+    if region_bounds is not None:
+        left, bottom, right, top = region_bounds
     previews = {node: _Preview() for node in nodes}
     overview = _Preview()
     projected = {
@@ -205,7 +214,7 @@ def render_view(
     if dense:
         occupied = (node for node in nodes if counts[node])
         detail_nodes = sorted(occupied, key=lambda node: -counts[node])[:_PREVIEW_LIMIT]
-        map_controls = _dense_map(grid, counts, method, detail_nodes, targets)
+        map_controls = _dense_map(grid, counts, method, detail_nodes, targets, region_bounds)
     else:
         cells = []
         if fitted:
@@ -213,12 +222,15 @@ def render_view(
             ylabels = range(1, len(grid) + 1)
         for y in reversed(range(len(grid))):  # Match the lower-left origin of the PNG.
             cells.append(f'<span class="tick">{_text(ylabels[y])}</span>')
-            for node in grid[y]:
+            for x, node in enumerate(grid[y]):
                 count = len(previews[node].ids)
                 shade = (4 * count + maximum - 1) // maximum if maximum else 0
+                in_region = region_bounds is not None and left <= x <= right and bottom <= y <= top
+                region_attr = ' data-in-region="true"' if in_region else ""
+                region_label = ", inside saved region" if in_region else ""
                 cells.append(
                     f'<a class="cell shade-{shade}" href="#{targets[node]}" data-view="{targets[node]}" '
-                    f'aria-label="{_text(node)}, {_quantity(count, "distinct compound")}">'
+                    f'aria-label="{_text(node)}, {_quantity(count, "distinct compound")}{region_label}"{region_attr}>'
                     f"<b>{_text(node)}</b><span>{count}</span></a>"
                 )
         cells.append("<span></span>")
@@ -229,6 +241,13 @@ def render_view(
             f'<span>X · {_text(method.get("x", "Grid column"))}</span></div>'
         )
     evidence = [("Method", method["name"]), ("Map status", "Rendered from stored assignments")]
+    if region is not None:
+        evidence.extend(
+            [
+                ("Region corners", f"{region[0]} to {region[1]}"),
+                ("Cells in region", (right - left + 1) * (top - bottom + 1)),
+            ]
+        )
     for key, label in (
         ("run_id", "Run"),
         ("dataset_ref", "Dataset"),
@@ -268,6 +287,10 @@ def render_view(
     )
     if fitted:
         caption += " Counts use hard assignments. Weighted GTM density is a separate measure."
+    style = _STYLE
+    if region is not None:
+        caption += " The purple outline marks the saved region, including its empty cells."
+        style += "\n.cell[data-in-region]{border:3px solid #6137a0}"
     derived = map_doc.get("derived_observations", {})
     panels = [_panel("overview", overview_title, overview, derived)]
     panels.extend(
@@ -278,7 +301,7 @@ def render_view(
     markup = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; {image_policy}script-src 'sha256-{script_hash}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>{map_title} · ChemSpace Explorer</title><style>{_STYLE}</style></head><body>
+<title>{map_title} · ChemSpace Explorer</title><style>{style}</style></head><body>
 <header><div class="wrap">ChemSpace Copilot <span>/ Explorer</span></div></header>
 <main class="wrap"><h1>{map_title}</h1><p class="description">{_text(description)}</p>
 <div class="workspace"><section class="map card" aria-label="Compound map"><div class="toolbar"><h2>Compound map</h2>
