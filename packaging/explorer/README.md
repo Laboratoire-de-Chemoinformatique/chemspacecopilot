@@ -12,7 +12,7 @@ For your own CSVs, run `chemspace-explorer preview --registry registry.csv --ass
 
 ## Connect an MCP client
 
-Install the optional server from the checkout with `python -m pip install './packaging/explorer[mcp]'`. For a local wheel, use `python -m pip install './cs_copilot_explorer-0.4.1rc5-py3-none-any.whl[mcp]'`. The extra adds the MCP SDK to the CPU application.
+Install the optional server from the checkout with `python -m pip install './packaging/explorer[mcp]'`. For a local wheel, use `python -m pip install './cs_copilot_explorer-0.4.1rc6-py3-none-any.whl[mcp]'`. The extra adds the MCP SDK to the CPU application.
 
 With Codex or Claude Code installed, run `chemspace-explorer setup codex`, `chemspace-explorer setup claude`, or `chemspace-explorer setup codex claude`. To configure another local MCP client, set its stdio command to the absolute path of `chemspace-explorer-mcp`. The default `explorer` profile supports importing, mapping, selecting and exporting. To inspect an existing run, pass `--profile explorer-readonly --session-id SESSION --run-id RUN` and set `CHEMSPACE_WORKSPACE` to its local workspace.
 
