@@ -121,7 +121,13 @@ def _render_templates(source, server, workspace):
         spec = value["mcpServers"][PLUGIN]
         spec.update(
             command=server,
-            args=["--default-profile", "explorer", "--default-workspace", str(workspace)],
+            args=[
+                "--default-profile",
+                "explorer",
+                "--default-workspace",
+                str(workspace),
+                "--local-handoffs-if-explorer",
+            ],
         )
         spec.setdefault("env", {})["USE_S3"] = "false"
         content[path] = _json(value)

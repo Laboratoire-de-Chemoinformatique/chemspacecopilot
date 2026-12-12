@@ -95,7 +95,13 @@ def test_setup_cli_install_repeat_and_independent_upgrade(tmp_path, hosts, capsy
     for manifest in (".mcp.json", ".codex-plugin/plugin.json"):
         spec = json.loads((source / manifest).read_bytes())["mcpServers"]["chemspace-copilot"]
         assert spec["command"] == server and spec["env"]["USE_S3"] == "false"
-        assert spec["args"] == ["--default-profile", "explorer", "--default-workspace", str(target)]
+        assert spec["args"] == [
+            "--default-profile",
+            "explorer",
+            "--default-workspace",
+            str(target),
+            "--local-handoffs-if-explorer",
+        ]
     writes.clear()
     commands.main(["setup", "codex", "claude", "--workspace", str(target)])
     assert not writes
@@ -103,6 +109,50 @@ def test_setup_cli_install_repeat_and_independent_upgrade(tmp_path, hosts, capsy
     assert writes == [("claude", "update")] and versions["claude"] != first
     assert _plugin(root, "codex") == source and versions["codex"] == first
     assert _plugin(root, "claude") != source
+
+
+def test_updated_skill_refreshes_both_installed_host_caches(tmp_path, monkeypatch, hosts):
+    _, versions, writes, _ = hosts
+    repository = client_setup._template_root("cs-copilot")
+    templates = tmp_path / "templates"
+    skill = Path("plugins/chemspace-copilot/skills/chemspace-explorer/SKILL.md")
+    for source in (
+        *client_setup._MARKETS,
+        *(client_setup._PLUGIN_DIR / p for p in client_setup._PLUGIN_FILES),
+    ):
+        target = templates / source
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((repository / source).read_bytes())
+    (templates / skill).write_text("Previous Explorer skill")
+    monkeypatch.setattr(client_setup, "_template_root", lambda distribution: templates)
+    client_setup.setup_clients(["codex", "claude"])
+    previous = versions.copy()
+    writes.clear()
+
+    (templates / skill).write_bytes((repository / skill).read_bytes())
+    client_setup.setup_clients(["codex", "claude"])
+    assert writes == [("codex", "add"), ("claude", "update")]
+    assert versions["codex"] == versions["claude"] != previous["codex"]
+    root = client_setup._market_location()
+    for client in versions:
+        current = _plugin(root, client) / "skills/chemspace-explorer/SKILL.md"
+        assert current.read_bytes() == (repository / skill).read_bytes()
+
+
+def test_generated_full_server_preserves_profile_overrides(tmp_path, hosts, monkeypatch):
+    from cs_copilot.mcp.__main__ import _parse_args
+
+    client_setup.setup_clients(["codex", "claude"], tmp_path / "workspace")
+    root = client_setup._market_location()
+    for client, manifest in (("codex", ".codex-plugin/plugin.json"), ("claude", ".mcp.json")):
+        document = json.loads((_plugin(root, client) / manifest).read_bytes())
+        spec = document["mcpServers"]["chemspace-copilot"]
+        monkeypatch.setenv("USE_S3", spec["env"]["USE_S3"])
+        for profile in ("explorer", "explorer-readonly", "standard"):
+            monkeypatch.setenv("CS_COPILOT_MCP_PROFILE", profile)
+            effective = _parse_args(spec["args"])
+            assert effective.profile == profile
+            assert effective.local_handoffs is (profile != "standard")
 
 
 def test_refuse_other_market_and_modified_generated_files(tmp_path, hosts):
