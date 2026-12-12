@@ -59,7 +59,8 @@ def test_registration_shares_instances_within_server_and_isolates_servers(monkey
         del profile, opt_in_groups
         return iter(specs)
 
-    def fake_build_tool(spec, instance, ctx):
+    def fake_build_tool(spec, instance, ctx, *, allow_idempotency_key=True):
+        assert allow_idempotency_key
         adapted.append((spec.mcp_name, instance, ctx))
 
         def tool() -> None:

@@ -635,7 +635,21 @@ def _record_delegation(team: Any, runtime: Any, envelope: HandoffEnvelope) -> Ha
         return envelope
     binding = getattr(team, BINDING_ATTRIBUTE, None)
     known_artifacts = set(runtime.refresh().artifacts)
-    unknown_inputs = [item for item in envelope.input_artifact_ids if item not in known_artifacts]
+    verified_inputs = []
+    unknown_inputs = []
+    for item in envelope.input_artifact_ids:
+        if item in known_artifacts:
+            verified_inputs.append(item)
+            continue
+        resolved = runtime.resolve_working_reference(item)
+        if resolved["status"] == "ambiguous":
+            raise ValueError(
+                f"Ambiguous handoff input {item!r}; choose one of {resolved['matches']}"
+            )
+        if resolved["status"] == "resolved":
+            verified_inputs.append(resolved["ref"].rsplit("/", 1)[1])
+        else:
+            unknown_inputs.append(item)
     if unknown_inputs:
         # The coordinator of a free-form chat often names session objects
         # (dataset or map ids) here; only registered run artifacts can be
@@ -655,9 +669,7 @@ def _record_delegation(team: Any, runtime: Any, envelope: HandoffEnvelope) -> Ha
         run_id=run.run_id,
         workflow_slug=run.workflow_slug,
         trace_id=run.trace_id,
-        input_artifact_ids=tuple(
-            item for item in envelope.input_artifact_ids if item in known_artifacts
-        ),
+        input_artifact_ids=tuple(dict.fromkeys(verified_inputs)),
     )
     try:
         created = _ensure_ad_hoc_task(runtime, envelope)

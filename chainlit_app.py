@@ -21,6 +21,7 @@ from chainlit.types import ThreadDict
 from dotenv import load_dotenv
 
 from cs_copilot.agents.session_runs import (
+    ChatRunRecoveryError,
     ensure_agno_session_run,
     finalize_agno_turn,
     restore_team_session_state,
@@ -843,6 +844,10 @@ async def main(user_msg: cl.Message):
                 chat_run = await asyncio.to_thread(
                     ensure_agno_session_run, session_agent, session_id=thread_id
                 )
+            except ChatRunRecoveryError as error:
+                logger.error("Saved chat run requires recovery", exc_info=True)
+                await cl.Message(content=str(error), author="assistant").send()
+                return
             except Exception:
                 logger.warning("Could not attach the chat's workflow run", exc_info=True)
 

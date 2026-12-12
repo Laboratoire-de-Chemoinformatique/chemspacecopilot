@@ -30,6 +30,14 @@ DEFAULT_REQUIRED_TOOLS = (
     "mol_validate_design_candidates",
     "peptide_validate_design_candidates",
     "synplanner_identify_input",
+    "explorer_preview_import",
+    "explorer_import_dataset",
+    "explorer_open_map",
+    "explorer_inspect_view",
+    "explorer_save_selection",
+    "explorer_get_selection",
+    "explorer_compare_selections",
+    "explorer_export_selection",
 )
 
 EXPECTED_INSTRUCTION_SNIPPETS = (
@@ -302,8 +310,12 @@ async def _open_streamable_http_client(endpoint_url: str, auth_token: str | None
 
 
 def _validate_server_instructions(instructions: str | None) -> int:
+    from .server import EXPLORER_INSTRUCTIONS
+
     if not instructions:
         raise CheckError("MCP endpoint did not expose server instructions")
+    if instructions in EXPLORER_INSTRUCTIONS.values():
+        return len(instructions)
     missing = [snippet for snippet in EXPECTED_INSTRUCTION_SNIPPETS if snippet not in instructions]
     if missing:
         raise CheckError(
@@ -510,11 +522,16 @@ async def _probe_server(
                     ):
                         raise CheckError("workflow-run manifest resource was not exposed")
 
+                    discovery_tool = (
+                        "mcp_bootstrap"
+                        if "mcp_bootstrap" in tool_names
+                        else "explorer_inspect_view"
+                    )
                     fetch_id = await _verify_search_fetch(
                         session,
-                        query="mcp bootstrap",
-                        expected_id="tool:mcp_bootstrap",
-                        required_text=("Tool: mcp_bootstrap",),
+                        query=discovery_tool,
+                        expected_id=f"tool:{discovery_tool}",
+                        required_text=(f"Tool: {discovery_tool}",),
                     )
                     if "chembl_fetch_compounds" in tool_names:
                         fetch_id = await _verify_search_fetch(

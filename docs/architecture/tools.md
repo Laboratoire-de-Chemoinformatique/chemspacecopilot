@@ -53,6 +53,33 @@ no local database configuration.
 Local SQL deployments are useful for high-volume or offline queries. Database
 connection settings are documented in the installation guide and `.env.example`.
 
+To reproduce a compound import, configure the toolkit in the Python, agent or
+MCP server process. For example, use a local release file with these settings.
+
+```sh
+export CHEMBL_SQLITE_PATH=/datasets/chembl_36/chembl_36.db
+export CHEMBL_BACKEND=sqlite
+export CHEMBL_SOURCE_POLICY=pinned
+export CHEMBL_EXPECTED_RELEASE=ChEMBL_36
+```
+
+Python callers can pass `backend`, `source_policy` and `expected_release`
+directly to `ChemblToolkit`. A pinned `fetch_compounds()` verifies the release
+before and after the full set of keywords and stops if the source is missing or
+the release disagrees. With `source_policy="allow-fallback"`, a failed attempt
+is discarded and the full query runs again on the next configured backend.
+Every accepted backend must satisfy the same release requirement. Both modes
+bypass the REST client's data cache. The paged Python `query()` interface is
+available under the default `auto` policy.
+
+Each successful import writes `source_provenance` in the dataset evidence JSON.
+It records the requested and resolved backend, attempted sources, release,
+UTC times, query, filters, units, and row counts. The SHA-256 identifies the
+retrieved observations CSV after deduplication and before curation. SQL
+uses the release's `version.name`, and REST uses its status endpoint. These
+checks rely on the source publishing consistent release metadata. SQL results and
+SDK pagination do not expose an audited page count, so the field is null.
+
 ## SynPlanner backend
 
 The `SynPlannerToolkit` wrapper and the external SynPlanner/CGRtools stack are

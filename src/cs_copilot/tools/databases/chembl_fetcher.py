@@ -9,7 +9,9 @@ Provides pluggable backends (REST API, MySQL) for the ChemblToolkit.
 import logging
 import os
 from abc import ABC, abstractmethod
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urljoin
 
 from .base import DatabaseError
 
@@ -52,6 +54,10 @@ class ChemblDataFetcher(ABC):
         Returns list of activity dicts matching the requested fields.
         """
 
+    def source_release(self) -> str | None:
+        """Return the database's reported release, or None when it cannot be verified."""
+        return None
+
     @abstractmethod
     def connect(self) -> None:
         """Establish and validate connection. Raises DatabaseError on failure."""
@@ -77,8 +83,21 @@ class RestChemblFetcher(ChemblDataFetcher):
         "species_group_flag",
     ]
 
-    def __init__(self, ensure_client_fn: Callable):
+    def __init__(self, ensure_client_fn: Callable, *, fresh: bool = False):
         self._ensure_client = ensure_client_fn
+        self._fresh = fresh
+
+    def _rows(self, query) -> list:
+        if self._fresh:
+            from chembl_webresource_client.query_set import QuerySet
+            from requests_cache import CachedSession
+
+            # filter()/only() return an independent SDK QuerySet and session.
+            # Older cached pages have no verified release and cannot serve a pin.
+            if isinstance(query, QuerySet) and isinstance(query.query.session, CachedSession):
+                with query.query.session.cache_disabled():
+                    return list(query)
+        return list(query)
 
     def fetch_assays(self, keyword, organism=None, regex_pattern=None):
         client = self._ensure_client()
@@ -89,7 +108,8 @@ class RestChemblFetcher(ChemblDataFetcher):
         if organism:
             filter_kwargs["target_organism__icontains"] = organism
         assays = [
-            self._normalize_assay_record(record) for record in client.assay.filter(**filter_kwargs)
+            self._normalize_assay_record(record)
+            for record in self._rows(client.assay.filter(**filter_kwargs))
         ]
         return self._enrich_assays_with_target_metadata(client, assays)
 
@@ -109,10 +129,14 @@ class RestChemblFetcher(ChemblDataFetcher):
             return assays
 
         try:
-            target_records = list(
+            target_records = self._rows(
                 client.target.filter(target_chembl_id__in=target_ids).only(self.TARGET_FIELDS)
             )
         except Exception as exc:
+            if self._fresh:
+                raise DatabaseError(
+                    "ChEMBL target metadata could not be read from the verified source"
+                ) from exc
             logger.warning("Could not enrich ChEMBL assays with target metadata: %s", exc)
             return assays
 
@@ -150,7 +174,29 @@ class RestChemblFetcher(ChemblDataFetcher):
         filter_kwargs: Dict[str, Any] = {"assay_chembl_id__in": assay_ids}
         if assay_type_codes:
             filter_kwargs["assay_type__in"] = assay_type_codes
-        return list(client.activity.filter(**filter_kwargs).only(fields))
+        return self._rows(client.activity.filter(**filter_kwargs).only(fields))
+
+    def source_release(self) -> str | None:
+        import requests
+
+        # The SDK builds this description from the same origin used for the
+        # actual data. A custom client without a status route is unverifiable.
+        description = getattr(self._ensure_client(), "description", None)
+        if not isinstance(description, dict):
+            return None
+        route = description.get("methods", {}).get("GET_status_api_dispatch_list", {}).get("path")
+        base = description.get("base_url")
+        if not isinstance(route, str) or not isinstance(base, str):
+            return None
+        try:
+            response = requests.get(
+                urljoin(base, route.rstrip("/") + ".json"), timeout=CONNECT_TIMEOUT_S
+            )
+            response.raise_for_status()
+            release = response.json().get("chembl_db_version")
+        except (requests.RequestException, ValueError, AttributeError):
+            return None
+        return release.strip() if isinstance(release, str) and release.strip() else None
 
     def connect(self):
         client = self._ensure_client()
@@ -368,6 +414,7 @@ class SqlChemblFetcher(ChemblDataFetcher):
                 cs.canonical_smiles,
                 act.standard_type,
                 act.standard_value,
+                act.standard_relation,
                 act.standard_units,
                 act.pchembl_value,
                 act.activity_comment,
@@ -406,7 +453,29 @@ class SqlChemblFetcher(ChemblDataFetcher):
                 "then start a new session."
             ) from e
 
+    def _sqlite_file_missing(self) -> bool:
+        if self._backend_label == "SQLite":
+            filename = self._engine.url.database
+            if isinstance(filename, str) and filename not in ("", ":memory:"):
+                return not Path(filename).is_file()
+        return False
+
+    def source_release(self) -> str | None:
+        from sqlalchemy import text
+        from sqlalchemy.exc import SQLAlchemyError
+
+        if self._sqlite_file_missing():
+            return None
+        try:
+            with self._engine.connect() as conn:
+                release = conn.execute(text("SELECT name FROM version")).scalar_one()
+        except SQLAlchemyError:
+            return None
+        return release.strip() if isinstance(release, str) and release.strip() else None
+
     def connect(self):
+        if self._sqlite_file_missing():
+            raise DatabaseError("The configured ChEMBL SQLite file does not exist")
         try:
             with self._engine.connect() as conn:
                 from sqlalchemy import text
@@ -418,10 +487,7 @@ class SqlChemblFetcher(ChemblDataFetcher):
 
     def ping(self):
         try:
-            with self._engine.connect() as conn:
-                from sqlalchemy import text
-
-                conn.execute(text("SELECT 1"))
+            self.connect()
             return True
         except Exception:
             return False

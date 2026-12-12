@@ -47,6 +47,19 @@ _TERMINAL_STAGES = frozenset(
 _TEAM_OWNED_KEYS = ("resource_profile", "agentic_contracts")
 
 
+class ChatRunRecoveryError(RuntimeError):
+    """An identified chat run needs inspection before another turn can use it."""
+
+    def __init__(self, session_id: str, run_id: str):
+        super().__init__(
+            f"Could not verify saved run {run_id} in session {session_id}. "
+            "Inspect the saved run events and artifacts, then retry this chat after recovery. "
+            "To begin independent work, start a new chat."
+        )
+        self.session_id = session_id
+        self.run_id = run_id
+
+
 def ensure_agno_session_run(
     team: Any,
     *,
@@ -64,6 +77,16 @@ def ensure_agno_session_run(
         return None
     binding = get_binding(team)
     if binding is not None and binding.run_context is not None:
+        with S3.scoped_session_prefix(f"sessions/{binding.run_context.layout.session_id}"):
+            try:
+                binding.run_context.refresh()
+            except (EventReplayError, ArtifactIntegrityError, OSError, ValueError) as exc:
+                if selected is ExecutionMode.ENFORCE:
+                    raise ChatRunRecoveryError(
+                        session_id, binding.run_context.layout.run_id
+                    ) from exc
+                raise
+            binding.run_context.bind_session_state(_team_state(team))
         return binding.run_context
 
     state = _team_state(team)
@@ -82,6 +105,7 @@ def ensure_agno_session_run(
         )
         run_context.transition_run(RunStatus.RUNNING, reason="chat session started")
     else:
+        _migrate_selected_objects(run_context, state)
         run_context.bind_session_state(state)
         reconcile_interrupted_work(run_context)
     if enforce:
@@ -90,6 +114,66 @@ def ensure_agno_session_run(
     _publish_run_identity(team, state, run_context)
     attach_execution(team, run_context=run_context, mode=selected)
     return run_context
+
+
+def _migrate_selected_objects(run_context: RunContext, state: dict[str, Any]) -> None:
+    """Migrate only former SQLite selections that identify one registered, verified result."""
+    memory = state.get("session_objects")
+    if not isinstance(memory, Mapping) or not isinstance(memory.get("current"), Mapping):
+        return
+    run = run_context.refresh()
+    path_ids = {}
+    for record in run.artifacts.values():
+        path = run_context.layout.artifact_rel_path(record.relative_path)
+        path_ids[path] = record.artifact_id
+        path_ids[S3.path(path)] = record.artifact_id
+    aliases, current, unresolved = {}, {}, []
+    for role, object_id in memory["current"].items():
+        if not isinstance(role, str) or not isinstance(object_id, str):
+            continue
+        if role in run.working_set["current"]:
+            continue
+        records = [
+            collection[object_id]
+            for key, collection in memory.items()
+            if key not in {"current", "counters"}
+            and isinstance(collection, Mapping)
+            and isinstance(collection.get(object_id), Mapping)
+        ]
+        matches = set()
+        for old in records:
+            if old.get("run_id", run.run_id) != run.run_id:
+                continue
+            known = old.get("artifact_id")
+            if isinstance(known, str) and known in run.artifacts:
+                matches.add(known)
+            for key, path in old.items():
+                if (
+                    isinstance(key, str)
+                    and key.endswith("path")
+                    and isinstance(path, str)
+                    and path in path_ids
+                ):
+                    matches.add(path_ids[path])
+        if len(matches) != 1:
+            unresolved.append(f"{role}: {object_id}")
+            continue
+        record = run_context.verify_artifact(matches.pop())
+        if any(old.get("sha256", record.sha256) != record.sha256 for old in records):
+            unresolved.append(f"{role}: {object_id}")
+            continue
+        ref = f"cscopilot://runs/{run.run_id}/artifacts/{record.artifact_id}"
+        if object_id not in run.working_set["aliases"]:
+            aliases[object_id] = [ref]
+        current[role] = ref
+    if aliases or current:
+        run_context.update_working_set(
+            aliases=aliases, current=current, expected_revision=run.working_set["revision"]
+        )
+    state["working_set_migration"] = {
+        "unresolved": unresolved[:20],
+        "unresolved_count": len(unresolved),
+    }
 
 
 def restore_team_session_state(team: Any, saved_state: Mapping[str, Any]) -> dict[str, Any]:
@@ -273,7 +357,13 @@ def _load_chat_run(
             session_id=session_id,
             verify_artifacts=verify_artifacts,
         )
-    except (FileNotFoundError, EventReplayError, ArtifactIntegrityError, ValueError) as exc:
+    except Exception as exc:
+        if verify_artifacts:
+            raise ChatRunRecoveryError(session_id, run_id) from exc
+        if not isinstance(
+            exc, (FileNotFoundError, EventReplayError, ArtifactIntegrityError, ValueError)
+        ):
+            raise
         logger.warning("Could not resume chat run %s; starting a new run: %s", run_id, exc)
         return None
     if run_context.run.status in _TERMINAL_RUN_STATUSES:

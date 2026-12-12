@@ -33,6 +33,17 @@ logger = logging.getLogger(__name__)
 LOCAL_STORAGE_ROOT = Path("data")
 
 
+def local_storage_root() -> Path:
+    """Use an explicit absolute workspace across processes, or the legacy local root."""
+    value = os.environ.get("CHEMSPACE_WORKSPACE")
+    if not value:
+        return LOCAL_STORAGE_ROOT
+    root = Path(value).expanduser()
+    if not root.is_absolute():
+        raise ValueError("CHEMSPACE_WORKSPACE must be an absolute data directory")
+    return root
+
+
 def _normalize_storage_prefix(value: str) -> str:
     """Return a safe backend-relative storage prefix."""
 
@@ -67,6 +78,7 @@ _SESSION_PREFIX: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "cs_copilot_s3_prefix",
     default=None,
 )
+_SECURE_LOCAL_READS = contextvars.ContextVar("cs_copilot_secure_local_reads", default=False)
 _WRITE_BOUNDARY: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "cs_copilot_storage_write_boundary",
     default=None,
@@ -836,6 +848,18 @@ class S3(metaclass=_S3Meta):
 
     @classmethod
     @contextmanager
+    def secure_local_reads(cls) -> Iterator[None]:
+        """Read durable, session-relative files without following links in this context."""
+        if is_s3_enabled():
+            raise ValueError("Secure local reads require local storage")
+        token = _SECURE_LOCAL_READS.set(True)
+        try:
+            yield
+        finally:
+            _SECURE_LOCAL_READS.reset(token)
+
+    @classmethod
+    @contextmanager
     def observe_writes(
         cls,
         boundary: str,
@@ -1468,6 +1492,15 @@ class S3(metaclass=_S3Meta):
         """
         config = get_s3_config()
         write_mode = cls._is_write_mode(mode)
+        if _SECURE_LOCAL_READS.get():
+            if (
+                mode not in {"r", "rt", "rb"}
+                or cls._is_explicit_local_path(rel)
+                or cls._is_s3_url(rel)
+            ):
+                raise PermissionError("Expected a read-only path relative to the local session")
+            source = cls._open_local_verified_source(rel)
+            return source if mode == "rb" else io.TextIOWrapper(source, encoding="utf-8")
         if not write_mode:
             read_key = cls._verified_read_key(rel)
             staged = (
@@ -1582,7 +1615,7 @@ class S3(metaclass=_S3Meta):
                 session_root = cls._local_session_path("").absolute()
                 return cls._normalize_relative_path(local_path.relative_to(session_root).as_posix())
             expanded_prefix = PurePosixPath(
-                LOCAL_STORAGE_ROOT.as_posix(),
+                local_storage_root().as_posix(),
                 cls.current_prefix(),
             )
             candidate_path = PurePosixPath(candidate)
@@ -1719,7 +1752,7 @@ class S3(metaclass=_S3Meta):
 
     @classmethod
     def _local_session_path(cls, rel: str) -> Path:
-        session_root = LOCAL_STORAGE_ROOT / Path(cls.current_prefix().strip("/"))
+        session_root = local_storage_root() / Path(cls.current_prefix().strip("/"))
         candidate = Path(rel)
         try:
             candidate.relative_to(session_root)

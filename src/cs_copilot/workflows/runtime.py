@@ -16,6 +16,7 @@ import logging
 import math
 import threading
 import uuid
+from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
@@ -37,6 +38,15 @@ from cs_copilot.storage import (
     open_local_run_artifact,
     sanitize_workflow_slug,
     validate_identifier,
+)
+
+from .receipt_recovery import fence_superseded_span, superseding_receipts
+from .working_set import (
+    apply_working_set_update,
+    artifact_id_for_ref,
+    empty_working_set,
+    reference_matches,
+    session_projection,
 )
 
 logger = logging.getLogger(__name__)
@@ -203,6 +213,10 @@ class EventReplayError(WorkflowRuntimeError):
 
 class _EventConflictError(WorkflowRuntimeError):
     """Raised when another writer reserved the next event sequence first."""
+
+
+class _WorkingSetUnchanged(Exception):
+    """The authoritative ledger already reflects this entire patch."""
 
 
 @dataclass(frozen=True)
@@ -591,6 +605,7 @@ class WorkflowRun:
     updated_at: str = field(default_factory=lambda: _utc_now())
     error: ToolError | None = None
     schema_version: int = SCHEMA_VERSION
+    working_set: dict[str, Any] = field(default_factory=empty_working_set)
 
     def __post_init__(self) -> None:
         self.session_id = validate_identifier(self.session_id, field="session_id")
@@ -622,6 +637,7 @@ class WorkflowRun:
             "constraints": _json_safe(self.constraints),
             "budget": _json_safe(self.budget),
             "workflow_inputs": dict(sorted(self.workflow_inputs.items())),
+            "working_set": deepcopy(self.working_set),
             "tasks": [self.tasks[key].to_dict() for key in sorted(self.tasks)],
             "artifacts": [self.artifacts[key].to_dict() for key in sorted(self.artifacts)],
             "handoffs": [handoff.to_dict() for handoff in self.handoffs],
@@ -643,6 +659,7 @@ class WorkflowRun:
             trace_id=str(value["trace_id"]),
             workflow_contract=dict(value.get("workflow_contract") or {}),
             status=RunStatus(str(value.get("status", RunStatus.SUBMITTED.value))),
+            working_set=deepcopy(value.get("working_set", empty_working_set())),
             constraints=dict(value.get("constraints") or {}),
             budget=dict(value.get("budget") or {}),
             workflow_inputs={
@@ -827,7 +844,60 @@ class RunContext:
         }
         if isinstance(session_state, dict):
             session_state[OUTPUT_CONTEXT_KEY] = output_context
+            session_state["working_set"] = session_projection(run.working_set)
         return output_context
+
+    def update_working_set(
+        self,
+        *,
+        aliases: Mapping[str, Sequence[str] | None] | None = None,
+        current: Mapping[str, str | None] | None = None,
+        pending: Mapping[str, Mapping[str, Any] | None] | None = None,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
+        """Patch named entries. None removes an entry. Optionally require the last read revision."""
+        payload = {"version": 1, "scope": "run"}
+        payload.update(
+            (key, deepcopy(dict(value)))
+            for key, value in (("aliases", aliases), ("current", current), ("pending", pending))
+            if value
+        )
+
+        def check_revision(run: WorkflowRun, _events: Sequence[WorkflowEvent]) -> None:
+            if expected_revision is not None and expected_revision != run.working_set["revision"]:
+                raise InvalidTransitionError("Working-set revision changed; refresh and retry")
+            candidate = copy(run)
+            candidate.working_set = deepcopy(run.working_set)
+            apply_working_set_update(candidate, payload, run.working_set["revision"])
+            if candidate.working_set == run.working_set:
+                raise _WorkingSetUnchanged()
+
+        with S3.scoped_session_prefix(f"sessions/{self.layout.session_id}"):
+            self.refresh()
+            # Capture the exact ledger-bound bytes before writing a fresh scientific pointer.
+            for refs in (aliases or {}).values():
+                if refs and not isinstance(refs, (list, tuple)):
+                    raise ValueError("An alias requires a list of canonical references")
+                for ref in refs or ():
+                    self.verify_artifact(artifact_id_for_ref(ref, self.layout.run_id))
+            for ref in (current or {}).values():
+                if ref is not None:
+                    self.verify_artifact(artifact_id_for_ref(ref, self.layout.run_id))
+            try:
+                self.append_event("working_set_updated", payload, precondition=check_revision)
+            except _WorkingSetUnchanged:
+                pass
+            return deepcopy(self._require_run().working_set)
+
+    def resolve_working_reference(self, name: str) -> dict[str, Any]:
+        """Resolve an explicit URI, alias or current slot, surfacing ambiguous choices."""
+        with S3.scoped_session_prefix(f"sessions/{self.layout.session_id}"):
+            matches = reference_matches(self.refresh(), name)
+            for ref in matches:
+                self.verify_artifact(artifact_id_for_ref(ref, self.layout.run_id))
+        if len(matches) == 1:
+            return {"status": "resolved", "ref": matches[0]}
+        return {"status": "ambiguous" if matches else "not_found", "matches": matches}
 
     def append_event(
         self,
@@ -882,7 +952,10 @@ class RunContext:
                     continue
                 self.events.append(event)
                 self.run = candidate
-                if event_type in _OBSERVATION_EVENT_TYPES:
+                if (
+                    event_type in _OBSERVATION_EVENT_TYPES
+                    and "working_set_update" not in event.payload
+                ):
                     # Observational events never change run state; rewriting
                     # both replaceable snapshots for each of them would double
                     # the storage writes of every tool call. The next
@@ -1628,6 +1701,7 @@ def _apply_event(run: WorkflowRun | None, event: WorkflowEvent) -> WorkflowRun:
             or created.tasks
             or created.artifacts
             or created.handoffs
+            or created.working_set != empty_working_set()
             or created.error is not None
         ):
             raise EventReplayError("run_created must contain a pristine submitted run")
@@ -1637,6 +1711,21 @@ def _apply_event(run: WorkflowRun | None, event: WorkflowEvent) -> WorkflowRun:
         raise EventReplayError("the first workflow event must be run_created")
     if event.run_id != run.run_id:
         raise EventReplayError("event run_id does not match the workflow run")
+
+    patch = None
+    if event.event_type == "working_set_updated":
+        patch = event.payload
+    elif "working_set_update" in event.payload:
+        if event.event_type != "tool_progress" or event.payload.get("stage") != "result_accepted":
+            raise EventReplayError("A tool can update working memory only at result acceptance")
+        patch = event.payload["working_set_update"]
+        if not isinstance(patch, Mapping):
+            raise EventReplayError("An accepted working-set update must be a mapping")
+    if patch is not None:
+        _require_mutable_run(run, operation="update the working set")
+        apply_working_set_update(run, patch, event.sequence)
+        run.updated_at = event.timestamp
+        return run
 
     if event.event_type == "run_status_changed":
         target = RunStatus(str(event.payload["status"]))
@@ -2638,6 +2727,8 @@ def _pending_tool_invocations(
             "result_accepted",
         }:
             pending.pop(key, None)
+    for span_id in superseding_receipts(authoritative_run, events, pending):
+        pending.pop(span_id)
     return sorted(f"{tool_name} ({span_id})" for span_id, tool_name in pending.items())
 
 
@@ -2678,7 +2769,7 @@ def _is_pending_tool_span(
             "result_accepted",
         }:
             pending = False
-    return pending
+    return pending and span_id not in superseding_receipts(authoritative_run, events, {span_id})
 
 
 def _authorize_artifact_registration(
@@ -2689,6 +2780,12 @@ def _authorize_artifact_registration(
     active_task_id: str | None,
 ) -> None:
     """Keep artifact publication attributable while domain calls are in flight."""
+
+    # A losing process may have passed its first span check before another
+    # process accepted the operation. Fence the actual registration commit.
+    registration_span = record.provenance.get("invocation_span_id")
+    if record.provenance.get("registration") == "automatic" and registration_span:
+        fence_superseded_span(run, events, registration_span)
 
     pending = _pending_tool_invocations(
         events,

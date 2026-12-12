@@ -43,10 +43,8 @@ def _call(name: str, ctx: MCPAgentContext, **kwargs):
     return asyncio.run(_tool(name, ctx)(**kwargs))
 
 
-def _catalog_handoff_contract(task_id: str) -> dict[str, list[str]]:
-    task = next(
-        item for item in get_workflow("chembl-to-gtm-report").tasks if item.task_id == task_id
-    )
+def _catalog_handoff_contract(task_id: str, slug: str = "chembl-to-gtm-report") -> dict:
+    task = next(item for item in get_workflow(slug).tasks if item.task_id == task_id)
     return {
         "required_capabilities": list(task.required_tools),
         "input_artifact_contracts": list(task.input_artifacts),
@@ -1192,3 +1190,194 @@ def test_preflight_artifact_is_attributed_to_materialized_active_task(runtime_ct
     )
     assert completed["status"] == "success"
     assert "active_task_id" not in runtime_ctx.session_state
+
+
+def _success(ctx, name, **args):
+    result = _call(name, ctx, **args)
+    assert result["status"] == "success", result.get("error")
+    return result
+
+
+def _start_file_workflow(ctx, slug, profile, contract_name, csv_bytes):
+    _use_placeholder_run(ctx, profile=profile)
+    _success(ctx, "workflow_start_run", workflow_slug=slug)
+    run_id = ctx.run_context.run.run_id
+    path = f"workflows/{run_id}/inputs/source.csv"
+    with S3.open(path, "wb") as handle:
+        handle.write(csv_bytes)
+    _success(
+        ctx,
+        "workflow_register_artifact",
+        path="inputs/source.csv",
+        artifact_type=contract_name,
+        mime_type="text/csv",
+        artifact_id="source",
+    )
+    _success(ctx, "workflow_transition_run", status="running")
+    return path
+
+
+def _begin_catalog_task(ctx, task_id):
+    run = ctx.run_context.run
+    task = run.tasks[task_id]
+    _success(
+        ctx,
+        "workflow_record_handoff",
+        task_id=task_id,
+        sender_role="supervisor",
+        receiver_role=task.role,
+        objective=task.step,
+        **_catalog_handoff_contract(task_id, run.workflow_slug),
+    )
+    _success(ctx, "workflow_transition_task", task_id=task_id, status="running")
+
+
+def _reconnect(ctx):
+    from contextvars import copy_context
+
+    from cs_copilot.mcp.session import BootstrapConfig, bootstrap
+
+    run = ctx.run_context.run
+    config = BootstrapConfig(
+        run_id=run.run_id, session_id=run.session_id, profile=ctx.session_state["mcp_profile"]
+    )
+    return copy_context().run(bootstrap, config)
+
+
+def test_normalization_workflow_completes_with_files_and_restores(runtime_ctx):
+    source = _start_file_workflow(
+        runtime_ctx,
+        "dataset-normalization",
+        "chemoinformatics",
+        "source_dataset",
+        b"SMILES,label\nCCCO,1\nCCCN,0\nc1ccccc1,1\n",
+    )
+    task_id = "normalize-dataset"
+    _begin_catalog_task(runtime_ctx, task_id)
+    premature = _call("workflow_transition_task", runtime_ctx, task_id=task_id, status="completed")
+    assert premature["status"] == "error"
+    assert "clean_dataset_path" in premature["error"]["message"]
+    result = _success(runtime_ctx, "pandas_normalize_for_analysis", df_path=source)
+    files = {
+        record.artifact_type: record
+        for record in runtime_ctx.run_context.run.artifacts.values()
+        if record.producer_task_id == task_id
+    }
+    assert {
+        "clean_dataset_path",
+        "standardization_report_path",
+        "descriptor_parquet_path",
+    } <= files.keys()
+    assert files["clean_dataset_path"].artifact_id in result["artifact_ids"]
+    assert "analysis_ready_dataframe" not in files
+    resumed = _reconnect(runtime_ctx)
+    _success(resumed, "workflow_transition_task", task_id=task_id, status="completed")
+    assert _success(resumed, "workflow_complete_run")["data"]["status"] == "completed"
+
+
+@pytest.mark.parametrize("mode", ["cached", "refit"])
+def test_density_workflow_runs_offline_with_or_without_model_outputs(
+    runtime_ctx, monkeypatch, tmp_path, mode
+):
+    import gzip
+    import json
+
+    import dill
+    import pandas as pd
+    import torch
+
+    from cs_copilot.tools.chemography import gtm_operations
+
+    vectors = [[0, 0, 0.2], [0, 1, -0.1], [1, 0, 0.4], [1, 1, 0.1]]
+    dataset = pd.DataFrame(
+        {
+            "smiles": ["CCCO", "CCCN", "c1ccccc1", "CCOC"],
+            "chembed_embedding": [json.dumps(vector) for vector in vectors],
+        }
+    )
+    source = _start_file_workflow(
+        runtime_ctx,
+        "gtm-density-landscape",
+        "gtm-analysis",
+        "clean_dataset_path",
+        dataset.to_csv(index=False).encode(),
+    )
+    _begin_catalog_task(runtime_ctx, "density-preflight")
+    map_intent = "gtm_projection" if mode == "cached" else "gtm_build"
+    plan = _success(
+        runtime_ctx,
+        "chemspace_plan_analysis",
+        analysis_intents=["density_landscape", map_intent],
+        dataset_source="uploaded_dataset",
+    )
+    assert plan["data"]["can_proceed"] and map_intent in plan["data"]["analysis_intents"]
+    _success(
+        runtime_ctx, "workflow_transition_task", task_id="density-preflight", status="completed"
+    )
+    ctx = _reconnect(runtime_ctx)
+    _begin_catalog_task(ctx, "density-landscape")
+    plot_args = {"dataset_file": source, "descriptor_type": "chembed"}
+    if mode == "cached":
+        cached = tmp_path / "default-model"
+        cached.mkdir()
+        model = gtm_operations.GTM(
+            num_nodes=4,
+            num_basis_functions=4,
+            basis_width=1.0,
+            reg_coeff=0.1,
+            device="cpu",
+            standardize=False,
+            max_iter=2,
+        )
+        model.fit(torch.tensor(vectors, dtype=torch.double))
+        with gzip.open(cached / "reference.pkl.gz", "wb") as handle:
+            dill.dump(model, handle)
+        monkeypatch.setattr(gtm_operations, "DEFAULT_GTM_CHEMBED_MODEL_PATH", str(cached))
+        monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+        plot_args["use_default"] = True
+    else:
+        monkeypatch.setattr(
+            gtm_operations,
+            "gtm_param_grid",
+            lambda *_, **__: {
+                "nodes": [2],
+                "basis_functions": [2],
+                "basis_width_factor": [1.0],
+                "regularization_coefficient": [1.0],
+            },
+        )
+        _success(
+            ctx,
+            "gtm_optimization",
+            df_csv_path=source,
+            dataset_name="source_projection",
+            gtm_name="small_model",
+            smiles_column="smiles",
+            descriptor_type="chembed",
+        )
+        _success(
+            ctx, "gtm_save_model_and_data", dataset_name="source_projection", gtm_name="small_model"
+        )
+        model_record = next(
+            r for r in ctx.run_context.run.artifacts.values() if r.artifact_type == "gtm_model_path"
+        )
+        plot_args["gtm_model_file"] = model_record.relative_path
+    _success(ctx, "gtm_save_density_plot", **plot_args)
+    published = list(ctx.run_context.run.artifacts.values())
+    kinds = {record.artifact_type for record in published}
+    assert {"gtm_plan", "density_plot_path", "density_matrix_path"} <= kinds
+    assert ("gtm_model_path" in kinds) == (mode == "refit")
+    assert ("projected_dataset_path" in kinds) == (mode == "refit")
+    png = next(record for record in published if record.relative_path.endswith(".png"))
+    with S3.open(ctx.run_context.layout.artifact_rel_path(png.relative_path), "rb") as handle:
+        assert handle.read(8) == b"\x89PNG\r\n\x1a\n"
+    nodes = next(record for record in published if record.artifact_type == "density_matrix_path")
+    with S3.open(ctx.run_context.layout.artifact_rel_path(nodes.relative_path), "r") as handle:
+        assert pd.read_csv(handle)["density"].sum() == pytest.approx(len(vectors))
+    _success(ctx, "workflow_transition_task", task_id="density-landscape", status="completed")
+    required = ["gtm_model_path", "projected_dataset_path"] if mode == "refit" else []
+    assert (
+        _success(ctx, "workflow_complete_run", required_artifact_types=required)["data"]["status"]
+        == "completed"
+    )
+    assert _reconnect(ctx).run_context.run.status.value == "completed"

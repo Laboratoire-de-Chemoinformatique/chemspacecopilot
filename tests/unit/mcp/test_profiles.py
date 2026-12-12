@@ -26,6 +26,8 @@ EXPECTED_PROFILES = (
     "peptide-design",
     "retrosynthesis",
     "robustness",
+    "explorer",
+    "explorer-readonly",
 )
 
 
@@ -42,6 +44,25 @@ def test_bootstrap_is_a_strict_subset_of_standard():
     assert bootstrap < standard
     assert "mcp_bootstrap" in bootstrap
     assert "gtm_optimization" not in bootstrap
+
+
+def test_preview_is_readonly_and_limited_to_import_capable_profiles():
+    from cs_copilot.mcp.check import _required_tools_for_profile
+
+    specs = {spec.mcp_name: spec for spec in all_specs()}
+    preview = specs["explorer_preview_import"]
+    assert (
+        set(preview.profiles)
+        == set(specs["explorer_import_dataset"].profiles)
+        == {"explorer", "standard"}
+    )
+    assert (
+        preview.read_only
+        and not preview.manages_run_artifacts
+        and preview.working_set_update is None
+    )
+    assert "explorer_preview_import" in _required_tools_for_profile("explorer")
+    assert "explorer_preview_import" not in _required_tools_for_profile("explorer-readonly")
 
 
 def test_unknown_profile_is_rejected():

@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import inspect
+import json
 from dataclasses import replace
 from typing import Any, Callable, Dict, Mapping, Optional
 
@@ -40,6 +42,31 @@ __all__ = [
     "ToolSpec",
     "build_tool",
 ]
+
+_DEPICTION_READS = {"explorer_inspect_view", "explorer_get_selection", "explorer_open_handoff"}
+
+
+def _depiction_result(envelope: dict[str, Any]):
+    """Keep source identities in the normal envelope and PNG bytes in native content blocks."""
+    from mcp.types import CallToolResult, ImageContent, TextContent
+
+    page = envelope["data"]
+    depictions = page["depictions"]
+    records, images = [], []
+    for original in depictions["records"]:
+        record = original.copy()
+        encoded = record.pop("data", None)
+        if encoded is not None:
+            images.append(ImageContent(type="image", mimeType=record["mime_type"], data=encoded))
+        records.append(record)
+    metadata = {**envelope, "data": {**page, "depictions": {**depictions, "records": records}}}
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False, indent=2)),
+            *images,
+        ],
+        structuredContent=metadata,
+    )
 
 
 def _with_idempotency_parameter(
@@ -72,6 +99,8 @@ def build_tool(
     spec: ToolSpec,
     instance: Any,
     ctx: MCPAgentContext,
+    *,
+    allow_idempotency_key: bool = True,
 ) -> Callable[..., Any]:
     """Return an async FastMCP callable with a stable v2 result envelope."""
 
@@ -93,7 +122,8 @@ def build_tool(
             f"{spec.mcp_name}: read_artifact_fields reference unknown public "
             f"parameters: {', '.join(unknown_read_fields)}"
         )
-    public_params = _with_idempotency_parameter(public_params, spec)
+    if allow_idempotency_key:
+        public_params = _with_idempotency_parameter(public_params, spec)
     public_signature = inspect.Signature(
         parameters=public_params,
         return_annotation=dict[str, Any],
@@ -113,7 +143,34 @@ def build_tool(
         inject = _mcp_injector(sig, ctx)
         executor = in_process_async_executor(spec, bound_method)
 
-    async def _invoke(**kwargs: Any) -> dict[str, Any]:
+    async def _invoke(**kwargs: Any) -> Any:
+        if not allow_idempotency_key:
+            kwargs.pop("idempotency_key", None)
+        if spec.mcp_name == "explorer_export_handoff" and kwargs.get("continue_analysis") is True:
+            # One acceptance per grant in this recipient run. SecretStr's display value masks
+            # every grant identically; fingerprint the credential without recording its bytes.
+            grant = kwargs["handoff_ref"].get_secret_value()
+            kwargs["idempotency_key"] = (
+                "continue:v1:" + hashlib.sha256(grant.encode("utf-8")).hexdigest()
+            )
+        if spec.manages_run_artifacts and kwargs.get("idempotency_key") is not None:
+            # Omitted optional arguments and their explicit defaults describe
+            # the same scientific request across host SDKs.
+            defaults = {
+                param.name: param.default
+                for param in public_params
+                if param.default is not inspect.Parameter.empty
+            }
+            kwargs = {**defaults, **kwargs}
+            if spec.mcp_name == "explorer_import_dataset":
+                # Optional fields introduced after the original importer must
+                # not alter accepted attachment or bundled-example receipts.
+                for name in ("example", "column_mapping", "expected_preview_sha256"):
+                    if kwargs.get(name) is None:
+                        kwargs.pop(name, None)
+            if spec.mcp_name == "explorer_save_selection" and kwargs.get("region") is None:
+                # Preserve receipts for node and compound selections saved before region existed.
+                kwargs.pop("region", None)
         outcome = await execute_async(
             spec,
             ctx,
@@ -121,6 +178,8 @@ def build_tool(
             executor=executor,
             inject=inject,
         )
+        if spec.mcp_name in _DEPICTION_READS and kwargs.get("include_depictions") and outcome.ok:
+            return _depiction_result(outcome.envelope)
         return outcome.envelope
 
     _invoke.__name__ = spec.mcp_name

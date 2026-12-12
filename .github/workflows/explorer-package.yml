@@ -1,0 +1,46 @@
+name: Standalone Explorer package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  installed-workflow:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v8.0.0
+      - name: Build the standalone wheel from its source archive
+        run: uv build packaging/explorer --out-dir "$RUNNER_TEMP/explorer-dist"
+      - name: Check the standalone archives and installed client templates
+        run: python scripts/audit_release_artifacts.py --standalone "$RUNNER_TEMP/explorer-dist"
+      - name: Install and exercise the wheel outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv explorer-venv
+          explorer-venv/bin/python -m pip install explorer-dist/*.whl
+          explorer-venv/bin/python -m pip check
+          explorer-venv/bin/python -I "$GITHUB_WORKSPACE/packaging/explorer/smoke_install.py" --command "$RUNNER_TEMP/explorer-venv/bin/chemspace-explorer"
+      - name: Exercise the optional Explorer MCP installation
+        working-directory: ${{ runner.temp }}
+        run: |
+          explorer-venv/bin/python -I "$GITHUB_WORKSPACE/packaging/explorer/smoke_mcp.py" --without-sdk --command "$RUNNER_TEMP/explorer-venv/bin/chemspace-explorer-mcp"
+          wheels=(explorer-dist/*.whl)
+          explorer-venv/bin/python -m pip install "${wheels[0]}[mcp]"
+          explorer-venv/bin/python -m pip check
+          explorer-venv/bin/python -I "$GITHUB_WORKSPACE/packaging/explorer/smoke_mcp.py" --command "$RUNNER_TEMP/explorer-venv/bin/chemspace-explorer-mcp"
+      - name: Build and exercise the offline CPU container
+        if: runner.os == 'Linux'
+        run: |
+          docker build -f packaging/explorer/Dockerfile -t chemspace-explorer:check .
+          docker run --rm --network none chemspace-explorer:check doctor
+          docker run --rm --network none --entrypoint python chemspace-explorer:check -c 'import os; assert os.getuid() != 0'
+          docker run --rm --network none -i --entrypoint python chemspace-explorer:check -I - < packaging/explorer/smoke_install.py

@@ -30,10 +30,11 @@ v2 runtime snapshots the selected workflow and its transitive dependencies at
 run creation. Resume and replay use that pinned snapshot rather than silently
 adopting later catalog edits.
 
-Only `chembl-to-gtm-report` currently declares the strict persisted task DAG
-used by the MCP pilot. Other workflows are discoverable contracts with
-taskless execution; catalog presence alone does not imply deterministic task
-execution.
+Three workflows declare persisted task graphs. `chembl-to-gtm-report` covers
+retrieval through reporting. `dataset-normalization` checks the clean CSV and
+standardization report. `gtm-density-landscape` hands a saved plan to the
+density task and checks the generated figure. The remaining workflows use
+run and artifact contracts without declaring task graphs.
 
 ## Ownership boundaries
 

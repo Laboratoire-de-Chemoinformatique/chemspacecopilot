@@ -63,8 +63,9 @@ fits these facts and limited recent context into a declared budget.
 The default Chainlit and CLI team validates the handoff schema, receiver role,
 private-context exclusions, and budget limits in process. If team construction
 receives a v2 `RunContext`, delegation is additionally checked against the
-pinned workflow task and recorded in the durable event stream. Strict persisted
-task-DAG enforcement remains limited to the `chembl-to-gtm-report` MCP pilot.
+pinned workflow task and recorded in the durable event stream. The MCP runtime enforces persisted
+task graphs for `chembl-to-gtm-report`, `dataset-normalization`, and
+`gtm-density-landscape`.
 
 ## Description, instruction, and procedure ownership
 

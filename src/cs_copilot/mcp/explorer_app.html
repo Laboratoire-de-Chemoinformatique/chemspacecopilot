@@ -1,0 +1,1059 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-T08980sZJ63St/xJtrTLivfbsbobf6moRtBB+Oe2h58='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>ChemSpace Explorer</title>
+<style>
+:root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+body { margin: 0; background: Canvas; color: CanvasText; }
+main { max-width: 70rem; padding: clamp(.8rem, 3vw, 1.6rem); margin: auto; }
+h1, h2, p, dl, figure { margin: 0; }
+h1 { font-size: clamp(1.35rem, 4vw, 1.8rem); letter-spacing: -.035em; }
+h2 { font-size: 1.05rem; margin-block: 1rem .4rem; }
+#status, .note, .method, dt { color: color-mix(in srgb, CanvasText 76%, Canvas); }
+#status:empty { display: none; }
+#counts, #preview-counts { display: flex; flex-wrap: wrap; gap: .6rem 2rem; margin-block: .75rem; }
+#import-preview h3 { font-size: .94rem; margin-block: .7rem .25rem; }
+#preview-checksum { overflow-wrap: anywhere; }
+dt { font-size: .82rem; }
+dd { margin: 0; font-size: 1.28rem; font-weight: 630; font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+.scroll:focus-visible, button:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+table { border-collapse: collapse; font-size: .9rem; }
+#map table { width: min(100%, 32rem); border-collapse: separate; border-spacing: .28rem; }
+#map th { font-size: .78rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+#map th[scope=row] { text-align: right; padding-right: .35rem; }
+#map .source th { text-align: left; }
+#map .source { width: 100%; }
+#map .node-preview { max-height: 17rem; overflow: auto; }
+#map-layout:has(#region-controls:not([hidden])) { display: grid; grid-template-columns: minmax(0, 3fr) minmax(13rem, 2fr); gap: 1.2rem; align-items: start; }
+#region-controls { min-width: 0; margin: .2rem 0; padding: .65rem 1rem .8rem; border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas); border-radius: .45rem; }
+#region-controls legend { padding-inline: .28rem; font-weight: 650; }
+#region-controls label { display: block; font-size: .84rem; margin-top: .4rem; }
+#region-controls select { display: block; color: CanvasText; background: Canvas; width: 100%; font: inherit; padding: .24rem; }
+#region-controls button { margin: .65rem .25rem .3rem 0; }
+#inspect-region:not(:disabled) { background: color-mix(in srgb, #34815e 24%, Canvas); }
+#region-controls select:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+#map .cell[data-region=true] { box-shadow: inset 0 0 0 2px color-mix(in srgb, #196a83 70%, CanvasText); }
+#map .corner-cell { display: block; width: 100%; padding: .12rem; background: transparent; border: 0; text-align: left; }
+@media (max-width: 39rem) { #map-layout:has(#region-controls:not([hidden])) { grid-template-columns: 1fr; gap: .35rem; } }
+.cell { padding: .42rem .55rem; height: 2.5rem; text-align: left; border-radius: .23rem;
+  background: color-mix(in srgb, CanvasText 5%, Canvas); border: 1px solid color-mix(in srgb, CanvasText 16%, Canvas); }
+.cell[data-filled=true] { background: color-mix(in srgb, #39a478 18%, Canvas); }
+.cell[data-selected=true] { border: 2px solid color-mix(in srgb, #408963 80%, CanvasText); }
+.cell strong, .cell span { display: block; }
+.cell strong { font-size: .8rem; }
+.cell span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.axis, .method, .note { font-size: .84rem; }
+.source { width: 100%; }
+.source th, .source td { text-align: left; border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); padding: .36rem .63rem .36rem 0; }
+.source th { white-space: nowrap; }
+.source td { overflow-wrap: anywhere; min-width: 3rem; }
+#page { margin-top: 1rem; display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+.structure-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .3rem 1rem; }
+#drawing-toggle { padding: .27rem .65rem; font-size: .85rem; }
+.depiction { width: min(14rem, 39vw); min-width: 7rem; vertical-align: middle; }
+.depiction canvas { display: block; width: 100%; height: auto; background: white; border-radius: .25rem; }
+#drawing-status { font-size: .84rem; margin-top: .3rem; }
+details { margin-top: .8rem; }
+summary { cursor: pointer; }
+#lineage { margin: .65rem 0; padding: .3rem .8rem; border-left: 3px solid color-mix(in srgb, #33826e 70%, Canvas); }
+#lineage h2 { margin: 0; font-size: .94rem; }
+#lineage details { margin-top: .28rem; font-size: .85rem; }
+#lineage dl { margin-top: .35rem; }
+#lineage summary code { overflow-wrap: anywhere; font-size: .8rem; }
+#lineage dd, #references dd, #comparison-refs dd { font: .82rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+.overlap-chart { max-height: 22rem; margin-top: .35rem; }
+.overlap-chart .source { table-layout: fixed; }
+.overlap-chart .source thead th { position: sticky; top: 0; background: Canvas; white-space: normal; }
+.overlap-chart .source tr > :first-child { width: 18%; }
+.overlap-chart .source tr > * { padding: .48rem .5rem; }
+.overlap-chart tbody th { font-weight: 600; overflow-wrap: anywhere; }
+.overlap-value { display: grid; grid-template-columns: minmax(1.4rem, max-content) 1fr; gap: .45rem; align-items: center; font-variant-numeric: tabular-nums; }
+.overlap-track { display: block; height: .52rem; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, CanvasText 9%, Canvas); }
+.overlap-track i { display: block; height: inherit; }
+.overlap-left { background: #4f7995; }
+.overlap-both { background: #258167; }
+.overlap-right { background: #af733c; }
+.shared-evidence { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .55rem 1rem; margin-top: .4rem; }
+.shared-evidence > div { padding: .5rem .7rem; border-left: 2px solid color-mix(in srgb, #258167 56%, Canvas); }
+.shared-evidence dt { font-size: .84rem; }
+.shared-evidence dd { font: inherit; overflow-wrap: anywhere; }
+.shared-evidence ul { display: flex; flex-wrap: wrap; gap: .2rem .8rem; margin: .15rem 0; padding: 0; list-style: none; }
+#comparison .layers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+#comparison figure { min-width: 0; padding: .7rem; border: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); border-radius: .45rem; }
+#comparison figcaption { font-weight: 650; overflow-wrap: anywhere; }
+.compare-grid { display: grid; gap: .2rem; margin-block: .5rem; align-items: stretch; }
+.compare-grid .tick { font-size: .72rem; align-self: center; text-align: center; overflow-wrap: anywhere; }
+.compare-grid .tile { min-width: 0; padding: .24rem .12rem; font: inherit; border: 1px solid color-mix(in srgb, CanvasText 16%, Canvas); border-radius: .22rem; }
+.compare-grid .tile span, .compare-grid .tile b { display: block; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.compare-grid .tile span { font-size: .74rem; overflow-wrap: anywhere; }
+.compare-grid .missing { align-self: center; text-align: center; color: GrayText; }
+.compare-fill { background: color-mix(in srgb, #469d78 var(--fill), Canvas); }
+.compare-grid .tile[aria-pressed=true], .compare-plot .marked { outline: 2px solid CanvasText; outline-offset: -2px; }
+.compare-grid .tile:focus-visible { outline: 3px solid Highlight; outline-offset: 1px; }
+.compare-plot { position: relative; height: 10rem; margin-block: .35rem; border-left: 1px solid GrayText; border-bottom: 1px solid GrayText; }
+.compare-plot i { position: absolute; transform: translate(-50%, 50%); border: 1px solid color-mix(in srgb, CanvasText 48%, Canvas); border-radius: 50%; box-sizing: border-box; }
+.scale { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin: .55rem 0; font-size: .85rem; }
+.scale i { width: 4rem; height: .52rem; border: 1px solid color-mix(in srgb, CanvasText 30%, Canvas); border-radius: .2rem;
+  background: linear-gradient(to right, Canvas, color-mix(in srgb, #469d78 58%, Canvas)); }
+#node-inspector { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-block: .65rem; font-size: .85rem; }
+#node-inspector select { font: inherit; color: CanvasText; background: Canvas; padding: .2rem; }
+@media (max-width: 38rem) { #comparison .layers { grid-template-columns: 1fr; } }
+button { cursor: pointer; border: 1px solid color-mix(in srgb, CanvasText 38%, Canvas); background: Canvas; color: CanvasText; border-radius: .3rem; padding: .38rem .8rem; font: inherit; }
+button:disabled { opacity: .48; cursor: default; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>ChemSpace Explorer</h1><p id="status" role="status">Waiting for the Explorer result.</p></header>
+<section id="import-preview" aria-label="Import preview" hidden>
+  <div id="preview-issues"></div>
+  <h2>Column mapping</h2>
+  <div id="preview-mapping"></div>
+  <h2>Source totals</h2>
+  <dl id="preview-counts"></dl>
+  <p id="preview-exclusions" class="note"></p>
+  <h2>Structure sample</h2><div id="preview-structures"></div>
+  <h2>Assay sample</h2><div id="preview-assays"></div>
+  <details id="preview-proof" hidden><summary>Preview checksum (SHA-256)</summary><code id="preview-checksum"></code></details>
+</section>
+<section id="comparison" aria-label="Saved selection comparison" hidden>
+  <h2 id="comparison-title">Map occupancy</h2>
+  <div id="comparison-map"></div>
+  <div id="node-inspector" hidden>
+    <label for="comparison-node">Inspect a node</label><select id="comparison-node"></select>
+    <span id="node-reading" role="status"></span>
+  </div>
+  <h2>Selection membership</h2><div id="comparison-membership"></div>
+  <section id="shared-evidence" aria-label="Shared evidence" hidden><h2>Shared evidence</h2><dl class="shared-evidence"></dl></section>
+  <details id="comparison-nodes"><summary>Exact counts by node</summary><div></div></details>
+  <details><summary>Comparison sources</summary><dl id="comparison-refs"></dl></details>
+</section>
+<section id="records" aria-label="Explorer result" hidden>
+  <dl id="counts"></dl>
+  <aside id="lineage" aria-labelledby="lineage-title" hidden>
+    <h2 id="lineage-title">Dataset from a saved selection</h2>
+    <p id="parent-counts" class="note"></p>
+    <details><summary>Parent selection references · <code></code></summary><dl></dl></details>
+  </aside>
+  <section aria-labelledby="map-title"><h2 id="map-title">Compound map</h2>
+    <div id="map-layout"><div id="map"></div>
+      <fieldset id="region-controls" hidden><legend>Rectangular region</legend>
+        <p class="note">Choose two opposite corners. The region includes its boundary.</p>
+        <label for="first-corner">First corner</label><select id="first-corner"></select>
+        <label for="opposite-corner">Opposite corner</label><select id="opposite-corner"></select>
+        <button id="inspect-region" type="button" disabled>Inspect region</button>
+        <button id="clear-region" type="button" disabled>Clear region</button>
+        <p id="region-hint" class="note" role="status"></p>
+        <p id="region-evidence" class="note"></p>
+      </fieldset>
+    </div>
+  </section>
+  <section aria-labelledby="structures-title"><div class="structure-heading"><h2 id="structures-title">Structure records</h2>
+    <button id="drawing-toggle" type="button" aria-controls="structures" aria-pressed="false" hidden>Show 2D drawings</button></div>
+    <div id="structures"></div><p id="drawing-status" class="note" role="status"></p>
+  </section>
+  <section aria-labelledby="assays-title"><h2 id="assays-title">Assay observations</h2><div id="assays"></div></section>
+  <nav id="page" aria-label="Source record pages">
+    <button id="previous" type="button" disabled>Previous</button><button id="next" type="button" disabled>Next</button>
+    <span class="note" id="page-hint"></span>
+  </nav>
+  <details><summary>Source references</summary><dl id="references"></dl></details>
+</section>
+<noscript>Enable JavaScript in your MCP Apps host to display the map and source records.</noscript>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const count = value => Number.isSafeInteger(value) && value >= 0;
+const version = "2026-01-26";
+const handoffTool = "explorer_open_handoff";
+const sharedCompareTool = "explorer_compare_handoffs";
+const inspectTool = "explorer_inspect_view";
+const readTools = new Map([["explorer_inspect_view", "map_ref"], ["explorer_get_selection", "selection_ref"], [handoffTool, "handoff_ref"]]);
+const sourceIdentity = ["handoff_ref", "selection_sha256", "membership_sha256", "session_id", "run_id", "selection_ref", "map_ref", "dataset_ref"];
+const structureFields = [["compound_id", "Compound"], ["batch_id", "Batch"], ["smiles", "SMILES"]];
+const assayFields = [["observation_id", "Observation"], ["compound_id", "Compound"], ["batch_id", "Batch"],
+  ["assay_id", "Assay"], ["endpoint", "Endpoint"], ["relation", "Relation"], ["value", "Value"], ["unit", "Unit"]];
+let parentOrigin = null, initialized = false, cancelled = false, receivedResult = false;
+let tool = null, input = null, canCall = false, page = null, cursor = 0, limit = 100;
+let nextId = 2, pending = null, resize = null, lastHeight = 0;
+let regionSupported = false, geometry = null, deferredInspection = null;
+let drawingSupported = false, drawingsWanted = false, drawingGeneration = 0;
+
+function element(tag, text, className) {
+  const item = document.createElement(tag);
+  if (text !== undefined) item.textContent = String(text);
+  if (className) item.className = className;
+  return item;
+}
+function post(message) {
+  window.parent.postMessage({jsonrpc: "2.0", ...message}, parentOrigin && parentOrigin !== "null" ? parentOrigin : "*");
+}
+function status(message) { $("status").textContent = message; }
+function setTheme(theme) {
+  if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
+}
+function totals(values = {}, container = $("counts")) {
+  container.replaceChildren();
+  for (const [key, label] of [["source_compounds", "Distinct source compounds"], ["structure_records", "Structure records"], ["assay_observations", "Assay observations"]]) {
+    const item = element("div");
+    item.append(element("dt", label), element("dd", count(values[key]) ? values[key] : "Unavailable"));
+    container.append(item);
+  }
+}
+function mapGrid(summary) {
+  if (summary?.origin !== "lower-left" || summary.count_unit !== "distinct_source_compounds") return null;
+  const xs = summary.x?.ticks, ys = summary.y?.ticks, cells = summary.cells;
+  if (!Array.isArray(xs) || !Array.isArray(ys) || !xs.length || !ys.length || !count(xs.length * ys.length) ||
+      !Array.isArray(cells) || cells.length > 256 || cells.length > xs.length * ys.length) return null;
+  const size = xs.length * ys.length, complete = cells.length === size, preview = summary.cell_preview;
+  if ((!complete || preview) && (preview?.total_cells !== size || preview.returned_cells !== cells.length || preview.complete !== complete)) return null;
+  const byNode = new Map(), positions = new Map();
+  for (const c of cells) {
+    if (!object(c) || typeof c.node !== "string" || !c.node || !count(c.x) || c.x >= xs.length || !count(c.y) || c.y >= ys.length ||
+        !count(c.selected_compounds) || !count(c.total_compounds) || c.selected_compounds > c.total_compounds) return null;
+    byNode.set(c.node, c); positions.set(c.y * xs.length + c.x, c);
+  }
+  if (positions.size !== cells.length || byNode.size !== cells.length) return null;
+  return {xs, ys, cells, byNode, positions, complete, size};
+}
+function regionMode() {
+  return regionSupported && canCall && tool === inspectTool && input?.map_ref === page?.map_ref &&
+    input?.nodes == null && input?.compounds == null && !page?.selection_ref && !page?.handoff_ref &&
+    ["run_id", "session_id", "dataset_ref", "map_ref"].every(key => typeof page?.[key] === "string" && page[key]);
+}
+function rectangle(corners, grid) {
+  if (!grid || !Array.isArray(corners) || corners.length !== 2) return null;
+  const a = grid.byNode.get(corners[0]), b = grid.byNode.get(corners[1]);
+  if (!a || !b) return null;
+  const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+  const start = grid.positions.get(y0 * grid.xs.length + x0), end = grid.positions.get(y1 * grid.xs.length + x1);
+  return {requested: corners, bounds: [x0, y0, x1, y1], size: (x1 - x0 + 1) * (y1 - y0 + 1), canonical: start && end ? [start.node, end.node] : null};
+}
+const sameRegion = (a, b) => a == null && b == null ||
+  Array.isArray(a) && Array.isArray(b) && a.length === 2 && b.length === 2 && a[0] === b[0] && a[1] === b[1];
+function regionBoundary(data, grid) {
+  const ids = data.region_corner_nodes, bounds = data.region_bounds;
+  if (!Array.isArray(ids) || ids.length !== 4 || !ids.every(n => typeof n === "string" && n) ||
+      !sameRegion(data.region, [ids[0], ids[3]]) || !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(count)) return null;
+  const [west, south, east, north] = bounds;
+  if (west > east || south > north || (grid && (east >= grid.xs.length || north >= grid.ys.length))) return null;
+  const points = [[west, south], [east, south], [west, north], [east, north]].map(([x, y], i) => ({node: ids[i], x, y}));
+  for (const p of points) {
+    // Degenerate rectangles repeat an ID exactly where two corners share a position.
+    if (points.some(q => (p.node === q.node) !== (p.x === q.x && p.y === q.y))) return null;
+    if (!grid) continue;
+    const known = grid.byNode.get(p.node), occupant = grid.positions.get(p.y * grid.xs.length + p.x);
+    if ((known && (known.x !== p.x || known.y !== p.y)) || (occupant && occupant.node !== p.node)) return null;
+  }
+  return points;
+}
+function matchesRectangle(expected, data, boundary) {
+  if (!expected) return data.region == null && data.region_bounds == null && data.region_corner_nodes == null;
+  if (!boundary || !Array.isArray(expected.requested) || expected.requested.length !== 2) return false;
+  const [a, b] = expected.requested;
+  const [sw, se, nw, ne] = data.region_corner_nodes;
+  return ((a === sw && b === ne) || (b === sw && a === ne) || (a === se && b === nw) || (b === se && a === nw)) &&
+    (!expected.bounds || expected.bounds.every((v, i) => v === data.region_bounds[i])) &&
+    (!expected.canonical || sameRegion(expected.canonical, data.region));
+}
+function refreshRegionControls() {
+  if ($("region-controls").hidden) return;
+  const first = $("first-corner").value, opposite = $("opposite-corner").value, draft = rectangle([first, opposite], geometry);
+  const applied = page?.region, same = !!draft && matchesRectangle(draft, page, geometry.boundary);
+  const busy = !!pending || cancelled;
+  $("first-corner").disabled = $("opposite-corner").disabled = busy || !geometry?.byNode.size;
+  $("inspect-region").disabled = busy || !draft || same;
+  $("clear-region").disabled = busy || !(applied || first || opposite);
+  const hint = $("region-hint");
+  if (draft) {
+    hint.textContent = (same ? "Inspected rectangle · " : "Draft · ") + draft.size + (draft.size === 1 ? " cell." : " cells.");
+  } else if (first || opposite) hint.textContent = "Choose the other corner.";
+  else hint.textContent = "";
+  $("region-evidence").textContent = "Records shown · " + (applied ? applied.join(" to ") : "full map");
+  for (const td of $("map").querySelectorAll("td[data-node]")) {
+    const c = geometry?.byNode.get(td.dataset.node);
+    const inside = !!(draft && c && c.x >= draft.bounds[0] && c.x <= draft.bounds[2] && c.y >= draft.bounds[1] && c.y <= draft.bounds[3]);
+    td.dataset.region = inside;
+    const button = td.querySelector("button");
+    button.disabled = busy;
+    button.setAttribute("aria-label", button.dataset.label + (inside ? ", inside the rectangle" : ""));
+  }
+}
+function regionControls(corners) {
+  const panel = $("region-controls");
+  panel.hidden = !regionMode() || (!geometry?.byNode.size && !page.region);
+  if (panel.hidden) return;
+  for (const [i, id] of ["first-corner", "opposite-corner"].entries()) {
+    const select = $(id); select.replaceChildren(new Option("Choose a node", ""));
+    for (const c of geometry?.byNode.values() || []) {
+      select.add(new Option(c.node + (c.total_compounds === undefined ? " (region boundary)" : ""), c.node));
+    }
+    if (corners?.[i] && geometry?.byNode.has(corners[i])) select.value = corners[i];
+  }
+  refreshRegionControls();
+}
+function pickCorner(node) {
+  if (pending || cancelled) return;
+  const first = $("first-corner"), opposite = $("opposite-corner");
+  if (!first.value || opposite.value) { first.value = node; opposite.value = ""; }
+  else opposite.value = node;
+  refreshRegionControls();
+}
+function mapFigure(summary) {
+  const box = $("map");
+  box.replaceChildren();
+  if (!geometry) { box.append(element("p", "Cell coordinates are unavailable for this map.", "note")); return; }
+  const {xs, ys, cells, positions, complete, size} = geometry;
+  if (!complete || xs.length > 16 || ys.length > 16) {
+    box.append(element("p", (complete ? "Node table · " : "Partial map · ") + cells.length + " of " + size + " nodes returned.", "note"));
+    const rows = cells.map(c => ({...c, xTick: xs[c.x], yTick: ys[c.y]}));
+    const list = recordTable("Returned map nodes", [["node", "Node"], ["xTick", summary.x.label], ["yTick", summary.y.label],
+      ["selected_compounds", "Selected compounds"], ["total_compounds", "Total compounds"]], rows);
+    list.classList.add("node-preview"); box.append(list); return;
+  }
+  const methodNames = {"illustrative-reference/v1": "Illustrative reference map", "rdkit-descriptor-grid/v1": "RDKit descriptor grid", "fitted-gtm/v1": "Fitted GTM"};
+  const figure = element("figure"), table = element("table"), body = table.createTBody();
+  table.setAttribute("aria-label", "Distinct source compounds per cell, selected / total");
+  for (let y = ys.length - 1; y >= 0; y--) {
+    const row = body.insertRow();
+    const tick = element("th", ys[y]); tick.scope = "row"; row.append(tick);
+    for (let x = 0; x < xs.length; x++) {
+      const cell = positions.get(y * xs.length + x), td = row.insertCell();
+      td.className = "cell";
+      td.dataset.selected = cell.selected_compounds > 0;
+      td.dataset.filled = cell.total_compounds > 0;
+      const label = element("strong", cell.node), number = element("span", cell.selected_compounds + " / " + cell.total_compounds);
+      if (regionMode()) {
+        td.dataset.node = cell.node;
+        const button = element("button", undefined, "corner-cell"); button.type = "button";
+        button.dataset.label = "Use " + cell.node + " as a corner, " + number.textContent + " selected / total compounds";
+        button.setAttribute("aria-label", button.dataset.label);
+        if (cells.length > 36) button.tabIndex = -1;
+        button.append(label, number); button.addEventListener("click", () => pickCorner(cell.node)); td.append(button);
+      } else td.append(label, number);
+    }
+  }
+  const foot = table.createTFoot().insertRow();
+  foot.append(element("td"));
+  for (const x of xs) { const tick = element("th", x); tick.scope = "col"; foot.append(tick); }
+  const scroller = element("div", undefined, "scroll"); scroller.tabIndex = 0;
+  scroller.setAttribute("aria-label", "Compound map grid"); scroller.append(table);
+  figure.append(element("p", methodNames[summary.method] || String(summary.method || "Map"), "method"),
+    element("p", "Y · " + summary.y.label, "axis"), scroller, element("p", "X · " + summary.x.label, "axis"),
+    element("figcaption", "Selected / total distinct source compounds in each cell.", "note"));
+  box.append(figure);
+}
+function selectedNodes(summary) {
+  const box = $("map");
+  box.replaceChildren();
+  const nodes = summary?.nodes;
+  if (typeof summary?.complete !== "boolean" || !Array.isArray(nodes) ||
+      nodes.some(row => !object(row) || typeof row.node !== "string" || !count(row.compound_count) || row.compound_count === 0)) {
+    box.append(element("p", "Node counts are unavailable for this selection.", "note")); return;
+  }
+  if (!summary.complete) box.append(element("p", "Partial list of selected nodes.", "note"));
+  if (!nodes.length) {
+    box.append(element("p", summary.complete ? "No occupied nodes in this selection." : "No occupied nodes in this preview.", "note")); return;
+  }
+  const table = element("table", undefined, "source");
+  table.setAttribute("aria-label", "Selected compounds per node");
+  const header = table.createTHead().insertRow();
+  for (const label of ["Node", "Distinct selected compounds"]) {
+    const th = element("th", label); th.scope = "col"; header.append(th);
+  }
+  const body = table.createTBody();
+  for (const {node, compound_count} of nodes) {
+    const row = body.insertRow(), name = element("th", node);
+    name.scope = "row"; row.append(name); row.insertCell().textContent = compound_count;
+  }
+  box.append(table);
+}
+function sourceTable(id, title, fields, rows, total) {
+  const box = $(id); box.replaceChildren();
+  if (!Array.isArray(rows) || rows.some(row => !object(row))) {
+    box.append(element("p", "Source rows unavailable.", "note")); return;
+  }
+  if (!rows.length) {
+    box.append(element("p", total === 0 ? "None in this selection." : "No rows on this page.", "note")); return;
+  }
+  const end = cursor + rows.length;
+  box.append(element("p", "Rows " + (cursor + 1) + "–" + end + (count(total) ? " of " + total : ""), "note"));
+  box.append(recordTable(title, fields, rows));
+}
+function recordTable(title, fields, rows) {
+  const scroller = element("div", undefined, "scroll"); scroller.tabIndex = 0;
+  scroller.setAttribute("aria-label", title + " table");
+  const table = element("table", undefined, "source"); table.setAttribute("aria-label", title);
+  const head = table.createTHead().insertRow(), body = table.createTBody();
+  for (const [, label] of fields) { const th = element("th", label); th.scope = "col"; head.append(th); }
+  for (const record of rows) {
+    const tr = body.insertRow();
+    for (const [key] of fields) tr.insertCell().textContent = record[key] ?? "—";
+  }
+  scroller.append(table); return scroller;
+}
+function clearDrawings() {
+  drawingGeneration++;
+  $("structures").querySelectorAll(".depiction").forEach(cell => cell.remove());
+  $("drawing-status").textContent = "";
+}
+function canRequestDrawings() {
+  const key = readTools.get(tool);
+  return drawingSupported && canCall && key && input && page && input[key] === page[key] &&
+    ["map_ref", "dataset_ref", "run_id", "session_id", key].every(k => typeof page[k] === "string" && page[k]) &&
+    (tool !== "explorer_get_selection" || !!page.membership_sha256) &&
+    (tool !== handoffTool || sourceIdentity.every(k => typeof page[k] === "string" && page[k]));
+}
+function drawingControl() {
+  const button = $("drawing-toggle"), canRequest = canRequestDrawings();
+  button.hidden = !readTools.has(tool) || (!drawingsWanted && !(canRequest && page?.compounds?.length));
+  button.disabled = !!pending || cancelled || (!drawingsWanted && !canRequest);
+  button.setAttribute("aria-pressed", String(drawingsWanted));
+  button.textContent = drawingsWanted ? "Hide 2D drawings" : "Show 2D drawings";
+}
+function resultData(result) {
+  let envelope = result?.structuredContent;
+  const text = result?.content?.find(block => block?.type === "text")?.text;
+  if (!envelope && typeof text === "string") { try { envelope = JSON.parse(text); } catch {} }
+  if (result?.isError || envelope?.status === "error") throw new Error(envelope?.error?.message || text || "Explorer tool returned an error.");
+  if (envelope?.status !== "success" || !object(envelope.data)) throw new Error("The Explorer result is unavailable.");
+  return envelope.data;
+}
+function samePageRows(original, received, fields) {
+  return Array.isArray(original) && Array.isArray(received) && original.length === received.length &&
+    original.every((row, i) => object(row) && object(received[i]) && fields.every(([key]) => row[key] === received[i][key]));
+}
+function drawingsMatchPage(data) {
+  const shape = key => JSON.stringify(data[key] ?? null) === JSON.stringify(page[key] ?? null);
+  return sourceIdentity.every(key => data[key] === page[key]) &&
+    ["region", "region_bounds", "region_corner_nodes", "next_cursor"].every(shape) &&
+    ["structure_records", "source_compounds", "assay_observations"].every(key => data.counts?.[key] === page.counts?.[key]) &&
+    samePageRows(page.compounds, data.compounds, structureFields) && samePageRows(page.observations, data.observations, assayFields);
+}
+async function sha256(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function drawStructure(row, meta, block) {
+  const unavailable = "Drawing could not be verified.";
+  if (!object(meta) || typeof row.smiles !== "string" || typeof row.compound_id !== "string" || typeof row.batch_id !== "string" ||
+      meta.compound_id !== row.compound_id || meta.batch_id !== row.batch_id ||
+      await sha256(new TextEncoder().encode(row.smiles)) !== meta.source_smiles_sha256) return unavailable;
+  if (typeof meta.unavailable === "string") return meta.unavailable.slice(0, 200) || "Drawing unavailable.";
+  if (!block) return "Image unavailable in this host response.";
+  if (meta.mime_type !== "image/png" || block.mimeType !== "image/png" || meta.width !== 320 || meta.height !== 220 ||
+      typeof block.data !== "string" || block.data.length > 65536) return unavailable;
+  let bitmap;
+  try {
+    const bytes = Uint8Array.from(atob(block.data), c => c.charCodeAt(0));
+    const header = new DataView(bytes.buffer);
+    if (bytes.length < 33 || bytes.length > 49152 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a ||
+        header.getUint32(8) !== 13 || header.getUint32(12) !== 0x49484452 || header.getUint32(16) !== meta.width ||
+        header.getUint32(20) !== meta.height || await sha256(bytes) !== meta.sha256) return unavailable;
+    bitmap = await createImageBitmap(new Blob([bytes], {type: "image/png"}));
+    if (bitmap.width !== meta.width || bitmap.height !== meta.height) return unavailable;
+    const canvas = element("canvas"); canvas.width = meta.width; canvas.height = meta.height;
+    canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", "2D structure of " + row.compound_id + ", batch " + row.batch_id);
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    return canvas;
+  } catch { return unavailable; }
+  finally { bitmap?.close(); }
+}
+async function showDrawings(result, data) {
+  clearDrawings();
+  if (!drawingsWanted || !page?.compounds?.length) return;
+  const revision = drawingGeneration, rows = page.compounds, note = $("drawing-status"), summary = data.depictions;
+  if (!drawingsMatchPage(data)) { note.textContent = "The drawing response differs from the displayed source page."; return; }
+  if (!globalThis.crypto?.subtle || typeof createImageBitmap !== "function") {
+    note.textContent = "Original SMILES shown. This host lacks verified PNG display."; return;
+  }
+  if (!object(summary) || summary.page_structure_count !== rows.length || !Array.isArray(summary.records) ||
+      summary.records.length !== Math.min(rows.length, 4) || !summary.records.every(object)) {
+    note.textContent = "Drawing metadata unavailable for this page. Original SMILES are shown."; return;
+  }
+  const records = summary.records, images = Array.isArray(result.content) ? result.content.filter(b => b?.type === "image") : [];
+  const complete = images.length === records.filter(r => typeof r.unavailable !== "string").length;
+  note.textContent = "Verifying the drawings against the original SMILES…";
+  let index = 0;
+  const rendered = await Promise.all(records.map((record, i) => {
+    const image = complete && typeof record.unavailable !== "string" ? images[index++] : null;
+    return drawStructure(rows[i], record, image);
+  }));
+  if (cancelled || !drawingsWanted || revision !== drawingGeneration) return;
+  const table = $("structures").querySelector("table");
+  if (!table || table.tBodies[0].rows.length !== rows.length) return;
+  const th = element("th", "2D structure", "depiction"); th.scope = "col"; table.tHead.rows[0].prepend(th);
+  let shown = 0;
+  for (const [i, tr] of Array.from(table.tBodies[0].rows).entries()) {
+    const cell = element("td", undefined, "depiction");
+    if (rendered[i] instanceof HTMLCanvasElement) { shown++; cell.append(rendered[i]); }
+    else cell.textContent = rendered[i] ?? "Outside drawing preview";
+    tr.prepend(cell);
+  }
+  const renderer = summary.renderer;
+  const provenance = renderer?.name === "RDKit" && typeof renderer.version === "string" && renderer.version.length <= 60 ?
+    " · RDKit " + renderer.version : "";
+  note.textContent = shown + " of " + records.length + " drawings verified" +
+    (rows.length > records.length ? " in this preview of " + rows.length + " structure records" : " on this page") + provenance;
+}
+function updateDrawings(result, data) {
+  const revision = drawingGeneration + 1;
+  showDrawings(result, data).catch(() => {
+    if (!cancelled && drawingsWanted && revision === drawingGeneration) $("drawing-status").textContent = "Drawing unavailable. Original SMILES are shown.";
+  });
+}
+function comparisonCells(map) {
+  if (map?.origin !== "lower-left" || map.count_unit !== "distinct_source_compounds" ||
+      !count(map.scale_max) || !Array.isArray(map.grid_shape) || map.grid_shape.length !== 2) return null;
+  const [height, width] = map.grid_shape, preview = map.cell_preview;
+  if (!count(height) || !height || !count(width) || !width || !count(height * width) ||
+      !Array.isArray(map.x?.ticks) || map.x.ticks.length !== width ||
+      !Array.isArray(map.y?.ticks) || map.y.ticks.length !== height ||
+      !Array.isArray(map.cells) || map.cells.length > 256 || preview?.total_cells !== height * width ||
+      preview.returned_cells !== map.cells.length || preview.complete !== (map.cells.length === height * width)) return null;
+  const nodes = new Set(), positions = new Set();
+  for (const c of map.cells) {
+    if (!object(c) || typeof c.node !== "string" || !c.node || !count(c.x) || c.x >= width || !count(c.y) || c.y >= height ||
+        ![c.left_compounds, c.right_compounds, c.both_compounds, c.total_compounds].every(count) ||
+        Math.min(c.left_compounds, c.right_compounds) < c.both_compounds ||
+        Math.max(c.left_compounds, c.right_compounds) > Math.min(c.total_compounds, map.scale_max) ||
+        nodes.has(c.node) || positions.has(c.y * width + c.x)) return null;
+    nodes.add(c.node); positions.add(c.y * width + c.x);
+  }
+  return [...map.cells].sort((a, b) => b.y - a.y || a.x - b.x);
+}
+function comparisonLayer(side, label, field, map, cells, inspect) {
+  const figure = element("figure"), [height, width] = map.grid_shape;
+  figure.setAttribute("aria-label", side + " selection map");
+  figure.append(element("figcaption", side + " selection" + (typeof label === "string" && label ? " · " + label : "")));
+  const fill = c => (map.scale_max ? 58 * c[field] / map.scale_max : 0) + "%";
+  if (width <= 6 && height <= 6) {
+    figure.append(element("p", "Y · " + map.y.label, "axis"));
+    const grid = element("div", undefined, "compare-grid"), byPosition = new Map(cells.map(c => [c.y * width + c.x, c]));
+    grid.style.gridTemplateColumns = "minmax(1.3rem, .8fr) repeat(" + width + ", minmax(0, 1fr))";
+    for (let y = height - 1; y >= 0; y--) {
+      grid.append(element("span", map.y.ticks[y], "tick"));
+      for (let x = 0; x < width; x++) {
+        const c = byPosition.get(y * width + x);
+        if (!c) {
+          const gap = element("span", "—", "missing"); gap.title = "Cell outside the returned preview"; grid.append(gap); continue;
+        }
+        const button = element("button", undefined, "tile compare-fill"); button.type = "button";
+        button.append(element("span", c.node), element("b", c[field]));
+        button.dataset.node = c.node; button.style.setProperty("--fill", fill(c));
+        button.setAttribute("aria-label", side + " selection, " + c.node + ", " + c[field] + (c[field] === 1 ? " distinct compound" : " distinct compounds"));
+        button.setAttribute("aria-pressed", "false"); button.addEventListener("click", () => inspect(c.node));
+        grid.append(button);
+      }
+    }
+    grid.append(element("span"));
+    for (const tick of map.x.ticks) grid.append(element("span", tick, "tick"));
+    figure.append(grid, element("p", "X · " + map.x.label, "axis"));
+  } else {
+    // Place only the returned nodes inside the common extent. Large grids never allocate a dense DOM.
+    const plot = element("div", undefined, "compare-plot"); plot.setAttribute("aria-hidden", "true");
+    for (const c of cells) {
+      const mark = element("i", undefined, "compare-fill"); mark.dataset.node = c.node;
+      mark.style.left = (c.x + .5) / width * 100 + "%"; mark.style.bottom = (c.y + .5) / height * 100 + "%";
+      mark.style.width = "clamp(3px, " + 100 / width + "%, .75rem)";
+      mark.style.height = "clamp(3px, " + 100 / height + "%, .75rem)";
+      mark.style.setProperty("--fill", fill(c)); plot.append(mark);
+    }
+    const extent = axis => axis.ticks[0] + " to " + axis.ticks.at(-1);
+    figure.append(element("p", "Y · " + map.y.label + " (" + extent(map.y) + ")", "axis"), plot,
+      element("p", "X · " + map.x.label + " (" + extent(map.x) + ")", "axis"));
+  }
+  return figure;
+}
+function showComparisonMap(map, leftLabel, rightLabel) {
+  const box = $("comparison-map"), disclosure = $("comparison-nodes"), selector = $("comparison-node");
+  const cells = comparisonCells(map);
+  if (cells === null) {
+    box.append(element("p", "Aligned node counts are unavailable for this comparison.", "note"));
+    disclosure.hidden = true; return;
+  }
+  const methods = {"illustrative-reference/v1": "Illustrative reference map", "rdkit-descriptor-grid/v1": "RDKit descriptor grid", "fitted-gtm/v1": "Fitted GTM"};
+  const preview = map.cell_preview;
+  box.append(element("p", [methods[map.method] || map.method, map.grid_shape.join(" × ") + " grid"].filter(Boolean).join(" · "), "method"));
+  if (!preview.complete) {
+    box.append(element("p", "Partial map · " + preview.returned_cells + " of " + preview.total_cells +
+      " nodes returned. Blank positions have no reported value.", "note"));
+  }
+  const scale = element("div", undefined, "scale");
+  scale.append(element("span", "Shared scale · distinct selected compounds per node"));
+  if (map.scale_max > 0) scale.append(element("b", 0), element("i"), element("b", map.scale_max));
+  else scale.append(element("b", 0));
+  box.append(scale);
+  if (!cells.length) {
+    box.append(element("p", "No node counts in the returned preview.", "note"));
+    disclosure.hidden = true; return;
+  }
+  const byNode = new Map(cells.map(c => [c.node, c]));
+  function inspect(node) {
+    selector.value = node;
+    const c = byNode.get(node);
+    $("node-reading").textContent = c ? "Left " + c.left_compounds + " · Right " + c.right_compounds + " · In both " + c.both_compounds : "";
+    for (const mark of box.querySelectorAll("[data-node]")) {
+      if (mark.tagName === "BUTTON") mark.setAttribute("aria-pressed", String(mark.dataset.node === node));
+      else mark.classList.toggle("marked", mark.dataset.node === node);
+    }
+  }
+  const layers = element("div", undefined, "layers");
+  layers.append(comparisonLayer("Left", leftLabel, "left_compounds", map, cells, inspect),
+    comparisonLayer("Right", rightLabel, "right_compounds", map, cells, inspect));
+  box.append(layers);
+  for (const c of cells) selector.add(new Option(c.node, c.node));
+  selector.onchange = () => inspect(selector.value);
+  $("node-inspector").hidden = false;
+  inspect((cells.find(c => c.both_compounds > 0) || cells.find(c => c.left_compounds || c.right_compounds) || cells[0]).node);
+  const rows = cells.map(c => ({...c, x_tick: map.x.ticks[c.x], y_tick: map.y.ticks[c.y]}));
+  disclosure.querySelector("div").append(recordTable("Distinct compounds per node", [["node", "Node"], ["x_tick", "X"], ["y_tick", "Y"],
+    ["left_compounds", "Left"], ["right_compounds", "Right"], ["both_compounds", "In both"], ["total_compounds", "Reference population"]], rows));
+}
+function comparisonMembership(data) {
+  const membership = [["source_compounds", "Distinct source compounds"], ["structure_records", "Structure records"], ["observations", "Assay observations"]];
+  const rows = membership.map(([key, label]) => {
+    const row = {label};
+    for (const group of ["left_only", "both", "right_only"]) {
+      const n = data[key]?.[group]?.count;
+      row[group] = count(n) ? n : "Unavailable";
+    }
+    return row;
+  });
+  $("comparison-membership").append(recordTable("Selection membership", [["label", "Record type"], ["left_only", "Left only"],
+    ["both", "In both"], ["right_only", "Right only"]], rows));
+}
+function showComparison(data) {
+  if (input && (input.left_ref !== data.left_ref || input.right_ref !== data.right_ref)) {
+    throw new Error("This comparison belongs to different saved selections.");
+  }
+  showComparisonMap(data.comparison_map, data.left_label, data.right_label);
+  comparisonMembership(data);
+  const refs = $("comparison-refs");
+  for (const [key, label] of [["left_ref", "Left selection"], ["left_membership_sha256", "Left membership SHA-256"],
+    ["right_ref", "Right selection"], ["right_membership_sha256", "Right membership SHA-256"], ["dataset_ref", "Dataset"], ["map_ref", "Map"]]) {
+    if (typeof data[key] === "string") refs.append(element("dt", label), element("dd", data[key]));
+  }
+  refs.parentElement.hidden = !refs.childElementCount;
+  $("comparison").hidden = false; status("Saved selection comparison");
+}
+function sharedIdentifier(value) {
+  return typeof value === "string" && value.length > 0 && !value.includes("cscopilot://handoffs/");
+}
+function sharedNodeSummary(summary) {
+  if (summary?.count_unit !== "distinct_source_compounds" || !Array.isArray(summary.nodes) ||
+      summary.nodes.length > 256 || summary.returned_nodes !== summary.nodes.length ||
+      !count(summary.scale_max) || !count(summary.total_nodes) || summary.total_nodes < summary.returned_nodes ||
+      summary.complete !== (summary.total_nodes === summary.returned_nodes)) return false;
+  const names = new Set();
+  for (const n of summary.nodes) {
+    if (!object(n) || !sharedIdentifier(n.node) || names.has(n.node) ||
+        ![n.left_compounds, n.right_compounds, n.both_compounds, n.union_compounds].every(count) ||
+        Math.min(n.left_compounds, n.right_compounds) < n.both_compounds ||
+        Math.max(n.left_compounds, n.right_compounds) > summary.scale_max ||
+        !n.union_compounds || n.union_compounds !== n.left_compounds - n.both_compounds + n.right_compounds) return false;
+    names.add(n.node);
+  }
+  return true;
+}
+function sharedNodeChart(summary) {
+  const box = $("comparison-map");
+  if (!sharedNodeSummary(summary)) {
+    box.append(element("p", "Selected-node counts are unavailable.", "note")); return;
+  }
+  if (!summary.total_nodes) {
+    box.append(element("p", "Neither selection occupies a node.", "note")); return;
+  }
+  const note = summary.complete ? "Distinct compounds per node" :
+    "Partial list · " + summary.returned_nodes + " of " + summary.total_nodes + " occupied nodes";
+  box.append(element("p", note + " · Common scale 0–" + summary.scale_max + " compounds.", "note"));
+  const scroll = element("div", undefined, "scroll overlap-chart"); scroll.tabIndex = 0;
+  scroll.setAttribute("aria-label", "Selected-node comparison table");
+  const table = element("table", undefined, "source");
+  table.setAttribute("aria-label", "Distinct selected compounds by node");
+  const header = table.createTHead().insertRow(), body = table.createTBody();
+  for (const label of ["Node", "Left only", "In both", "Right only"]) {
+    const th = element("th", label); th.scope = "col"; header.append(th);
+  }
+  for (const n of summary.nodes) {
+    const row = body.insertRow(), name = element("th", n.node); name.scope = "row"; row.append(name);
+    for (const [value, group] of [[n.left_compounds - n.both_compounds, "left"], [n.both_compounds, "both"],
+                                  [n.right_compounds - n.both_compounds, "right"]]) {
+      const mark = element("i", undefined, "overlap-" + group), track = element("span", undefined, "overlap-track");
+      mark.style.width = (value / summary.scale_max * 100) + "%";
+      track.setAttribute("aria-hidden", "true"); track.append(mark);
+      const cell = element("div", undefined, "overlap-value"); cell.append(element("span", value), track);
+      row.insertCell().append(cell);
+    }
+  }
+  scroll.append(table); box.append(scroll);
+}
+function sharedEvidence(data) {
+  const box = $("shared-evidence"), list = box.querySelector("dl");
+  for (const [field, label] of [["source_compounds", "Compound IDs"], ["structure_records", "Compound · batch"], ["observations", "Observation IDs"]]) {
+    const group = data[field]?.both, item = element("div"), values = element("dd");
+    item.append(element("dt", label), values); list.append(item);
+    if (!count(group?.count) || !Array.isArray(group.preview) || group.preview.length > group.count) { values.textContent = "Unavailable"; continue; }
+    if (!group.count) { values.textContent = "None shared"; continue; }
+    const displayed = group.preview.slice(0, 8);
+    const items = element("ul");
+    for (const record of displayed) {
+      const id = field === "structure_records" && Array.isArray(record) && record.length === 2 && record.every(sharedIdentifier)
+        ? record.join(" · ") : (field !== "structure_records" && sharedIdentifier(record) ? record : null);
+      if (!id) { items.replaceChildren(); break; }
+      items.append(element("li", id));
+    }
+    if (items.childElementCount) values.append(items);
+    if (items.childElementCount < group.count) values.append(element("span", "Showing " + items.childElementCount + " of " + group.count, "note"));
+  }
+  box.hidden = false;
+}
+function showSharedComparison(data) {
+  // Only the explicitly shared union is available here. No map lookup or grid geometry is needed.
+  $("comparison-title").textContent = "Overlap by selected node";
+  $("comparison-nodes").hidden = true;
+  const refs = $("comparison-refs");
+  refs.parentElement.querySelector("summary").textContent = "Selection checksums";
+  for (const side of ["left", "right"]) {
+    const label = side === "left" ? "Left" : "Right";
+    for (const key of ["selection", "membership"]) {
+      const digest = data[side + "_" + key + "_sha256"];
+      if (typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest)) {
+        refs.append(element("dt", label + " " + key + " SHA-256"), element("dd", digest));
+      }
+    }
+  }
+  refs.parentElement.hidden = !refs.childElementCount;
+  $("comparison-map").append(element("p", "Left and right follow the order of the two shared selections.", "note"));
+  sharedNodeChart(data.selection_nodes);
+  comparisonMembership(data); sharedEvidence(data);
+  $("comparison").setAttribute("aria-label", "Shared selection comparison");
+  $("comparison").hidden = false; status("Shared selection comparison");
+}
+function previewMapping(data, key, label) {
+  const box = $("preview-mapping");
+  box.append(element("h3", label));
+  const fields = data.required_fields?.[key], headers = data.headers?.[key], mapping = data.effective_mapping?.[key];
+  if (!Array.isArray(fields) || !Array.isArray(headers)) {
+    box.append(element("p", "Column information unavailable.", "note")); return;
+  }
+  const summary = data.header_summary?.[key];
+  if (count(summary?.omitted) && summary.omitted > 0 && count(summary.total)) {
+    const lines = ["Showing " + headers.length + " of " + summary.total + " source headers.",
+      summary.omitted + " omitted from this preview."];
+    if (count(summary.oversized) && summary.oversized > 0) {
+      lines.push(summary.oversized + (summary.oversized === 1 ? " name exceeds the display limit." : " names exceed the display limit."));
+    }
+    box.append(element("p", lines.join(" "), "note"));
+  }
+  const available = new Set(headers), used = new Set();
+  const rows = fields.map(field => {
+    const header = mapping?.[field];
+    const info = summary?.mapped_fields?.[field];
+    if (info?.displayed === false) {
+      const state = info.present ? "Source header present" : "Source header missing";
+      return {header: state + " (" + info.source_characters + " characters, name omitted)", field};
+    }
+    if (info?.present ?? available.has(header)) { used.add(header); return {header, field}; }
+    return {header: header ? header + " (missing)" : "Source header required", field};
+  });
+  box.append(recordTable(label + " column mapping", [["header", "Source header"], ["field", "ChemSpace field"]], rows));
+  const extra = headers.filter(header => !used.has(header));
+  if (extra.length) box.append(element("h3", summary?.omitted ? "Additional source columns shown" : "Additional source columns"), element("p", extra.join(", "), "note"));
+}
+function previewSample(id, title, fields, data, table, section, total) {
+  const box = $(id);
+  const sampled = data.sample?.[table];
+  if (!data.ready || !Array.isArray(sampled) || sampled.some(row => !object(row))) {
+    box.replaceChildren(element("p", "Sample unavailable.", "note")); return;
+  }
+  const rows = sampled.slice(0, 5).map(row => ({...row}));
+  const hidden = data.sample_omissions?.oversized_cells;
+  if (Array.isArray(hidden)) {
+    const keys = new Set(fields.map(([key]) => key));
+    for (const cell of hidden) {
+      if (cell.table === table && count(cell.row) && cell.row > 0 && cell.row <= rows.length &&
+          keys.has(cell.field) && count(cell.characters)) {
+        rows[cell.row - 1][cell.field] = "Omitted from sample (" + cell.characters + " characters)";
+      }
+    }
+  }
+  box.replaceChildren(element("p", "Showing " + rows.length + (count(total) ? " of " + total : "") + " source records.", "note"));
+  if (data.sample_omissions?.extra_columns?.[section] > 0) box.append(element("p", "Sample shows the required fields. Additional source columns are retained on import.", "note"));
+  if (rows.length) box.append(recordTable(title, fields, rows));
+}
+function showImportPreview(data) {
+  if (typeof data.ready !== "boolean" || !Array.isArray(data.issues)) throw new Error("The import preview is incomplete.");
+  $("preview-issues").replaceChildren();
+  if (data.issues.length) {
+    const issues = element("ul");
+    for (const issue of data.issues) issues.append(element("li", issue));
+    $("preview-issues").append(element("h2", "Issues to review"), issues);
+  }
+  $("preview-mapping").replaceChildren();
+  previewMapping(data, "registry", "Registry");
+  previewMapping(data, "assays", "Assays");
+  const values = data.counts || {};
+  totals(values, $("preview-counts"));
+  $("preview-exclusions").textContent = count(data.excluded_records) ? data.excluded_records + (data.excluded_records === 1 ? " structure record excluded from the map." : " structure records excluded from the map.") : "";
+  previewSample("preview-structures", "Sample structure records", structureFields, data, "compounds", "registry", values.structure_records);
+  previewSample("preview-assays", "Sample assay observations", assayFields, data, "observations", "assays", values.assay_observations);
+  $("preview-proof").hidden = !data.preview_sha256;
+  $("preview-checksum").textContent = data.preview_sha256 || "";
+  $("import-preview").hidden = false;
+  status(data.ready ? "Import preview · Ready to import" : "Import preview · Needs review");
+}
+function updateNavigation() {
+  const next = page?.next_cursor;
+  const ref = readTools.get(tool);
+  const ready = canCall && typeof input?.[ref] === "string" && page && !pending && !cancelled &&
+    input[ref] === page[ref];
+  $("previous").disabled = !ready || cursor === 0;
+  $("next").disabled = !ready || !count(next) || next <= cursor;
+  $("page-hint").textContent = count(next) && next > cursor ? "Next cursor " + next : "";
+  refreshRegionControls();
+  drawingControl();
+}
+function parentEvidence(data) {
+  if ((tool && tool !== inspectTool && tool !== "explorer_get_selection") || input?.handoff_ref || data.handoff_ref ||
+      (data.derived_from === undefined && data.continuation_ref === undefined)) return null;
+  const parent = data.derived_from, ids = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/, hash = /^[a-f0-9]{64}$/;
+  const artifact = (ref, run) => {
+    const prefix = "cscopilot://runs/" + run + "/artifacts/";
+    return typeof ref === "string" && ref.startsWith(prefix) && /^explorer-[a-f0-9]{64}$/.test(ref.slice(prefix.length));
+  };
+  if (!object(parent) || ![parent.session_id, parent.run_id, data.run_id].every(v => typeof v === "string" && ids.test(v)) ||
+      !artifact(parent.selection_ref, parent.run_id) || !artifact(data.continuation_ref, data.run_id) ||
+      ![parent.selection_sha256, parent.membership_sha256].every(v => typeof v === "string" && hash.test(v))) return {available:false};
+  const {source_compounds:compounds, structure_records:structures, assay_observations:assays} = parent.counts || {};
+  if (![compounds, structures, assays].every(count) || compounds > structures) return {available:false};
+  return {available:true, compounds, structures, assays, session:parent.session_id, run:parent.run_id,
+    selection:parent.selection_ref, selectionHash:parent.selection_sha256, membershipHash:parent.membership_sha256,
+    continuation:data.continuation_ref};
+}
+function showParentEvidence(parent) {
+  const aside = $("lineage"), details = aside.querySelector("details"), refs = aside.querySelector("dl");
+  refs.replaceChildren(); aside.querySelector("code").textContent = ""; aside.hidden = !parent;
+  if (!parent) return;
+  details.hidden = !parent.available;
+  if (!parent.available) { $("parent-counts").textContent = "Parent selection evidence is unavailable."; return; }
+  aside.querySelector("code").textContent = parent.session + " / " + parent.selection.slice(-64, -52) + "…";
+  const qty = (n, unit) => n + " " + unit + (n === 1 ? "" : "s");
+  $("parent-counts").textContent = "Copied population · " + [qty(parent.compounds, "distinct compound"),
+    qty(parent.structures, "structure record"), qty(parent.assays, "assay observation")].join(" · ") +
+    ". Node labels and coordinates belong to this child map.";
+  for (const [label, value] of [["Parent session", parent.session], ["Parent run", parent.run], ["Parent selection", parent.selection],
+    ["Parent selection SHA-256", parent.selectionHash], ["Parent membership SHA-256", parent.membershipHash],
+    ["Child dataset provenance", parent.continuation]]) refs.append(element("dt", label), element("dd", value));
+}
+function showPage(result, offset, expectedRegion) {
+  const data = resultData(result);
+  if (tool === sharedCompareTool || (!tool && data.left_ref && data.right_ref &&
+      (input?.left_handoff_ref || data.left_selection_sha256 || data.selection_nodes))) {
+    showSharedComparison(data); return;
+  }
+  if (tool === "explorer_compare_selections" || (!tool && data.left_ref && data.right_ref)) {
+    showComparison(data); return;
+  }
+  if (tool === "explorer_preview_import" || (!tool && data.required_fields && typeof data.ready === "boolean")) {
+    showImportPreview(data); return;
+  }
+  const key = readTools.get(tool);
+  if (key && input && input[key] !== data[key]) throw new Error("This page belongs to another map or selection.");
+  const shared = tool === handoffTool;
+  if (shared && (!input || sourceIdentity.some(key => typeof data[key] !== "string" || !data[key] || (page && data[key] !== page[key])))) {
+    throw new Error("Could not verify the shared selection’s source identity.");
+  }
+  if (drawingsWanted && page && readTools.has(tool) && sourceIdentity.some(key => data[key] !== page[key])) {
+    throw new Error("This page belongs to a different source.");
+  }
+  const parent = parentEvidence(data);
+  const previousParent = page && parentEvidence(page);
+  if (page && (parent || previousParent) && (JSON.stringify(parent) !== JSON.stringify(previousParent) ||
+      ["session_id", "run_id", "dataset_ref", "map_ref", "selection_ref"].some(k => page[k] !== data[k]))) {
+    throw new Error("This page has different child or parent selection evidence.");
+  }
+  const nextGeometry = shared ? null : mapGrid(data.map_summary);
+  if (tool === inspectTool) {
+    const boundary = data.region ? regionBoundary(data, nextGeometry) : null;
+    if (expectedRegion !== undefined && (["map_ref", "run_id", "session_id", "dataset_ref"].some(key => !page?.[key] || page[key] !== data[key]) ||
+        (geometry && nextGeometry && (geometry.xs.length !== nextGeometry.xs.length || geometry.ys.length !== nextGeometry.ys.length)) ||
+        (data.region && geometry && !regionBoundary(data, geometry)) ||
+        !matchesRectangle(expectedRegion, data, boundary))) throw new Error("This response belongs to a different map, run or region.");
+    if (!page && input) {
+      const requested = input.region;
+      const expected = requested == null ? null : rectangle(requested, nextGeometry) || {requested};
+      if (!matchesRectangle(expected, data, boundary)) throw new Error("This result belongs to another region.");
+    }
+    if (boundary && nextGeometry) {
+      nextGeometry.boundary = boundary;
+      for (const point of boundary) {
+        if (!nextGeometry.byNode.has(point.node)) {
+          nextGeometry.byNode.set(point.node, point); nextGeometry.positions.set(point.y * nextGeometry.xs.length + point.x, point);
+        }
+      }
+    }
+  }
+  const corners = page && sameRegion(page.region, data.region) ?
+    [$("first-corner").value, $("opposite-corner").value] : expectedRegion?.requested || (page ? data.region : input?.region);
+  cursor = offset; page = data;
+  geometry = nextGeometry;
+  const values = object(data.counts) ? data.counts : {};
+  totals(values); showParentEvidence(parent);
+  $("map-title").textContent = shared ? "Selected nodes" : (parent?.available ? "Child compound map" : "Compound map");
+  if (shared) selectedNodes(data.selection_nodes);
+  else mapFigure(data.map_summary);
+  regionControls(corners);
+  sourceTable("structures", "Structure records", structureFields, data.compounds, values.structure_records);
+  updateDrawings(result, data);
+  sourceTable("assays", "Assay observations", assayFields, data.observations, values.assay_observations);
+  const references = $("references");
+  references.replaceChildren();
+  for (const [key, label] of [["session_id", "Session"], ["run_id", "Run"], ["dataset_ref", "Dataset"], ["map_ref", "Map"], ["selection_ref", "Selection"], ["membership_sha256", "Membership SHA-256"], ["selection_sha256", "Selection artifact SHA-256"]]) {
+    if (typeof data[key] === "string") references.append(element("dt", label), element("dd", data[key]));
+  }
+  references.parentElement.hidden = !references.childElementCount;
+  $("records").hidden = false;
+  status(shared ? "Shared selection" : data.selection_ref ? (parent?.available ? "Saved child selection" : "Saved selection") : data.region ? "Inspected region · " + data.region.join(" to ") : "Inspected map"); updateNavigation();
+}
+function finishRequest() {
+  if (pending) clearTimeout(pending.timer);
+  pending = null; updateNavigation();
+}
+function initialResult(result) {
+  if (tool === inspectTool && !input) {
+    deferredInspection = result;
+    status("Waiting for the original map inspection arguments."); return;
+  }
+  try { showPage(result, cursor); } catch (error) {
+    status(tool === sharedCompareTool || input?.left_handoff_ref ? "The shared comparison is unavailable." : error.message);
+  }
+}
+function requestPage(args, offset, expectedRegion, drawingsOnly = false) {
+  if (pending || cancelled || !canCall || !readTools.has(tool) || !input || !page || !count(offset)) return;
+  const id = nextId++;
+  pending = {id, offset, expectedRegion, drawingsOnly, timer: setTimeout(() => { finishRequest(); status("Page request timed out. Retry from the current page."); }, 30000)};
+  updateNavigation();
+  const request = {...args, cursor: offset};
+  delete request.include_depictions;
+  if (drawingsWanted && (drawingSupported || input.include_depictions === true)) request.include_depictions = true;
+  if (drawingsOnly) $("drawing-status").textContent = "Loading structure drawings…";
+  else status("Loading source records…");
+  post({id, method: "tools/call", params: {name: tool, arguments: request}});
+}
+function inspectRegion(region, offset = 0, expected = null, drawingsOnly = false) {
+  if (!regionMode()) return;
+  const args = {map_ref: input.map_ref, limit};
+  if (region) args.region = region;
+  requestPage(args, offset, expected, drawingsOnly);
+}
+function changePage(offset, drawingsOnly = false) {
+  if (regionMode()) inspectRegion(page.region || null, offset, page.region ? {requested: page.region, canonical: page.region, bounds: page.region_bounds} : null, drawingsOnly);
+  else requestPage(input, offset, undefined, drawingsOnly);
+}
+$("drawing-toggle").addEventListener("click", () => {
+  if (pending || cancelled) return;
+  if (drawingsWanted) { drawingsWanted = false; clearDrawings(); drawingControl(); }
+  else if (canRequestDrawings()) { drawingsWanted = true; changePage(cursor, true); }
+});
+$("first-corner").addEventListener("change", refreshRegionControls);
+$("opposite-corner").addEventListener("change", refreshRegionControls);
+$("inspect-region").addEventListener("click", () => {
+  const corners = [$("first-corner").value, $("opposite-corner").value];
+  const draft = rectangle(corners, geometry);
+  if (draft && !$("inspect-region").disabled) inspectRegion(corners, 0, draft);
+});
+$("clear-region").addEventListener("click", () => {
+  if (!regionMode() || $("clear-region").disabled) return;
+  if (page.region) inspectRegion(null);
+  else { $("first-corner").value = $("opposite-corner").value = ""; refreshRegionControls(); }
+});
+$("previous").addEventListener("click", () => { if (!$("previous").disabled) changePage(Math.max(0, cursor - limit)); });
+$("next").addEventListener("click", () => { if (!$("next").disabled) changePage(page.next_cursor); });
+function onMessage(event) {
+  const msg = event.data;
+  if (event.source !== window.parent || (parentOrigin !== null && event.origin !== parentOrigin) ||
+      !object(msg) || msg.jsonrpc !== "2.0") return;
+  if (!initialized) {
+    if (msg.id !== 1 || msg.method !== undefined) return;
+    parentOrigin = event.origin;
+    if (msg.result?.protocolVersion !== version) {
+      status("The host could not initialize this Explorer view."); return;
+    }
+    initialized = true;
+    const definition = msg.result.hostContext?.toolInfo?.tool;
+    tool = definition?.name;
+    regionSupported = tool === inspectTool && !!definition.inputSchema?.properties?.region;
+    drawingSupported = readTools.has(tool) && !!definition.inputSchema?.properties?.include_depictions;
+    canCall = readTools.has(tool) && object(msg.result.hostCapabilities?.serverTools);
+    setTheme(msg.result.hostContext?.theme);
+    post({method: "ui/notifications/initialized", params: {}});
+    resize = new ResizeObserver(() => {
+      const height = Math.ceil(document.body.getBoundingClientRect().height);
+      if (height !== lastHeight) { lastHeight = height; post({method: "ui/notifications/size-changed", params: {height}}); }
+    });
+    resize.observe(document.body); return;
+  }
+  if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
+    cancelled = true; finishRequest(); resize?.disconnect();
+    window.removeEventListener("message", onMessage);
+    input = null; page = null; geometry = null; deferredInspection = null; $("records").replaceChildren(); $("import-preview").replaceChildren(); $("comparison").replaceChildren(); status("View closed.");
+    post({id: msg.id, result: {}}); return;
+  }
+  if (msg.method === "ping" && msg.id !== undefined) { post({id: msg.id, result: {}}); return; }
+  if (cancelled) return;
+  if (pending && msg.id === pending.id && !msg.method) {
+    const {offset, expectedRegion, drawingsOnly} = pending; finishRequest();
+    try {
+      if (msg.error) throw new Error(msg.error.message || "The host declined the page request.");
+      if (drawingsOnly) updateDrawings(msg.result, resultData(msg.result));
+      else showPage(msg.result, offset, expectedRegion);
+    } catch (error) {
+      if (drawingsOnly) $("drawing-status").textContent = "Drawing unavailable. Original SMILES are shown.";
+      else status(error.message);
+    }
+    return;
+  }
+  if (msg.id !== undefined) return;
+  const params = msg.params || {};
+  switch (msg.method) {
+    case "ui/notifications/host-context-changed": setTheme(params.theme); break;
+    case "ui/notifications/tool-input-partial":
+      if (!input && !receivedResult) status("Waiting for complete tool arguments."); break;
+    case "ui/notifications/tool-input":
+      if (!input && object(params.arguments)) {
+        input = params.arguments;
+        drawingsWanted = input.include_depictions === true && readTools.has(tool);
+        cursor = count(input.cursor) ? input.cursor : 0;
+        limit = count(input.limit) && input.limit > 0 ? input.limit : 100;
+        if (deferredInspection) { const result = deferredInspection; deferredInspection = null; initialResult(result); }
+        else if (!receivedResult) status("Loading Explorer result…");
+      }
+      break;
+    case "ui/notifications/tool-result":
+      if (receivedResult) break;
+      receivedResult = true;
+      initialResult(params);
+      break;
+    case "ui/notifications/tool-cancelled":
+      cancelled = true; deferredInspection = null; finishRequest(); $("records").hidden = true; $("import-preview").hidden = true; $("comparison").hidden = true;
+      status("Tool call cancelled." + (tool !== sharedCompareTool && !input?.left_handoff_ref && typeof params.reason === "string" ? " " + params.reason : "")); break;
+  }
+}
+if (window.parent === window) {
+  status("Open this Explorer view in an MCP Apps host to receive a map or saved selection.");
+} else {
+  window.addEventListener("message", onMessage);
+  post({id: 1, method: "ui/initialize", params: {protocolVersion: version,
+    appInfo: {name: "ChemSpace Explorer", version: "1.0.0"}, appCapabilities: {availableDisplayModes: ["inline"]}}});
+}
+</script>
+</body>
+</html>

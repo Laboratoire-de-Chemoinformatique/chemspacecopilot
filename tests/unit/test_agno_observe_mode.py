@@ -14,6 +14,7 @@ from agno.models.base import Model
 from agno.models.response import ModelResponse
 from agno.tools import Toolkit
 
+from cs_copilot.agents import AgnoSession
 from cs_copilot.agents.execution_binding import attach_execution
 from cs_copilot.storage import S3
 from cs_copilot.workflows import RunContext
@@ -152,3 +153,29 @@ def test_async_agent_run_records_parallel_tool_calls(chat):
         "notes/b.txt",
     }
     assert chat.run.pending_tool_invocations() == ()
+
+
+def test_public_session_runs_scripted_specialist_and_reopens_its_artifact(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    model = _ScriptedModel(
+        script=[
+            ModelResponse(
+                role="assistant",
+                tool_calls=[_tool_call("c1", "save_note", name="source", text="batch-A1")],
+            ),
+            ModelResponse(role="assistant", content="recorded"),
+        ]
+    )
+    specialist = Agent(name="Reporting", model=model, tools=[NotesToolkit()], telemetry=False)
+    specialist.agentic_role = "report_generator"
+    with AgnoSession(specialist, session_id="native-report", mode="observe") as chat:
+        with chat.turn() as current:
+            reply = current.run("Save the source batch note")
+        assert reply.content == "recorded"
+        assert reply.session_id == chat.session_id
+        run_id = chat.run.layout.run_id
+        [call] = _recorded(chat.run)
+        assert call["role"] == "report_generator"
+        [artifact] = chat.run.run.artifacts.values()
+    with AgnoSession(Agent(telemetry=False), session_id="native-report", run_id=run_id) as second:
+        assert second.run.verify_artifact(artifact.artifact_id).sha256 == artifact.sha256

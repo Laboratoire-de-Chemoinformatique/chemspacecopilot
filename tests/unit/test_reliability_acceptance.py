@@ -204,6 +204,79 @@ def test_readable_gtm_outputs_and_grounded_report_pass(tmp_path):
     assert result["task_success"], result
 
 
+@pytest.mark.parametrize("claim", ["999 compounds", "1 of 999 compounds", "Total compounds: 999"])
+def test_saved_report_count_must_match_its_dataset_even_when_chat_is_correct(tmp_path, claim):
+    run = seh_output(tmp_path)
+    report = tmp_path / "report.md"
+    report.write_text(report.read_text().replace("2 compounds", claim))
+    result = evaluate_run("seh_analysis", run)
+    assert not result["task_success"]
+    check = _check_of(result, "assay_and_class_separation_reported")
+    assert "999" in check["evidence"] and "report.md" in check["evidence"]
+
+
+def test_incorrect_saved_caption_is_not_hidden_by_correct_sibling_export(tmp_path):
+    run = seh_output(tmp_path)
+    report = tmp_path / "report.html"
+    report.write_text(
+        "<body>"
+        + (tmp_path / "report.md").read_text()
+        + "<figure><figcaption>Map includes <b>999</b> compounds.</figcaption></figure></body>"
+    )
+    run["session_state"]["session_objects"]["reports"]["report1"]["paths"]["HTML"] = str(report)
+    result = evaluate_run("seh_analysis", run)
+    assert not result["task_success"]
+    assert "999" in _check_of(result, "assay_and_class_separation_reported")["evidence"]
+
+
+def test_correct_chat_cannot_stand_in_for_missing_saved_report(tmp_path):
+    run = seh_output(tmp_path)
+    (tmp_path / "report.md").unlink()
+    assert not _check_of(evaluate_run("seh_analysis", run), "assay_and_class_separation_reported")[
+        "passed"
+    ]
+
+
+def test_compound_and_observation_counts_are_distinct(tmp_path):
+    run = seh_output(tmp_path)
+    path = tmp_path / "dataset.csv"
+    data = pd.read_csv(path)
+    data["compound_id"] = ["A", "B"]
+    data = pd.concat([data, data.iloc[:1]], ignore_index=True)
+    data["observation_id"] = ["r01", "r02", "r03"]
+    data.to_csv(path, index=False)
+    report = tmp_path / "report.md"
+    baseline = report.read_text().replace("2 compounds", "2 compounds and 3 observations")
+    report.write_text(baseline)
+    assert evaluate_run("seh_analysis", run)["task_success"]
+    report.write_text(
+        baseline.replace("2 compounds and 3 observations", "3 compounds and 2 observations")
+    )
+    result = evaluate_run("seh_analysis", run)
+    evidence = _check_of(result, "assay_and_class_separation_reported")["evidence"]
+    assert not result["task_success"] and "3 compounds" in evidence and "2 observations" in evidence
+
+
+@pytest.mark.parametrize("wrong", ["r01 = 10 µM", "r01 < 10 nM", "r01 (B) = 10 nM"])
+def test_saved_figure_measurement_checks_source_identity_qualifier_and_unit(tmp_path, wrong):
+    run = seh_output(tmp_path)
+    path = tmp_path / "dataset.csv"
+    rows = pd.read_csv(path)
+    rows["compound_id"] = ["A", "B"]
+    rows["observation_id"] = ["r01", "r02"]
+    rows["relation"] = ["=", "<"]
+    rows["value"] = [10, 10]
+    rows["unit"] = ["nM", "nM"]
+    rows.to_csv(path, index=False)
+    report = tmp_path / "report.md"
+    with report.open("a") as handle:
+        handle.write(f"\n*Figure 1. {wrong}.*\n")
+    result = evaluate_run("seh_analysis", run)
+    check = _check_of(result, "assay_and_class_separation_reported")
+    assert not result["task_success"]
+    assert "expected r01 = 10 nM" in check["evidence"]
+
+
 def test_frozen_complete_analysis_does_not_count_as_new_work(tmp_path):
     run = seh_output(tmp_path)
     run["initial_session_state"] = copy.deepcopy(run["session_state"])
@@ -429,8 +502,7 @@ def test_a_thousands_separator_still_grounds_the_reported_count(tmp_path):
     )
     base["session_state"]["data_file_paths"]["dataset_path"] = str(many)
     del base["session_state"]["data_file_paths"]["descriptor_parquet_path"]
-    base["session_state"]["session_objects"].pop("reports")
-    base["response"] = (
+    (tmp_path / "report.md").write_text(
         "The curated set contains 1,234 compounds across assays; "
         "active and inactive classes separate cleanly."
     )
@@ -451,8 +523,7 @@ def test_an_assay_id_inside_a_grouped_list_cell_counts_as_grounding(tmp_path):
     ).to_csv(grouped, index=False)
     base["session_state"]["data_file_paths"]["dataset_path"] = str(grouped)
     del base["session_state"]["data_file_paths"]["descriptor_parquet_path"]
-    base["session_state"]["session_objects"].pop("reports")
-    base["response"] = (
+    (tmp_path / "report.md").write_text(
         "Assay CHEMBL777 dominates; active and inactive compounds separate on the map."
     )
     assert _check_of(evaluate_run("seh_analysis", base), "assay_and_class_separation_reported")[
@@ -574,3 +645,36 @@ def test_seed_reconstruction_is_not_the_first_analogue(tmp_path):
     # Planning the seed itself is still wrong: it is the input, not an analogue.
     run["session_state"]["synplanner_plan"]["smiles"] = _SEH_PARENT
     assert "target_structure_resolved" in failures(evaluate_run("retrosynthesis", run))
+
+
+@pytest.mark.parametrize("changed", ["evidence", "source", "export"])
+def test_saved_report_revalidates_evidence_export_and_source_revisions(tmp_path, changed):
+    from cs_copilot.tools.io.reporting_evidence import write_dataset_evidence
+
+    run = seh_output(tmp_path)
+    source = tmp_path / "dataset.csv"
+    ref = write_dataset_evidence(
+        str(source), {"clean": (pd.read_csv(source), str(source), "Clean")}
+    )
+    report = tmp_path / "report.md"
+    record = run["session_state"]["session_objects"]["reports"]["report1"]
+    record["evidence_bindings"] = [
+        {
+            "evidence_path": ref["evidence_path"],
+            "status": "verified",
+            "evidence_sha256": ref["evidence_sha256"],
+        }
+    ]
+    record["export_sha256"] = {"Markdown": hashlib.sha256(report.read_bytes()).hexdigest()}
+    assert evaluate_run("seh_analysis", run)["task_success"]
+    modified = {"evidence": Path(ref["evidence_path"]), "source": source, "export": report}[changed]
+    with modified.open("ab") as handle:
+        handle.write(b"\n")
+    result = evaluate_run("seh_analysis", run)
+    issue = _check_of(result, "assay_and_class_separation_reported")["evidence"]
+    assert not result["task_success"]
+    assert {
+        "evidence": "stale evidence digest",
+        "source": "stale source",
+        "export": "saved export differs",
+    }[changed] in issue

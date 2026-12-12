@@ -20,6 +20,7 @@ from .tool_specs import (
     chembl,
     chemistry,
     design,
+    explorer,
     gtm,
     llm,
     pandas,
@@ -61,6 +62,7 @@ def _base_specs() -> Iterable[ToolSpec]:
     yield from _with_group(design.PEPTIDE_SPECS, "peptide_design")
     yield from _with_group(synplanner.SPECS, "synplanner")
     yield from _with_group(agno.SPECS, "agno")
+    yield from _with_group(explorer.SPECS, "explorer")
 
 
 def _enrich(spec: ToolSpec) -> ToolSpec:
@@ -184,7 +186,7 @@ def required_permissions_for_spec(spec: ToolSpec) -> frozenset[str]:
     permissions: set[str] = set()
     if spec.requires_network:
         permissions.add(_NETWORK_PERMISSION)
-    if spec.read_artifact_fields:
+    if spec.read_artifact_fields or spec.group == "explorer":
         permissions.add(_ARTIFACT_READ_PERMISSION)
     if (
         spec.write_scope == "session"

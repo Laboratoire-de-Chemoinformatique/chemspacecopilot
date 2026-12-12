@@ -241,7 +241,9 @@ def _list_workflow_files() -> set[str]:
     from cs_copilot.storage import S3, get_s3_config, is_s3_enabled
 
     if not is_s3_enabled():
-        local_root = Path("data") / S3.current_prefix().strip("/")
+        from cs_copilot.storage.client import local_storage_root
+
+        local_root = local_storage_root() / S3.current_prefix().strip("/")
         workflows_root = local_root / "workflows"
         if not workflows_root.exists():
             return set()

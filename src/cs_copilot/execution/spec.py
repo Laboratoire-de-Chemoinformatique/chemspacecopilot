@@ -53,8 +53,29 @@ class ToolSpec:
     # ``agno_team_run`` delegation). Its own invocation only records events:
     # no run write lock, no read or write confinement, no result artifacts.
     delegates_execution: bool = False
+    # Trusted services which publish content-addressed artifacts and register
+    # them via RunContext before returning, without accepting filesystem paths.
+    manages_run_artifacts: bool = False
+    # Optional projection folded into the same ledger event that accepts the result.
+    working_set_update: (
+        Callable[[str, Mapping[str, Any], Mapping[str, Any]], dict | None] | None
+    ) = None
+    # An accepted recipient result may still require an active grant on its external source.
+    verify_replayed_result: Callable[[Mapping[str, Any], Mapping[str, Any]], None] | None = None
 
     def __post_init__(self) -> None:
+        if self.working_set_update and not self.manages_run_artifacts:
+            raise ValueError(f"{self.mcp_name}: working-set updates require a run-native writer")
+        if self.manages_run_artifacts and (
+            self.read_only
+            or self.write_scope != "session"
+            or self.result_artifact_type
+            or self.delegates_execution
+            or self.run_in_worker_process
+        ):
+            raise ValueError(
+                f"{self.mcp_name}: run-native writers require session-scoped in-process writes"
+            )
         bindings = tuple(dict.fromkeys(str(item).strip() for item in self.agno_bindings))
         if any(
             item.count(":") != 1 or item.startswith(":") or item.endswith(":") for item in bindings

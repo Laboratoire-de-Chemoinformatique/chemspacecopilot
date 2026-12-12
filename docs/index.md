@@ -1,6 +1,6 @@
 # ChemSpace Copilot
 
-**LLM-powered agent system for chemical-space analysis**
+Open a chemical-space map, select a region, and follow its compounds back to the original structures and assay observations. A saved selection carries its map revision, membership checksum and source records across clients. Start with the [offline Explorer](getting-started/explorer.md).
 
 ChemSpace Copilot combines language-model coordination with deterministic
 cheminformatics tools. Its default Agno team coordinates seven specialists for
@@ -9,6 +9,8 @@ design, peptide design, and retrosynthesis. A separate robustness agent and a
 single-agent ablation baseline are registered outside the production team.
 
 ## How it works
+
+Claude Code, Codex and MedChAImist call ChemSpace through MCP. Each client can use a saved selection to retrieve the same structures and original assays. ChatGPT and Claude web use a remote HTTPS connection. [Explorer setup](getting-started/explorer.md) · [Client compatibility and access](testing/explorer-clients.md)
 
 ```text
 Chainlit / CLI ──► Agno coordinator ──► specialist agents ──┐

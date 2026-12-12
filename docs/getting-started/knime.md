@@ -1,0 +1,20 @@
+# Review a ChemSpace selection in KNIME
+
+Start with one Explorer export directory containing `structures.sdf`, `observations.csv` and `manifest.json`. For this example, save node **N7** from the bundled reference map and export it. All three files should come from the same export. Keep the original files alongside your KNIME workflow. [Create the example export](explorer.md#save-a-selection)
+
+1. In a new KNIME Analytics Platform workflow, add **SDF Reader**. Choose the KNIME SDF Reader from the Chemistry Types extension. If it is missing, use the node repository's extension installation prompt. Select `structures.sdf`, retain the structure column and use **Property Handling** to extract the SD properties `compound_id`, `batch_id` and `series_tag` into columns. Execute the reader and inspect its table. Expect two structures, A/A1 with `pair-A` and B/B1 with `pair-B`. Open the structure cells and compare the opposite stereochemistry at the hydroxyl-bearing carbon. [KNIME SDF Reader](https://hub.knime.com/knime/extensions/org.knime.features.chem.types/latest/org.knime.chem.base.node.io.sdfreader4.SDFReaderNodeFactory)
+2. Add **CSV Reader** and select `observations.csv`. Use UTF-8, a comma delimiter, double-quote quoting, and the first row as column headers. In the **Transformation** tab, set the source columns to **String**, including `relation`, `value` and `unit`. This preserves source spelling, qualifiers and identifiers such as leading zeros. Execute the reader and inspect the three original rows. [KNIME CSV Reader](https://hub.knime.com/knime/extensions/org.knime.features.base/latest/org.knime.base.node.io.filehandling.csv.reader.CSVTableReaderNodeFactory)
+3. Add **Joiner**. Connect the observation table on the left, the structure table on the right, and choose a left outer join. Match **both** `compound_id` and `batch_id` by equality, retaining the original assay columns and the right-hand structure and `series_tag`. Check that all three observations match and all three observation IDs remain distinct. The joined table repeats the A structure for its two assays. The source SDF still contains two compound/batch records. [KNIME Joiner](https://hub.knime.com/knime/extensions/org.knime.features.base/latest/org.knime.base.node.preproc.joiner3.Joiner3NodeFactory)
+4. Open `manifest.json` in a text editor. Check that `counts.structure_records` is 2 and `counts.assay_observations` is 3. When `population_accounting` is present, one registry record was excluded at import (D/D1), and one mapped structure falls outside N7 (C/C1). The two omissions have different causes. When comparing multiple exports, verify their `dataset_ref` or source hashes before matching source-local IDs.
+
+| observation_id | compound_id | batch_id | relation | value | unit | series_tag |
+|---|---|---|---|---|---|---|
+| r01 | A | A1 | = | 10 | nM | pair-A |
+| r02 | A | A1 | < | 10 | nM | pair-A |
+| r03 | B | B1 | = | 20 | nM | pair-B |
+
+For other selections, `manifest.json` records `counts` for the exported files. Under `population_accounting`, `source_counts` covers the entire registry and assay inputs. `dataset_exclusions` counts source compound/batch records rejected at import and their linked observations. Resolve its `dataset_ref` in the original run and read the JSON array at `records_pointer` for the full IDs and reasons. `mapped_outside_selection` counts valid mapped records outside this saved selection. Resolve its `map_ref` and `selection_ref` to compare their exact compound/batch memberships. Each scope counts distinct compound IDs independently. A compound with several batches can appear in more than one scope.
+
+The raw file checksums appear in `source_sha256`. The digests in `output_sha256` cover the exported SDF and CSV. Keep these checksum sets separate when archiving a subset or a regenerated SDF.
+
+The offline export tests read the actual SDF with RDKit and the CSV with Python's standard reader. They verify stereochemistry, custom properties, qualifiers, keys and counts. The KNIME interface steps are a manual recipe. This candidate has not been exercised in KNIME Desktop.

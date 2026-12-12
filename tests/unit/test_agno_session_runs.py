@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from cs_copilot.agents.execution_binding import PROCESS_OWNER, get_binding
 from cs_copilot.agents.session_runs import (
+    ChatRunRecoveryError,
     ensure_agno_session_run,
     finalize_agno_turn,
     reconcile_interrupted_work,
@@ -15,7 +17,13 @@ from cs_copilot.agents.session_runs import (
     store_chat_upload,
 )
 from cs_copilot.storage import S3
-from cs_copilot.workflows import RunContext, RunStatus, TaskRecord, TaskStatus
+from cs_copilot.workflows import (
+    ArtifactIntegrityError,
+    RunContext,
+    RunStatus,
+    TaskRecord,
+    TaskStatus,
+)
 
 
 def _team(state=None):
@@ -62,6 +70,29 @@ def test_a_resumed_chat_reuses_its_run(storage):
 
     assert again.run.run_id == run.run.run_id
     assert resumed.session_state["output_context"]["run_id"] == run.run.run_id
+
+
+@pytest.mark.parametrize("damage", ["missing", "modified"])
+def test_enforce_resume_preserves_damaged_run_for_recovery(storage, damage):
+    first = _team()
+    run = ensure_agno_session_run(first, session_id="chat-1", mode="enforce")
+    stored, artifact_id = store_chat_upload(run, filename="observations.csv", content=b"a,b\n")
+    workflow_root = Path(S3.path(run.layout.run_root))
+    if damage == "missing":
+        Path(stored).unlink()
+    else:
+        Path(stored).write_bytes(b"x,y\n")
+
+    resumed = _team()
+    restore_team_session_state(resumed, dict(first.session_state))
+    with pytest.raises(ChatRunRecoveryError, match=run.run.run_id) as error:
+        ensure_agno_session_run(resumed, session_id="chat-1", mode="enforce")
+    assert isinstance(error.value.__cause__, ArtifactIntegrityError)
+    assert resumed.session_state["output_context"]["run_id"] == run.run.run_id
+    assert get_binding(resumed) is None
+    assert list(workflow_root.parent.iterdir()) == [workflow_root]
+    diagnostic = RunContext.load(run.run.run_id, session_id="chat-1")
+    assert diagnostic.run.artifacts[artifact_id].sha256 == run.run.artifacts[artifact_id].sha256
 
 
 def test_legacy_output_contexts_are_kept_but_replaced(storage):

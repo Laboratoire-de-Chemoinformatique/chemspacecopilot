@@ -23,7 +23,7 @@ _TOOLKIT_NAMES = sorted(
 # Canonical grants (the Agno factory grants). Changing a role's capabilities is
 # a deliberate decision that affects both runtimes, so it is pinned here.
 EXPECTED_ROLES = {
-    "coordinator": ("standard", {"session", "skills"}, set(), {"workflow", "agno"}),
+    "coordinator": ("standard", {"session", "skills"}, set(), {"workflow", "agno", "explorer"}),
     "chembl_downloader": (
         "chembl-retrieval",
         {"chembl", "pandas", "skills", "session"},

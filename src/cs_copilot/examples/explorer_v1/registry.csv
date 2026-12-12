@@ -1,0 +1,5 @@
+compound_id,batch_id,smiles
+A,A1,C[C@H](O)C(=O)O
+B,B1,C[C@@H](O)C(=O)O
+C,C1,CCO
+D,D1,invalid_structure_text

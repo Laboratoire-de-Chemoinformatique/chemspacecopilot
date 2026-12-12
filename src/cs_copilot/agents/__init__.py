@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .factories import AgentConfig, AgentCreationError, BaseAgentFactory
     from .registry import create_agent, get_registry, list_available_agent_types
+    from .session import AgnoSession
     from .single_agent import get_cs_copilot_single_agent
     from .teams import get_cs_copilot_agent_team
     from .utils import get_last_agent_reply
@@ -35,6 +36,7 @@ __all__ = [
     "list_available_agent_types",
     "get_registry",
     # Team coordination
+    "AgnoSession",
     "get_cs_copilot_agent_team",
     # Single-agent baseline (multi-agent-vs-single-agent ablation)
     "get_cs_copilot_single_agent",
@@ -47,6 +49,7 @@ __all__ = [
 ]
 
 _LAZY_EXPORTS = {
+    "AgnoSession": "session",
     "AgentConfig": "factories",
     "AgentCreationError": "factories",
     "BaseAgentFactory": "factories",

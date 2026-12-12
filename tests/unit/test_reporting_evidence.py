@@ -8,6 +8,24 @@ import pytest
 from cs_copilot.tools.io import reporting_evidence as evidence
 
 
+def test_sidecar_is_published_in_the_active_run_with_a_relative_storage_root(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CHEMSPACE_WORKSPACE", raising=False)
+    monkeypatch.setenv("USE_S3", "false")
+    store = evidence.S3
+    run = "workflows/run-a"
+    key = run + "/clean.csv"
+    frame = pd.DataFrame({"smiles": ["CCO"]})
+    with store.scoped_session_prefix("sessions/test"), store.confine_writes(run):
+        with store.open(key, "w") as handle:
+            frame.to_csv(handle, index=False)
+        display = store.path(key)
+        reference = evidence.write_dataset_evidence(display, {"clean": (frame, display, "clean")})
+    sidecar = tmp_path / reference["evidence_path"]
+    assert sidecar == tmp_path / "data/sessions/test/workflows/run-a/clean.csv.evidence.json"
+    assert json.loads(sidecar.read_bytes())["dataset_path"] == display
+
+
 def test_atomic_coverage_distinguishes_combinations_missing_and_conflicts():
     df = pd.DataFrame(
         {
@@ -57,7 +75,7 @@ def test_selective_read_checks_sources_and_paginates_before_returning(tmp_path):
     reference = evidence.write_dataset_evidence(
         str(source), {"clean": (df, str(source), "All standardized molecules")}
     )
-    assert set(reference) == {"dataset_version", "evidence_path", "status"}
+    assert set(reference) == {"dataset_version", "evidence_path", "evidence_sha256", "status"}
     assert len(json.dumps(reference)) < 600
     result = json.loads(evidence.get_report_evidence(reference["evidence_path"]))
     assert result["coverage"]["distinct_assays"]["value"] == 2

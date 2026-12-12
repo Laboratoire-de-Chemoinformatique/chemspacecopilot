@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Iterable, List, Literal, Optional
+from typing import Any, Callable, Iterable, List, Literal, Optional
 
 from pydantic import BaseModel
 
@@ -54,34 +54,40 @@ class _Document:
     metadata: dict[str, Any]
 
 
-def search(query: str) -> SearchOutput:
-    """Search cs_copilot MCP tools, skills, workflows, prompts, and artifacts."""
+def bind_search_fetch(run_scope: Callable[[], str | None]):
+    """Bind compatibility tools to a server-selected scope outside their public signatures."""
 
-    scored = _rank_documents(_iter_documents(), query)
-    return SearchOutput(
-        results=[
-            SearchResult(id=doc.id, title=doc.title, url=doc.url)
-            for doc, _score in scored[:MAX_SEARCH_RESULTS]
-        ]
-    )
+    def search(query: str) -> SearchOutput:
+        """Search cs_copilot MCP tools, skills, workflows, prompts, and artifacts."""
+        scored = _rank_documents(_iter_documents(run_scope()), query)
+        return SearchOutput(
+            results=[
+                SearchResult(id=doc.id, title=doc.title, url=doc.url)
+                for doc, _score in scored[:MAX_SEARCH_RESULTS]
+            ]
+        )
+
+    def fetch(id: str) -> FetchOutput:
+        """Fetch one cs_copilot MCP catalog entry or registered run resource by id."""
+        run_id = run_scope()
+        for doc in _iter_documents(run_id):
+            if doc.id == id:
+                return _fetch_document(doc, run_id)
+        raise ValueError(f"Unknown cs_copilot MCP search result id: {id!r}")
+
+    return search, fetch
 
 
-def fetch(id: str) -> FetchOutput:
-    """Fetch one cs_copilot MCP catalog entry or registered run resource by id."""
-
-    for doc in _iter_documents():
-        if doc.id == id:
-            return _fetch_document(doc)
-    raise ValueError(f"Unknown cs_copilot MCP search result id: {id!r}")
+search, fetch = bind_search_fetch(lambda: None)
 
 
-def _iter_documents() -> Iterable[_Document]:
+def _iter_documents(run_id: str | None) -> Iterable[_Document]:
     yield from _catalog_documents()
     yield from _tool_documents()
     yield from _prompt_documents()
     yield from _skill_documents()
     yield from _workflow_documents()
-    yield from _resource_documents()
+    yield from _resource_documents(run_id)
 
 
 def _catalog_documents() -> Iterable[_Document]:
@@ -244,10 +250,10 @@ def _workflow_documents() -> Iterable[_Document]:
         )
 
 
-def _resource_documents() -> Iterable[_Document]:
+def _resource_documents(run_id: str | None) -> Iterable[_Document]:
     from .resources import list_entries
 
-    for entry in list_entries():
+    for entry in list_entries(run_id):
         rel_path = entry.uri.removeprefix("cscopilot://runs/")
         yield _Document(
             id=f"resource:{rel_path}",
@@ -295,9 +301,9 @@ def _term_score(term: str, haystack: str, doc: _Document) -> int:
     return 0
 
 
-def _fetch_document(doc: _Document) -> FetchOutput:
+def _fetch_document(doc: _Document, run_id: str | None) -> FetchOutput:
     if doc.kind == "catalog":
-        text = _render_catalog(doc.id)
+        text = _render_catalog(doc.id, run_id)
     elif doc.kind == "tool":
         text = _render_tool(doc)
     elif doc.kind == "prompt":
@@ -320,7 +326,7 @@ def _fetch_document(doc: _Document) -> FetchOutput:
     )
 
 
-def _render_catalog(doc_id: str) -> str:
+def _render_catalog(doc_id: str, run_id: str | None) -> str:
     if doc_id == "catalog:tools":
         rows = []
         for doc in _tool_documents():
@@ -365,7 +371,7 @@ def _render_catalog(doc_id: str) -> str:
 
     if doc_id == "catalog:runs":
         rows = []
-        for doc in _resource_documents():
+        for doc in _resource_documents(run_id):
             rows.append(f"- {doc.url}: {doc.summary}")
         return "cs_copilot workflow runs\n\n" + "\n".join(rows)
 

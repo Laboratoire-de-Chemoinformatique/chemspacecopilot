@@ -57,6 +57,9 @@ plugins:
 nav:
   - Home: index.md
   - Getting Started:
+      - Chemical-space Explorer: getting-started/explorer.md
+      - Keycloak for a private Explorer run: getting-started/explorer-keycloak.md
+      - Review an export in KNIME: getting-started/knime.md
       - Installation: getting-started/installation.md
       - Docker: getting-started/docker.md
   - Architecture:
@@ -73,6 +76,7 @@ nav:
       - Tools: api/tools.md
       - Storage: api/storage.md
   - Testing:
+      - Explorer clients: testing/explorer-clients.md
       - Unit Tests: testing/unit.md
       - Robustness Tests: testing/robustness.md
   - MCP server: mcp.md

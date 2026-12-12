@@ -1,0 +1,4 @@
+Observation,Sample ID,Lot,Assay,Readout,Qualifier,Result,Units,Lab note
+M01,LAB-001,001,assay-1,IC50,=,10,nM,First replicate
+M02,LAB-001,001,assay-1,IC50,<,10,nM,"Below limit, repeat"
+M03,LAB-002,002,assay-1,IC50,=,0.020,µM,

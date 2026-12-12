@@ -102,9 +102,9 @@ immutable events, and registers checksummed artifacts under a run-scoped
 layout. Events are the replayable source of truth; manifests and artifact
 indexes are rebuildable views.
 
-Strict persisted task-DAG enforcement currently applies only to the
-`chembl-to-gtm-report` MCP pilot. Other catalog workflows retain taskless
-execution while still using run and artifact contracts. See
+The MCP runtime enforces persisted task graphs for `chembl-to-gtm-report`,
+`dataset-normalization`, and `gtm-density-landscape`. Other catalog workflows
+use run and artifact contracts. See
 [Agentic Runtime v2](agentic-runtime-v2.md) for the lifecycle and integrity
 model, and [Skills and Workflows](catalogs.md) for catalog ownership.
 

@@ -1,0 +1,33 @@
+{
+  "license": "https://creativecommons.org/licenses/by-sa/3.0/",
+  "model_sha256": "1dec4a455664ffc874ed2f93aa6efa2f02c129e351463d30c8bbe9670549fbc7",
+  "nci_source": "RDKit NCI/first_5K.smi",
+  "offsets": [
+    0,
+    1000
+  ],
+  "parameters": {
+    "basis_width": 1.1,
+    "device": "cpu",
+    "max_iter": 80,
+    "num_basis_functions": 64,
+    "num_nodes": 625,
+    "pca_engine": "torch",
+    "pca_scale": true,
+    "reg_coeff": 1.0,
+    "seed": 42,
+    "standardize": false
+  },
+  "projected": "ChEMBL37",
+  "projection_sha256": "f84e396380eabc3880c5cfdfeddc3509550440cf853e98e63bbd07139c548458",
+  "release": "ChEMBL 37",
+  "snapshot_sha256": "2737b00d103d2828a9f0fd85bb778ab63e6fdb4dd8fe1db5158cdeee3ffb0113",
+  "source": "https://www.ebi.ac.uk/chembl/api/data/activity.json?target_chembl_id=CHEMBL203&standard_type=IC50&limit=1000",
+  "source_sha256": {
+    "assays.csv": "e0c1ca6f37458315f7dd07f050eb80e1198bb386f825123736ab44864ec903f2",
+    "registry.csv": "bcb60f1696d3a2e646f7c31cd8ca84c20810b2f217dcae330f7397450ba0bd3a"
+  },
+  "torch": "2.10.0",
+  "training": "NCI",
+  "training_records": 1024
+}

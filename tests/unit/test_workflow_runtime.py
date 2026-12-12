@@ -77,7 +77,11 @@ def test_create_distinguishes_session_run_and_workflow(runtime_storage):
         "gtm-activity-landscape",
         "gtm-density-landscape",
     }
-    assert all(contract["version"] == "2.0.0" for contract in dependencies.values())
+    assert {slug: contract["version"] for slug, contract in dependencies.items()} == {
+        "chembl-target-retrieval": "2.0.0",
+        "gtm-activity-landscape": "2.0.0",
+        "gtm-density-landscape": "3.0.0",
+    }
     assert all(len(contract["contract_sha256"]) == 64 for contract in dependencies.values())
     assert all(contract["workflow_md"] for contract in dependencies.values())
     assert session_state[OUTPUT_CONTEXT_KEY] == {

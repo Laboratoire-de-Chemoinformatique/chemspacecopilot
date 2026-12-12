@@ -18,6 +18,7 @@ class GTMMCPFacade:
         use_default: bool = False,
         descriptor_type: Optional[str] = None,
         agent: Any | None = None,
+        requested_k: int = 10,
     ) -> str:
         """Generate and save a GTM density landscape with projected compound points."""
 
@@ -30,6 +31,25 @@ class GTMMCPFacade:
             dataset_file,
             resolved_model,
             mark_nodes=mark_nodes,
+            requested_k=requested_k,
             descriptor_type=descriptor_type,
             agent=agent,
         )
+
+    def project_explorer_dataset(
+        self, dataset_ref: str, model_ref: str, *, agent: Any = None
+    ) -> dict:
+        """Project a registered Explorer registry with a verified, server-fitted Morgan GTM."""
+        from cs_copilot.execution.tracing import current_tool_span_id
+        from cs_copilot.explorer.artifacts import explorer_registration
+        from cs_copilot.tools.chemography.explorer_projection import project_registered_dataset
+
+        run = getattr(agent, "run_context", None)
+        if run is None:
+            raise ValueError("A current workflow run is required")
+        with explorer_registration(
+            tool_name="gtm_project_explorer_dataset",
+            task_id=agent.session_state.get("active_task_id"),
+            span_id=current_tool_span_id(),
+        ):
+            return project_registered_dataset(run, dataset_ref, model_ref, agent=agent)

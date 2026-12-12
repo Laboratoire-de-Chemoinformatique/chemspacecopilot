@@ -67,6 +67,72 @@ External client ──► MCP profiles and adapters ─────────�
 
 ## Quick Start
 
+### Project ChEMBL onto an NCI reference GTM
+
+From a Python 3.12 environment at the repository root, run
+
+```sh
+python -m pip install ./packaging/explorer
+chemspace-explorer demo --html gtm.html
+```
+
+Open `gtm.html` locally. The GTM was fitted on 1,024 NCI structures. Pink rings mark 897 human EGFR compounds from ChEMBL 37 projected onto that frozen model. Drag a rectangle, switch between libraries and inspect the structures and qualified measurements. The HTML works offline without model credentials. [Dataset, fit and commands](docs/getting-started/explorer.md#compare-chembl-and-nci-on-one-gtm)
+
+### Claude Code and Codex plugins
+
+For Explorer, install the CPU package with its MCP extra in a Python 3.12 environment. From a source checkout, run:
+
+```sh
+python -m pip install './packaging/explorer[mcp]'
+chemspace-explorer setup codex claude
+```
+
+Choose one or both client names. From an existing full ChemSpace installation, use `cscopilot setup codex claude`. Both packages register the client's local plugin.
+
+Start Codex or Claude Code normally with your subscription. Ask “Use ChemSpace to import gtm-v1, open the NCI reference GTM and show me the ChEMBL and NCI compounds at N6.” The plugin starts a local ChemSpace server. Image-capable clients receive PNG drawings with the original compound and batch IDs. [Install and use the plugins](plugins/chemspace-copilot/README.md)
+
+For your own registry and assay CSVs, preview the exact column mapping, sample records and exclusions before importing. After review, import with the preview checksum to confirm the files and mapping still match. You can do both in one writable Explorer chat or with the CLI. [Preview and import your records](docs/getting-started/explorer.md#import-your-records)
+
+To share a saved region, ask the first client for a local handoff link. By default the link lets a second chat inspect the selected structures and measurements. If you also want the files, ask the first client to **include exports of the selected structures and original assay rows**. Paste that link into a fresh writable Codex or Claude Code chat and ask it to export the SDF and CSV. ChemSpace records the files and their manifest in the receiving run. Both clients use the same OS account and private local workspace. [Try the two-chat example](plugins/chemspace-copilot/README.md#open-a-saved-selection-in-another-client)
+
+For a separate synthetic assay check, open the illustrative `explorer-v1` fixture and ask **“Compare node N7 with compounds B and C. Show which compounds and assay observations are shared.”** Explorer can show both selections on one scale inside a compatible MCP App or save the comparison as a PNG from the CLI. [Compare two saved selections](docs/getting-started/explorer.md#compare-two-saved-selections)
+
+You can take that comparison into a fresh client. Ask Claude Code to save N7 as the first selection and compounds B and C as the second, then to share a local link for each. Give both links to Codex or MedChAImist and ask **“Which compounds, batches and observations do these selections have in common?”** On the bundled map the answer is B, batch B1 and observation r03. The comparison shows the nodes occupied by the two selections. Agno can consume the same links through its native MCP tools. [Agno example](examples/agno/README.md)
+
+To continue a completed analysis, give a fresh local client an export-enabled selection link and ask **“Open these records as a new dataset, select compound A, and export its original assay rows.”** From the bundled N7 selection, the follow-up returns batch A1 with both the exact 10 nM measurement and the observation below 10 nM. The receiving run owns its map, selection and exports. A saved provenance record identifies the original selection and its checksum.
+
+### MedChAImist, ChatGPT and Claude
+
+MedChAImist can call ChemSpace from its existing **Settings → MCP servers** connection. Its chemist agent can inspect a region, save a selection and retrieve the original records. Local clients launch the ChemSpace MCP server with the operating-system user's permissions. Explorer operations need no ChemSpace API key or model-provider key. [Connect MedChAImist to ChemSpace](examples/medchaimist/README.md)
+
+For hosted ChatGPT or Claude, a lab can expose one saved Explorer run over HTTPS and authorize an individual user through its existing OAuth provider. The app uses a read-only MCP endpoint to inspect the map and its evidence. Operators can verify the public connection details before sign-in with `chemspace-explorer check-connection --url RESOURCE_URL --issuer ISSUER_URL`. Local Codex and Claude Code plugins continue to launch directly from a subscription session. [Connect a hosted client](docs/testing/explorer-clients.md#http-access-for-incoming-clients)
+
+For the full file import, map, save and export workflow, see the
+[Explorer CLI guide](docs/getting-started/explorer.md).
+
+### Check the small illustrative assay fixture
+
+From a checkout with `uv`, open the bundled example and inspect its stereoisomer pair.
+
+```bash
+uv run --frozen cscopilot demo
+uv run --frozen cscopilot demo --node N7
+uv run --frozen cscopilot demo --node N7 --json
+```
+
+Each cell displays its count of original compounds. N7 contains two stereoisomers
+and three synthetic assay observations, including both `= 10 nM` and `< 10 nM`.
+This terminal fixture uses an illustrative frozen grid and runs offline after installation.
+It needs no model key or database. JSON output includes the selected source rows
+and the reasons for exclusions. Launch `cscopilot` on its own for the Agno chat.
+
+MCP clients with resource support can read the same example using the existing
+`cscopilot-mcp --profile bootstrap` server. Discover the map with
+`resources/list` and its node template with `resources/templates/list`. Read
+`cscopilot://examples/explorer-v1/nodes/N7` with `resources/read` to obtain
+the same view as the CLI JSON output.
+
+
 ### Option 1: Docker (Recommended)
 
 ```bash
@@ -262,17 +328,7 @@ Example client configs ship under `examples/mcp/`
 for the full tool / prompt / resource catalog and the ChEMBL LLM-as-judge
 gating contract.
 
-The repository also contains a Codex plugin under
-`plugins/chemspace-copilot/`. It packages the standard MCP profile and a thin
-bootstrap skill; scientific procedures remain in `skills/` and
-`workflow_catalog/`, not in the plugin. This is intentionally a repo-local
-marketplace delivery surface (`.agents/plugins/marketplace.json`), not Python
-wheel content. Before installing it in Codex, install the MCP extra
-(`uv sync --extra mcp`, or `pip install "cs_copilot[mcp]"`) and ensure
-`cscopilot-mcp` is on the environment's `PATH`. Then open that marketplace
-file in Codex using its absolute checkout path and install
-`chemspace-copilot`; a portable deep link cannot be committed because every
-clone has a different local path.
+The full Python wheel includes templates for both native plugins. `cscopilot setup` registers the selected clients using the current installation’s MCP server and workspace. The Explorer and orchestration skills call the shared scientific tools and workflow catalog. [Client setup](plugins/chemspace-copilot/README.md)
 
 ## Architecture
 

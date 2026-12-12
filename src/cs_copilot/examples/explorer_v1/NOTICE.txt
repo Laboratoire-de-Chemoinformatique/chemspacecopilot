@@ -1,0 +1,3 @@
+The example records, synthetic assay observations and illustrative projection
+are distributed under the ChemSpace Copilot project's MIT License. The license
+and copyright notice accompany the source distribution and wheel.

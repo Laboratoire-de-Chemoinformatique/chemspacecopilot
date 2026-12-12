@@ -13,6 +13,17 @@ from pathlib import Path, PurePosixPath
 from typing import Iterable
 
 ROOT = Path(__file__).resolve().parents[1]
+CLIENT_SETUP_FILES = {
+    ".agents/plugins/marketplace.json",
+    ".claude-plugin/marketplace.json",
+    "plugins/chemspace-copilot/.claude-plugin/plugin.json",
+    "plugins/chemspace-copilot/.codex-plugin/plugin.json",
+    "plugins/chemspace-copilot/.mcp.json",
+    "plugins/chemspace-copilot/README.md",
+    "plugins/chemspace-copilot/skills/chemspace-explorer/SKILL.md",
+    "plugins/chemspace-copilot/skills/chemspace-orchestrate/SKILL.md",
+    "plugins/chemspace-copilot/skills/chemspace-orchestrate/agents/openai.yaml",
+}
 STRONG_SECRET_PATTERNS = (
     re.compile(rb"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----"),
     re.compile(rb"AKIA[0-9A-Z]{16}"),
@@ -170,45 +181,143 @@ def _validate_entries(
     return paths
 
 
+def _check_client_templates(archive_name: str, archived: dict[str, bytes]) -> None:
+    source = {path: (ROOT / path).read_bytes() for path in CLIENT_SETUP_FILES}
+    different = sorted(
+        path for path in source.keys() | archived.keys() if source.get(path) != archived.get(path)
+    )
+    if different:
+        raise RuntimeError(
+            f"{archive_name} differs from the public client setup templates: {different}"
+        )
+
+
+def audit_standalone(dist_dir: Path) -> None:
+    """Verify the CPU runtime files and client templates in both standalone archives."""
+    version = _project_version()
+    wheel = _one_archive(dist_dir, f"cs_copilot_explorer-{version}-*.whl")
+    sdist = _one_archive(dist_dir, f"cs_copilot_explorer-{version}.tar.gz")
+    runtime = "chemspace_explorer/_runtime/"
+    required = {
+        "chemspace_explorer/__init__.py",
+        runtime + "launch.py",
+        runtime + "cs_copilot/explorer/service.py",
+        runtime + "cs_copilot/explorer/comparison.py",
+        runtime + "cs_copilot/explorer/figure.py",
+        runtime + "cs_copilot/explorer/depiction.py",
+        runtime + "cs_copilot/explorer/structure_downloads.py",
+        runtime + "cs_copilot/explorer/structure_report.py",
+        runtime + "cs_copilot/mcp/explorer_app.html",
+        runtime + "cs_copilot/mcp/discovery.py",
+        runtime + "cs_copilot/mcp/auth.py",
+    }
+    for archive, entries, prefix in (
+        (wheel, _zip_entries(wheel), ""),
+        (sdist, _tar_entries(sdist), "src/"),
+    ):
+        _validate_entries(
+            entries, archive_name=archive.name, required={prefix + path for path in required}
+        )
+        template_prefix = prefix + runtime + "client-setup/"
+        _check_client_templates(
+            archive.name,
+            {
+                entry.path.removeprefix(template_prefix): entry.content
+                for entry in entries
+                if entry.path.startswith(template_prefix)
+            },
+        )
+        print(f"Standalone release archive audit passed: {archive.name} ({len(entries)} files)")
+
+
 def audit(dist_dir: Path) -> None:
     """Audit the one wheel and sdist for the current project version."""
 
     version = _project_version()
     wheel = _one_archive(dist_dir, f"*-{version}-*.whl")
     sdist = _one_archive(dist_dir, f"*-{version}.tar.gz")
+    explorer_files = {
+        f"cs_copilot/examples/explorer_v1/{name}"
+        for name in (
+            "registry.csv",
+            "assays.csv",
+            "structures.sdf",
+            "projection.json",
+            "NOTICE.txt",
+            "README.md",
+        )
+    }
+    explorer_files.update(
+        {
+            "cs_copilot/client_setup.py",
+            "cs_copilot/explorer/viewer.py",
+            "cs_copilot/explorer/depiction.py",
+            "cs_copilot/explorer/structure_downloads.py",
+            "cs_copilot/explorer/structure_report.py",
+            "cs_copilot/explorer/comparison.py",
+            "cs_copilot/mcp/explorer_app.html",
+            "cs_copilot/mcp/discovery.py",
+            "cs_copilot/mcp/auth.py",
+            "cs_copilot/mcp/facades/explorer.py",
+        }
+    )
+    wheel_entries = _zip_entries(wheel)
+    sdist_entries = _tar_entries(sdist)
+    shared_prefix = f"cs_copilot-{version}.data/data/share/chemspace-copilot/client-setup/"
     wheel_paths = _validate_entries(
-        _zip_entries(wheel),
+        wheel_entries,
         archive_name=wheel.name,
         required={
+            *explorer_files,
+            *(shared_prefix + path for path in CLIENT_SETUP_FILES),
             "cs_copilot/skills/catalog/chembl-to-gtm-report/SKILL.md",
             "cs_copilot/workflows/catalog/chembl-to-gtm-report/WORKFLOW.md",
         },
     )
     sdist_paths = _validate_entries(
-        _tar_entries(sdist),
+        sdist_entries,
         archive_name=sdist.name,
         required={
-            ".agents/plugins/marketplace.json",
+            *(f"src/{path}" for path in explorer_files),
+            *CLIENT_SETUP_FILES,
             ".env.example",
+            "examples/agno/explorer.py",
+            "examples/lab-import/registry.csv",
+            "examples/lab-import/assays.csv",
+            "examples/lab-import/columns.json",
+            "examples/medchaimist/README.md",
+            "examples/medchaimist/selection.py",
+            "packaging/explorer/pyproject.toml",
+            "packaging/explorer/hatch_build.py",
+            "packaging/explorer/src/chemspace_explorer/__init__.py",
             "Dockerfile",
             "Dockerfile.minio",
             "docker-compose.yml",
             "docker-compose.cpu.yml",
             "docker-compose.gpu.yml",
-            "plugins/chemspace-copilot/.codex-plugin/plugin.json",
-            "plugins/chemspace-copilot/.mcp.json",
-            "plugins/chemspace-copilot/skills/chemspace-orchestrate/SKILL.md",
-            "plugins/chemspace-copilot/skills/chemspace-orchestrate/agents/openai.yaml",
             "scripts/audit_release_artifacts.py",
         },
     )
+    _check_client_templates(
+        wheel.name,
+        {
+            entry.path.removeprefix(shared_prefix): entry.content
+            for entry in wheel_entries
+            if entry.path.startswith(shared_prefix)
+        },
+    )
+    _check_client_templates(
+        sdist.name,
+        {entry.path: entry.content for entry in sdist_entries if entry.path in CLIENT_SETUP_FILES},
+    )
+
     leaked_delivery_files = sorted(
-        path for path in wheel_paths if path.startswith((".agents/", "plugins/"))
+        path for path in wheel_paths if path.startswith((".agents/", ".claude-plugin/", "plugins/"))
     )
     if leaked_delivery_files:
         raise RuntimeError(
-            "wheel must contain Python/catalog runtime only; found plugin delivery "
-            f"files: {leaked_delivery_files}"
+            "wheel contains plugin delivery files outside its data directory: "
+            f"{leaked_delivery_files}"
         )
     print(
         f"Release archive audit passed: {wheel.name} ({len(wheel_paths)} files), "
@@ -218,6 +327,7 @@ def audit(dist_dir: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--standalone", action="store_true", help="Audit the CPU Explorer package.")
     parser.add_argument(
         "dist_dir",
         nargs="?",
@@ -226,7 +336,10 @@ def main() -> None:
         help="Directory containing exactly one current-version wheel and sdist.",
     )
     args = parser.parse_args()
-    audit(args.dist_dir.resolve())
+    if args.standalone:
+        audit_standalone(args.dist_dir.resolve())
+    else:
+        audit(args.dist_dir.resolve())
 
 
 if __name__ == "__main__":

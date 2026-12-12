@@ -30,6 +30,7 @@ load_dotenv()
 # and gtm_operations.setup_logging().
 logging.disable(logging.CRITICAL)
 from cs_copilot.agents.session_runs import (  # noqa: E402
+    ChatRunRecoveryError,
     ensure_agno_session_run,
     finalize_agno_turn,
 )
@@ -244,6 +245,9 @@ async def run_repl():
     # One durable workflow run records this session's tool calls and artifacts.
     try:
         session_run = ensure_agno_session_run(team, session_id=session_id)
+    except ChatRunRecoveryError as error:
+        renderer.print_error(str(error))
+        return
     except Exception as e:  # noqa: BLE001 - recording must not block the REPL
         logger.warning("Could not start the session's workflow run: %s", e)
         session_run = None

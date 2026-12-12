@@ -937,7 +937,7 @@ wheels = [
 
 [[package]]
 name = "cs-copilot"
-version = "0.4.0"
+version = "0.4.1rc10"
 source = { editable = "." }
 dependencies = [
     { name = "accelerate" },
@@ -1051,7 +1051,7 @@ requires-dist = [
     { name = "logomaker", marker = "extra == 'peptide-logos'", specifier = ">=0.8.7" },
     { name = "lxml-html-clean", specifier = ">=0.4.3" },
     { name = "marimo", specifier = ">=0.18.4" },
-    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.2,<2" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.26,<2" },
     { name = "newspaper4k", specifier = ">=0.9.3.1" },
     { name = "numba", specifier = ">=0.62.1" },
     { name = "ollama", specifier = ">=0.4.0" },

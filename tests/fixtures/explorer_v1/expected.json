@@ -1,0 +1,17 @@
+{
+  "source_counts": {"compounds": 4, "observations": 5},
+  "mapped_counts": {"compounds": 3, "observations": 4},
+  "excluded": {"D": "invalid_structure"},
+  "stereo": {
+    "A": {"smiles": "C[C@H](O)C(=O)O", "batch_id": "A1", "series_tag": "pair-A"},
+    "B": {"smiles": "C[C@@H](O)C(=O)O", "batch_id": "B1", "series_tag": "pair-B"},
+    "C": {"smiles": "CCO", "batch_id": "C1", "series_tag": "single-C"}
+  },
+  "nodes": {"N7": ["A", "B"], "N3": ["C"]},
+  "node_coordinates": {"N7": [1, 2], "N3": [0, 1]},
+  "n7_observations": [
+    ["r01", "A", "A1", "=", "10", "nM"],
+    ["r02", "A", "A1", "<", "10", "nM"],
+    ["r03", "B", "B1", "=", "20", "nM"]
+  ]
+}

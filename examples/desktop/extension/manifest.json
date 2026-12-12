@@ -1,0 +1,55 @@
+{
+  "manifest_version": "0.3",
+  "name": "chemspace-explorer-local",
+  "display_name": "ChemSpace Explorer",
+  "version": "0.4.0-dev.1",
+  "description": "Inspect saved chemical-space maps and original assay observations in one local ChemSpace run.",
+  "author": {"name": "Laboratoire de Chémoinformatique"},
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "server/launch.cjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/launch.cjs"],
+      "env": {
+        "CHEMSPACE_MCP_EXECUTABLE": "${user_config.server_path}",
+        "CHEMSPACE_WORKSPACE": "${user_config.workspace}",
+        "CHEMSPACE_DESKTOP_SESSION": "${user_config.session_id}",
+        "CHEMSPACE_DESKTOP_RUN": "${user_config.run_id}"
+      }
+    }
+  },
+  "user_config": {
+    "server_path": {
+      "type": "file",
+      "title": "Installed cscopilot-mcp executable",
+      "description": "Select cscopilot-mcp from your ChemSpace Python environment.",
+      "required": true
+    },
+    "workspace": {
+      "type": "directory",
+      "title": "ChemSpace workspace",
+      "description": "Select the data directory containing the sessions folder.",
+      "required": true
+    },
+    "session_id": {
+      "type": "string",
+      "title": "Session ID",
+      "description": "Copy session_id from your saved selection.",
+      "required": true
+    },
+    "run_id": {
+      "type": "string",
+      "title": "Run ID",
+      "description": "Copy run_id from the same saved selection.",
+      "required": true
+    }
+  },
+  "tools": [
+    {"name": "explorer_inspect_view", "description": "Inspect records on an existing chemical-space map."},
+    {"name": "explorer_get_selection", "description": "Reopen a saved selection and its original observations."},
+    {"name": "explorer_compare_selections", "description": "Compare two saved selections from the same map."}
+  ],
+  "compatibility": {"platforms": ["darwin"]}
+}

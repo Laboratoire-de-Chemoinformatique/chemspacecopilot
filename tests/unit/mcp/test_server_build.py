@@ -7,6 +7,7 @@ tool, prompt, and the resource manifest are present.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 
 import pytest
@@ -223,6 +224,29 @@ def test_resources_include_manifest(server):
     assert any(
         uri.startswith("cscopilot://runs/") and uri.endswith("/manifest.json") for uri in uris
     )
+
+
+def test_bundled_explorer_resources_match_cli_view(server):
+    from cs_copilot.examples.explorer import inspect_reference
+
+    uri = "cscopilot://examples/explorer-v1"
+    assert uri in {str(entry.uri) for entry in asyncio.run(server.list_resources())}
+    templates = asyncio.run(server.list_resource_templates())
+    assert uri + "/nodes/{node}" in {entry.uriTemplate for entry in templates}
+    for suffix, node in (("", None), ("/nodes/N7", "N7"), ("/nodes/N0", "N0")):
+        [content] = asyncio.run(server.read_resource(uri + suffix))
+        assert content.mime_type == "application/json"
+        assert json.loads(content.content) == inspect_reference(node)
+
+
+def test_disabled_resources_do_not_expose_demo(tmp_path, monkeypatch):
+    from cs_copilot.mcp.server import build_server
+
+    monkeypatch.chdir(tmp_path)
+    ctx = bootstrap(BootstrapConfig(session_id="no-example", profile="bootstrap"))
+    disabled = build_server(ctx, profile="bootstrap", include_resources=False)
+    assert asyncio.run(disabled.list_resources()) == []
+    assert asyncio.run(disabled.list_resource_templates()) == []
 
 
 def test_server_profile_is_a_strict_tool_boundary(tmp_path, monkeypatch):

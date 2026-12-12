@@ -364,6 +364,10 @@ class TestChemblToolkit:
         mock_client.activity.filter.assert_called_with(
             assay_chembl_id__in=["CHEMBL1", "CHEMBL2"], assay_type__in=["B", "F"]
         )
+        fields = mock_client.activity.filter.return_value.only.call_args.args[0]
+        assert {"standard_relation", "standard_value", "standard_units", "standard_type"} <= set(
+            fields
+        )
         # Note: molecule.filter is not called when canonical_smiles is already in activities data
 
     @patch.object(ChemblToolkit, "_ensure_client")

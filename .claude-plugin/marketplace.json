@@ -1,0 +1,16 @@
+{
+  "name": "chemspace",
+  "owner": {
+    "name": "Laboratoire de Chemoinformatique"
+  },
+  "plugins": [
+    {
+      "name": "chemspace-copilot",
+      "source": "./plugins/chemspace-copilot",
+      "description": "Explore chemical-space maps, saved selections and source assay records."
+    }
+  ],
+  "metadata": {
+    "description": "Plugins for exploring chemical-space maps and their original assay records."
+  }
+}

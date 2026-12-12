@@ -9,6 +9,7 @@ Marked ``live`` because it spawns a subprocess and depends on the optional
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 
@@ -53,6 +54,15 @@ async def _list_capabilities() -> None:
 
             resources = await session.list_resources()
             resource_uris = {str(r.uri) for r in resources.resources}
+            example = "cscopilot://examples/explorer-v1"
+            assert example in resource_uris
+            templates = await session.list_resource_templates()
+            assert example + "/nodes/{node}" in {t.uriTemplate for t in templates.resourceTemplates}
+            result = await session.read_resource(example + "/nodes/N7")
+            [content] = result.contents
+            assert content.mimeType == "application/json"
+            view = json.loads(content.text)
+            assert [r["observation_id"] for r in view["observations"]] == ["r01", "r02", "r03"]
             assert any(
                 uri.startswith("cscopilot://runs/") and uri.endswith("/manifest.json")
                 for uri in resource_uris

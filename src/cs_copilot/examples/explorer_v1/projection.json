@@ -1,0 +1,34 @@
+{
+  "source": "explorer_v1",
+  "description": "Illustrative reference grid with hand-assigned nodes and synthetic assay observations.",
+  "input_sha256": {
+    "registry.csv": "290ac70a5e46a02002e36c74b09202b2f5023427652e375190e44906bf225825",
+    "assays.csv": "815ca8d38ee19b8dc309e4ce16de7f38f0f59560ed8f157dce9d4499a0e7d111",
+    "structures.sdf": "b108287c1d17b63cd78eed8b8e4156dfefc257dd44c0b732a5035040021c66dc"
+  },
+  "grid": [
+    [
+      "N0",
+      "N1",
+      "N2"
+    ],
+    [
+      "N3",
+      "N4",
+      "N5"
+    ],
+    [
+      "N6",
+      "N7",
+      "N8"
+    ]
+  ],
+  "assignments": {
+    "A": "N7",
+    "B": "N7",
+    "C": "N3"
+  },
+  "exclusions": {
+    "D": "invalid_structure"
+  }
+}

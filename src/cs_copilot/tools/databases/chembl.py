@@ -6,9 +6,11 @@ ChEMBL-specific database toolkit implementation.
 
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Sequence
 
 import pandas as pd
@@ -183,6 +185,7 @@ class ChemblToolkit(BaseDatabaseToolkit):
         "canonical_smiles",
         "standard_type",
         "standard_value",
+        "standard_relation",
         "standard_units",
         "pchembl_value",
         "activity_comment",
@@ -217,7 +220,9 @@ class ChemblToolkit(BaseDatabaseToolkit):
     def __init__(
         self,
         config: Optional[DBConfig] = None,
-        backend: str = "auto",
+        backend: Optional[str] = None,
+        source_policy: Optional[str] = None,
+        expected_release: Optional[str] = None,
         **toolkit_kwargs: Any,
     ):
         """
@@ -233,9 +238,47 @@ class ChemblToolkit(BaseDatabaseToolkit):
                 - "mysql": Force MySQL database
                 - "postgresql": Force PostgreSQL database
                 - "sqlite": Force SQLite database
+            source_policy: "auto" keeps legacy selection. "pinned" requires a
+                named, verifiable source. "allow-fallback" tries configured alternatives
+                from the beginning of the import when the current source fails.
+            expected_release: Optional ChEMBL release required for all accepted sources.
             **toolkit_kwargs: Additional arguments for Agno Toolkit
         """
-        if backend == "auto":
+        backend = backend or os.getenv("CHEMBL_BACKEND") or "auto"
+        self._requested_backend = backend
+        self._expected_release = expected_release or os.getenv("CHEMBL_EXPECTED_RELEASE") or None
+        self._source_policy = (
+            source_policy
+            or os.getenv("CHEMBL_SOURCE_POLICY")
+            or ("pinned" if self._expected_release else "auto")
+        )
+        if self._source_policy not in ("auto", "pinned", "allow-fallback"):
+            raise ValueError("CHEMBL_SOURCE_POLICY must be auto, pinned or allow-fallback")
+        if self._source_policy == "auto" and self._expected_release:
+            raise ValueError("An expected release requires pinned or allow-fallback source policy")
+        if self._source_policy == "pinned" and backend == "auto":
+            raise ValueError("Pinned ChEMBL imports require an explicit backend")
+        self._startup_attempts = []
+        self._client = None
+        self._client_init_error = None
+        if self._source_policy != "auto":
+            configured = self._auto_backend_candidates()
+            candidates = configured if backend == "auto" else [self._resolve_backend(backend)]
+            if self._source_policy == "allow-fallback":
+                candidates = list(dict.fromkeys([*candidates, *configured]))
+            for index, candidate in enumerate(candidates):
+                try:
+                    fetcher = self._create_fetcher(candidate)
+                    resolved = candidate
+                    break
+                except (ImportError, ValueError, DatabaseError) as exc:
+                    self._startup_attempts.append({"backend": candidate, "outcome": "unavailable"})
+                    if index == len(candidates) - 1:
+                        raise DatabaseError(
+                            f"ChEMBL backend {candidate} could not be configured"
+                        ) from exc
+            self._remaining_sources = candidates[index + 1 :]
+        elif backend == "auto":
             resolved, fetcher = self._create_auto_fetcher()
         else:
             resolved = self._resolve_backend(backend)
@@ -276,8 +319,6 @@ class ChemblToolkit(BaseDatabaseToolkit):
             name="chembl_toolkit",
             **toolkit_kwargs,
         )
-        self._client = None  # Will be initialized lazily
-        self._client_init_error = None  # Store initialization error if any
         self._fetcher = fetcher
         self.register(self.prepare_retrieval)
         self.register(self.fetch_compounds)
@@ -330,8 +371,6 @@ class ChemblToolkit(BaseDatabaseToolkit):
     @staticmethod
     def _resolve_backend(backend: str) -> str:
         """Resolve 'auto' to a concrete backend name."""
-        import os
-
         if backend == "auto":
             if os.getenv("CHEMBL_SQLITE_PATH"):
                 return "sqlite"
@@ -350,8 +389,6 @@ class ChemblToolkit(BaseDatabaseToolkit):
     @staticmethod
     def _auto_backend_candidates() -> list[str]:
         """Return backend candidates for auto-detection in priority order."""
-        import os
-
         candidates: list[str] = []
         if os.getenv("CHEMBL_SQLITE_PATH"):
             candidates.append("sqlite")
@@ -389,6 +426,8 @@ class ChemblToolkit(BaseDatabaseToolkit):
                     fetcher.close()
                 reason = str(exc).splitlines()[0]
                 skipped.append(f"{candidate} ({reason})")
+                if hasattr(self, "_startup_attempts"):
+                    self._startup_attempts.append({"backend": candidate, "outcome": "unavailable"})
                 logger.warning(
                     "ChEMBL backend %s unavailable during auto-detection (%s). "
                     "Trying the next backend.",
@@ -420,7 +459,9 @@ class ChemblToolkit(BaseDatabaseToolkit):
             return SqlChemblFetcher.from_postgres_env()
         if backend == "sqlite":
             return SqlChemblFetcher.from_sqlite()
-        return RestChemblFetcher(self._ensure_client)
+        return RestChemblFetcher(
+            self._ensure_client, fresh=getattr(self, "_source_policy", "auto") != "auto"
+        )
 
     def _get_resource_client(self, resource: str):
         client = self._ensure_client()
@@ -451,6 +492,9 @@ class ChemblToolkit(BaseDatabaseToolkit):
     def get_capabilities(self) -> Dict[str, Any]:
         """Get information about database capabilities including the active backend."""
         caps = super().get_capabilities()
+        caps["requested_backend"] = self._requested_backend
+        caps["source_policy"] = self._source_policy
+        caps["expected_release"] = self._expected_release
         caps["active_backend"] = self._active_backend
         caps["active_backend_label"] = self._backend_summary()
         fallback = getattr(self, "_backend_fallback", None)
@@ -475,6 +519,8 @@ class ChemblToolkit(BaseDatabaseToolkit):
         restrict fields, and slice results with Pythonic indexing.
         """
 
+        if self._source_policy != "auto":
+            raise DatabaseError("Use fetch_compounds() for a release-verified ChEMBL import")
         start_time = time.perf_counter()
         resource_name = params.extra_params.get("resource", "activity")
         limit = params.limit or self.config.page_size
@@ -682,68 +728,27 @@ class ChemblToolkit(BaseDatabaseToolkit):
             keywords,
         )
 
-        all_dataframes = []
-        all_assay_ids = set()  # Track unique assays across all keywords
-
         try:
-            # Process each keyword separately
-            for keyword in keywords:
-                logger.info(f"Processing keyword: '{keyword}'")
-
-                # Step 1: Fetch assays for this keyword
-                regex = _build_punctuation_regex(keyword)
-                if regex:
-                    logger.debug(f"Using regex for '{keyword}': {regex}")
-
-                assays = self._fetcher.fetch_assays(keyword, organism, regex_pattern=regex)
-
-                if mechanism:
-                    mechanism_lower = mechanism.lower()
-                    before = len(assays)
-                    assays = [
-                        a for a in assays if mechanism_lower in (a.get("description") or "").lower()
-                    ]
-                    logger.info(
-                        f"Mechanism filter '{mechanism}' reduced assays from {before} "
-                        f"to {len(assays)} for keyword '{keyword}'"
-                    )
-
-                assay_ids = [assay["assay_chembl_id"] for assay in assays]
-
-                if not assay_ids:
-                    logger.warning(f"No assays found for keyword: {keyword}")
-                    continue
-
-                logger.info(f"Found {len(assay_ids)} assays for keyword: '{keyword}'")
-                all_assay_ids.update(assay_ids)
-
-                # Step 2: Fetch activities for these assays
-                logger.debug(f"Fetching activities from ChEMBL for keyword: '{keyword}'")
-
-                activities = self._fetcher.fetch_activities(
-                    assay_ids, assay_type_codes, self.ACTIVITY_FIELDS
-                )
-
-                if not activities:
-                    logger.warning(f"No activity data found for keyword: {keyword}")
-                    continue
-
-                logger.info(
-                    f"Retrieved {len(activities)} activity records for keyword: '{keyword}'"
-                )
-
-                # Step 3: Convert to DataFrame and add SMILES
-                df = self.to_dataframe(activities)
-                df = self._merge_assay_data(df, assays)
-                df["smi"] = df["canonical_smiles"]  # Use standard 'smi' column name
-                df["query_keywords"] = keyword
-                all_dataframes.append(df)
-
+            all_dataframes, all_assay_ids, provenance = self._retrieve_from_one_source(
+                keywords, organism, assay_type_codes, mechanism
+            )
+            provenance.update(
+                query=query,
+                keywords=keywords,
+                organism=organism,
+                assay_types=assay_type_codes,
+                mechanism=mechanism,
+                retrieval_judge_enabled=enable_retrieval_judge,
+                metadata_judge_enabled=enable_metadata_judge,
+            )
+            backend_label = self.BACKEND_DISPLAY_NAMES[provenance["resolved_backend"]]
+            if len(provenance["attempts"]) > 1 or getattr(self, "_backend_fallback", None):
+                backend_label += " (fallback)"
             # Step 4: Merge all DataFrames and remove duplicates
             if not all_dataframes:
                 return (
                     f"No data found for any of the keywords: {keywords}\n"
-                    f"Data backend: {self._backend_summary()}\n"
+                    f"Data backend: {backend_label}\n"
                     + self._format_query_filters(organism, assay_type_codes, mechanism)
                 )
 
@@ -788,6 +793,14 @@ class ChemblToolkit(BaseDatabaseToolkit):
             session_for_artifacts = session_state or getattr(agent, "session_state", None)
 
             retrieved_df = merged_df.copy()
+            provenance["retrieved_rows"] = len(retrieved_df)
+            provenance["duplicate_rows_removed"] = duplicates_removed
+            provenance["reported_units"] = sorted(
+                str(unit)
+                for unit in retrieved_df.get("standard_units", pd.Series(dtype=str))
+                .dropna()
+                .unique()
+            )
             filtering = self._filter_suspicious_short_keyword_rows(
                 merged_df,
                 keywords=keywords,
@@ -800,12 +813,14 @@ class ChemblToolkit(BaseDatabaseToolkit):
                 enable_metadata_judge=enable_metadata_judge,
             )
             merged_df = filtering.retained_df
+            provenance["retrieval_excluded_rows"] = int(filtering.summary["filtered_row_count"])
 
             if merged_df.empty:
                 filtering_report_path = self._write_retrieval_filtering_only_report(
                     query_slug,
                     filtering.summary,
                     session_for_artifacts,
+                    source_provenance=provenance,
                 )
                 for state in update_state_targets(agent, session_state):
                     state.setdefault("data_file_paths", {})
@@ -817,6 +832,7 @@ class ChemblToolkit(BaseDatabaseToolkit):
                     filtering.filtered_rows_path,
                     filtering_report_path,
                     organism_filter=organism,
+                    backend_label=backend_label,
                     assay_type_codes=assay_type_codes,
                     mechanism_filter=mechanism,
                 )
@@ -825,6 +841,7 @@ class ChemblToolkit(BaseDatabaseToolkit):
             prepared = prepare_clean_dataset(
                 merged_df,
                 source_name=f"chembl_{query_slug}",
+                source_provenance=provenance,
                 smiles_column="smi",
                 raw_filename=f"chembl_{query_slug}_raw.csv",
                 clean_filename=f"chembl_{query_slug}_clean.csv",
@@ -878,8 +895,9 @@ class ChemblToolkit(BaseDatabaseToolkit):
                         "standardization_report_path": prepared.standardization_report_path,
                         "filtered_dataset_path": filtering.filtered_rows_path,
                         "query_keywords": keywords,
-                        "chembl_backend": self._active_backend,
-                        "chembl_backend_label": self._backend_summary(),
+                        "chembl_backend": provenance["resolved_backend"],
+                        "chembl_backend_label": backend_label,
+                        "source_provenance": prepared.standardization_summary["source_provenance"],
                         "row_count": int(len(clean_df)),
                         "raw_row_count": int(len(merged_df)),
                         "retrieved_raw_row_count": int(filtering.summary["retrieved_row_count"]),
@@ -933,6 +951,7 @@ class ChemblToolkit(BaseDatabaseToolkit):
                 prepared.clean_dataset_path,
                 total_assays,
                 duplicates_removed,
+                backend_label=backend_label,
                 organism_filter=organism,
                 assay_type_codes=assay_type_codes,
                 mechanism_filter=mechanism,
@@ -946,6 +965,144 @@ class ChemblToolkit(BaseDatabaseToolkit):
         except Exception as e:
             logger.error(f"Error fetching ChEMBL compounds: {e}")
             raise
+
+    def _read_source_rows(self, fetcher, keywords, organism, assay_type_codes, mechanism):
+        all_dataframes = []
+        all_assay_ids = set()
+        # Process each keyword separately
+        for keyword in keywords:
+            logger.info(f"Processing keyword: '{keyword}'")
+
+            # Step 1: Fetch assays for this keyword
+            regex = _build_punctuation_regex(keyword)
+            if regex:
+                logger.debug(f"Using regex for '{keyword}': {regex}")
+
+            assays = fetcher.fetch_assays(keyword, organism, regex_pattern=regex)
+
+            if mechanism:
+                mechanism_lower = mechanism.lower()
+                before = len(assays)
+                assays = [
+                    a for a in assays if mechanism_lower in (a.get("description") or "").lower()
+                ]
+                logger.info(
+                    f"Mechanism filter '{mechanism}' reduced assays from {before} "
+                    f"to {len(assays)} for keyword '{keyword}'"
+                )
+
+            assay_ids = [assay["assay_chembl_id"] for assay in assays]
+
+            if not assay_ids:
+                logger.warning(f"No assays found for keyword: {keyword}")
+                continue
+
+            logger.info(f"Found {len(assay_ids)} assays for keyword: '{keyword}'")
+            all_assay_ids.update(assay_ids)
+
+            # Step 2: Fetch activities for these assays
+            logger.debug(f"Fetching activities from ChEMBL for keyword: '{keyword}'")
+
+            activities = fetcher.fetch_activities(assay_ids, assay_type_codes, self.ACTIVITY_FIELDS)
+
+            if not activities:
+                logger.warning(f"No activity data found for keyword: {keyword}")
+                continue
+
+            logger.info(f"Retrieved {len(activities)} activity records for keyword: '{keyword}'")
+
+            # Step 3: Convert to DataFrame and add SMILES
+            df = self.to_dataframe(activities)
+            df = self._merge_assay_data(df, assays)
+            df["smi"] = df["canonical_smiles"]  # Use standard 'smi' column name
+            df["query_keywords"] = keyword
+            all_dataframes.append(df)
+
+        return all_dataframes, all_assay_ids
+
+    def _retrieve_from_one_source(self, keywords, organism, assay_type_codes, mechanism):
+        from chembl_webresource_client.http_errors import BaseHttpException
+        from sqlalchemy.exc import SQLAlchemyError
+
+        started = datetime.now(timezone.utc).isoformat()
+        attempts = list(self._startup_attempts)
+        candidates = [self._active_backend, *getattr(self, "_remaining_sources", [])]
+        for index, backend in enumerate(candidates):
+            fetcher = None
+            try:
+                fetcher = self._fetcher if index == 0 else self._create_fetcher(backend)
+                before = self._read_release(fetcher)
+                if self._source_policy != "auto" and before is None:
+                    raise DatabaseError(f"The {backend} ChEMBL release could not be verified")
+                if (
+                    self._expected_release
+                    and before.casefold() != self._expected_release.casefold()
+                ):
+                    raise DatabaseError(
+                        f"The {backend} ChEMBL release is {before}, expected {self._expected_release}"
+                    )
+                frames, assays = self._read_source_rows(
+                    fetcher, keywords, organism, assay_type_codes, mechanism
+                )
+                after = self._read_release(fetcher) if before is not None else None
+                if (
+                    before is not None
+                    and after != before
+                    and (after is not None or self._source_policy != "auto")
+                ):
+                    raise DatabaseError(
+                        f"The {backend} ChEMBL release changed or became unverifiable during retrieval"
+                    )
+                attempts.append({"backend": backend, "outcome": "accepted", "release": before})
+                rest_cache = None
+                if backend == "rest":
+                    rest_cache = "client-default" if self._source_policy == "auto" else "bypassed"
+                return (
+                    frames,
+                    assays,
+                    {
+                        "requested_backend": self._requested_backend,
+                        "resolved_backend": backend,
+                        "source_policy": self._source_policy,
+                        "expected_release": self._expected_release,
+                        "source_release": before,
+                        "release_verified_before_and_after": before is not None and before == after,
+                        "rest_sdk_cache": rest_cache,
+                        "started_at": started,
+                        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                        "attempts": attempts,
+                        "matched_assays": len(assays),
+                        "pagination": {
+                            "mode": "sdk-managed" if backend == "rest" else "sql-result-set",
+                            "page_count": None,
+                        },
+                    },
+                )
+            except (
+                DatabaseError,
+                ImportError,
+                OSError,
+                SQLAlchemyError,
+                BaseHttpException,
+                ValueError,
+            ) as exc:
+                attempts.append(
+                    {"backend": backend, "outcome": "discarded", "error_type": type(exc).__name__}
+                )
+                if index == len(candidates) - 1:
+                    raise
+                logger.warning(
+                    "Discarding ChEMBL %s import attempt and restarting from the next configured source",
+                    backend,
+                )
+            finally:
+                if index and fetcher is not None:
+                    fetcher.close()
+
+    @staticmethod
+    def _read_release(fetcher):
+        release = fetcher.source_release()
+        return release if isinstance(release, str) and release else None
 
     def _filter_suspicious_short_keyword_rows(
         self,
@@ -1502,6 +1659,8 @@ class ChemblToolkit(BaseDatabaseToolkit):
         query_slug: str,
         filtering_summary: Dict[str, Any],
         session_state: Optional[Dict[str, Any]],
+        *,
+        source_provenance: Optional[dict] = None,
     ) -> str:
         filename = f"chembl_{query_slug}_standardization_report.md"
         rel_path = scoped_artifact_path(
@@ -1517,6 +1676,9 @@ class ChemblToolkit(BaseDatabaseToolkit):
             "were removed during retrieval validation.\n\n"
             f"{self._format_retrieval_filtering_report_section(filtering_summary)}"
         )
+        if source_provenance is not None:
+            report += "\n## Source provenance\n\n```json\n"
+            report += json.dumps(source_provenance, indent=2, sort_keys=True) + "\n```\n"
         rel_path = S3.first_free_path(rel_path)
         with S3.open(rel_path, "w") as handle:
             handle.write(report)
@@ -1576,6 +1738,7 @@ class ChemblToolkit(BaseDatabaseToolkit):
         organism_filter: Optional[str] = None,
         assay_type_codes: Optional[Sequence[str]] = None,
         mechanism_filter: Optional[str] = None,
+        backend_label: Optional[str] = None,
     ) -> str:
         keywords_str = ", ".join([f"'{kw}'" for kw in keywords])
         return (
@@ -1586,7 +1749,7 @@ class ChemblToolkit(BaseDatabaseToolkit):
             f"Target metadata rows evaluated: "
             f"{filtering_summary.get('metadata_judge_row_count', 0)}\n"
             f"Rows filtered out: {filtering_summary.get('filtered_row_count', 0)}\n"
-            f"Data backend: {self._backend_summary()}\n"
+            f"Data backend: {backend_label or self._backend_summary()}\n"
             f"Filtered rows artifact: `{filtered_rows_path}`\n"
             f"Retrieval filtering report: `{filtering_report_path}`\n"
             + self._format_query_filters(organism_filter, assay_type_codes, mechanism_filter)
@@ -1686,6 +1849,7 @@ class ChemblToolkit(BaseDatabaseToolkit):
         standardization_report_path: Optional[str] = None,
         standardization_summary: Optional[Dict[str, Any]] = None,
         retrieval_filtering_summary: Optional[Dict[str, Any]] = None,
+        backend_label: Optional[str] = None,
     ) -> str:
         """Format success message for ChEMBL data fetch."""
         sample_row = df.head(1).to_string(index=False) if not df.empty else "No data"
@@ -1698,7 +1862,7 @@ class ChemblToolkit(BaseDatabaseToolkit):
         message = (
             f"✅ Fetched and cleaned {len(df)} compound records from "
             f"{len(keywords)} keyword(s): {keywords_str}\n"
-            f"Data backend: {self._backend_summary()}\n"
+            f"Data backend: {backend_label or self._backend_summary()}\n"
             f"📄 Clean dataset ({save_label}): `{filename}`\n"
         )
         if raw_dataset_path:

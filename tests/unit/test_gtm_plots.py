@@ -9,18 +9,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-SRC_PATH = PROJECT_ROOT / "src"
-sys.path.insert(0, str(SRC_PATH))
-
-tools_package_name = "cs_copilot.tools"
-if tools_package_name not in sys.modules:
-    tools_stub = ModuleType(tools_package_name)
-    tools_stub.__path__ = [str(SRC_PATH / "cs_copilot" / "tools")]
-    sys.modules[tools_package_name] = tools_stub
-
-from cs_copilot.tools.chemography import gtm_operations  # noqa: E402
-from cs_copilot.tools.chemography.gtm import GTMToolkit  # noqa: E402
+from cs_copilot.tools.chemography import gtm_operations
+from cs_copilot.tools.chemography.gtm import GTMToolkit
 
 
 def _local_s3_open_factory(tmp_path: Path):
@@ -68,15 +58,6 @@ def test_save_gtm_plot_supports_large_point_datasets(monkeypatch, tmp_path):
 
     n_rows = 5001
     smiles_col = gtm_operations.SMILES_COLUMN
-    density_table = pd.DataFrame(
-        {
-            "x": [1, 1, 2, 2],
-            "y": [1, 2, 1, 2],
-            "nodes": [0, 1, 2, 3],
-            "density": [1.0, 1.0, 1.0, 1.0],
-            "filtered_density": [1.0, 1.0, 1.0, 1.0],
-        }
-    )
     df = pd.DataFrame({smiles_col: [f"C{i}" for i in range(n_rows)]})
     coords = pd.DataFrame(
         {
@@ -94,11 +75,15 @@ def test_save_gtm_plot_supports_large_point_datasets(monkeypatch, tmp_path):
     )
     responsibilities = np.full((n_rows, 4), 0.25)
 
-    monkeypatch.setattr(gtm_operations, "load_gtm", lambda *_args, **_kwargs: (density_table, None))
     monkeypatch.setattr(
         gtm_operations,
         "data_load_and_prep",
-        lambda *_args, **_kwargs: (None, df.copy(), None, responsibilities),
+        lambda *_args, **_kwargs: (
+            SimpleNamespace(num_nodes=4),
+            df.copy(),
+            responsibilities,
+            responsibilities,
+        ),
     )
     monkeypatch.setattr(gtm_operations, "calculate_latent_coords", lambda *_args, **_kwargs: coords)
     monkeypatch.setattr(
@@ -113,6 +98,9 @@ def test_save_gtm_plot_supports_large_point_datasets(monkeypatch, tmp_path):
 
     monkeypatch.setattr(gtm_operations.alt.TopLevelMixin, "save", _fake_save)
 
+    monkeypatch.setattr(
+        gtm_operations, "calculate_nn_preservation_per_sample", lambda *_: np.full(n_rows, np.nan)
+    )
     with alt.data_transformers.enable("default", max_rows=5000):
         result = gtm_operations.save_gtm_plot("large_projection.csv", "model.pkl.gz")
 
@@ -126,19 +114,10 @@ def test_save_gtm_plot_supports_large_point_datasets(monkeypatch, tmp_path):
     assert alt.data_transformers.active == "default"
 
 
-def test_save_gtm_plot_styles_projected_compounds_as_red_larger_points(monkeypatch):
+def test_save_gtm_plot_styles_projected_compounds_as_red_larger_points(monkeypatch, tmp_path):
     """Projected compound points on density GTM plots should use the analog overlay style."""
 
     smiles_col = gtm_operations.SMILES_COLUMN
-    density_table = pd.DataFrame(
-        {
-            "x": [1, 1, 2, 2],
-            "y": [1, 2, 1, 2],
-            "nodes": [0, 1, 2, 3],
-            "density": [1.0, 1.0, 1.0, 1.0],
-            "filtered_density": [1.0, 1.0, 1.0, 1.0],
-        }
-    )
     df = pd.DataFrame({smiles_col: ["CCO", "CCN"]})
     coords = pd.DataFrame({"x": [1.2, 1.8], "y": [1.2, 1.8], "node_index": [0, 3]})
     vis_info = pd.DataFrame(
@@ -146,12 +125,17 @@ def test_save_gtm_plot_styles_projected_compounds_as_red_larger_points(monkeypat
     )
     responsibilities = np.full((2, 4), 0.25)
     calls = {}
+    monkeypatch.setattr(gtm_operations.S3, "open", _local_s3_open_factory(tmp_path))
 
-    monkeypatch.setattr(gtm_operations, "load_gtm", lambda *_args, **_kwargs: (density_table, None))
     monkeypatch.setattr(
         gtm_operations,
         "data_load_and_prep",
-        lambda *_args, **_kwargs: (None, df.copy(), None, responsibilities),
+        lambda *_args, **_kwargs: (
+            SimpleNamespace(num_nodes=4),
+            df.copy(),
+            responsibilities,
+            responsibilities,
+        ),
     )
     monkeypatch.setattr(gtm_operations, "calculate_latent_coords", lambda *_args, **_kwargs: coords)
     monkeypatch.setattr(gtm_operations, "encode_molecules", lambda *_args, **_kwargs: vis_info)
@@ -774,6 +758,40 @@ def test_get_activity_column_requires_units_for_raw_potency():
         gtm_operations.get_activity_column(df)
 
 
+def test_raw_threshold_labels_use_only_exact_observations():
+    table = pd.DataFrame(
+        {
+            "molecule_chembl_id": ["same"] * 5 + ["other"],
+            "standard_type": ["Inhibition"] * 6,
+            "standard_value": [20, 20, 80, 80, 90, 90],
+            "standard_units": ["%", "%", "%", "%", "%", "nM"],
+            "standard_relation": ["=", "<", ">", "~", None, "="],
+        }
+    )
+    labels = gtm_operations.classify_activity_data(table)
+    assert labels is not None
+    assert labels.index.equals(table.index)
+    assert labels.dropna().to_dict() == {0: "inactive"}
+
+
+def test_bound_only_landscape_reports_missing_exact_data(monkeypatch):
+    table = pd.DataFrame(
+        {
+            "standard_type": ["IC50"],
+            "standard_units": ["nM"],
+            "standard_value": [10],
+            "standard_relation": ["<"],
+        }
+    )
+    monkeypatch.setattr(
+        gtm_operations,
+        "data_load_and_prep",
+        lambda *args, **kwargs: (None, table, None, np.ones((1, 2))),
+    )
+    with pytest.raises(ValueError, match="No valid activity data"):
+        gtm_operations.preprocess_gtm_activity_data("data.csv", "model.pkl.gz")
+
+
 def test_create_activity_landscapes_defaults_to_altair(monkeypatch):
     """Without a renderer arg, create_activity_landscapes_tool uses the Altair path."""
 
@@ -1100,3 +1118,139 @@ def test_load_gtm_model_only_prefers_current_session_model_over_use_default(monk
 
     assert toolkit._gtm_data.gtm is session_model
     assert "session/current_map.pkl.gz" in result
+
+
+@pytest.mark.parametrize(("size", "effective_k"), [(0, 0), (1, 0), (2, 1), (10, 9), (11, 10)])
+def test_node_density_and_quality_at_population_boundaries(size, effective_k):
+    # All records reside in the first node. An empty node never has a quality of zero.
+    resps = np.zeros((size, 4))
+    resps[:, 0] = 1.0
+    coords = gtm_operations.calculate_latent_coords(resps, correction=True, return_node=True)
+    density, quality = gtm_operations._density_quality_tables(
+        SimpleNamespace(num_nodes=4), np.arange(size)[:, None], resps, coords
+    )
+    assert density.attrs["population"] == size
+    assert density.attrs["requested_k"] == 10
+    assert quality.attrs["effective_k"] == effective_k
+    assert density["density"].sum() == size
+    if size == 0:
+        assert density.empty and quality.empty
+        return
+    assert density["quality_missing"].tolist() == [size == 1, True, True, True]
+    assert density["quality_percent"].isna().equals(density["quality_missing"])
+    assert quality["filtered_reg_density"].isna().equals(density["quality_missing"])
+    if size > 1:
+        # At k=n-1 the entire set of other records is the neighborhood, even at coincident points.
+        assert density["quality_percent"].iloc[0] == 100
+
+
+def test_ties_at_neighbor_boundary_remain_unavailable_and_density_is_preserved():
+    n = 12
+    model = SimpleNamespace(num_nodes=4)
+    resps = np.full((n, 4), 0.25)
+    coords = gtm_operations.calculate_latent_coords(resps, correction=True, return_node=True)
+    density, _ = gtm_operations._density_quality_tables(model, np.arange(n)[:, None], resps, coords)
+    assert density["density"].sum() == n
+    assert density["quality_missing"].all()
+    assert density["quality_population"].eq(0).all()
+    # Here each nearest neighbor is well-defined, and no high/low pair coincides.
+    high = np.array([0, 1, 4, 5])[:, None]
+    low = np.array([0, 4, 1, 5])[:, None]
+    scores = gtm_operations.calculate_nn_preservation_per_sample(high, low, 1)
+    np.testing.assert_array_equal(scores, np.zeros(4))
+
+
+@pytest.fixture
+def small_reference_gtm():
+    import torch
+
+    # Fit and project with the actual library, using supplied descriptors to keep the test offline.
+    vectors = torch.tensor(
+        [[0.0, 0.0, 0.2], [0.0, 1.0, -0.1], [1.0, 0.0, 0.4], [1.0, 1.0, 0.1]], dtype=torch.float64
+    )
+    model = gtm_operations.GTM(
+        num_nodes=4,
+        num_basis_functions=4,
+        basis_width=1.0,
+        reg_coeff=0.1,
+        device="cpu",
+        standardize=False,
+        max_iter=2,
+    )
+    model.fit(vectors)
+    return model
+
+
+def test_ten_row_density_plot_persists_figure_and_matching_node_data(
+    tmp_path, monkeypatch, small_reference_gtm
+):
+    import json
+
+    dataset = tmp_path / "small.csv"
+    smiles = ["C", "CC", "CCC", "CCCC", "CCO", "CO", "CCCO", "CCOC", "CNC", "CCN"]
+    pd.DataFrame(
+        {
+            "smi": smiles,
+            "chembed_embedding": [json.dumps([i / 10, 1 - i / 10, i % 3 / 10]) for i in range(10)],
+        }
+    ).to_csv(dataset, index=False)
+    monkeypatch.setattr(gtm_operations, "load_gtm_model", lambda _path: small_reference_gtm)
+    monkeypatch.setattr(gtm_operations.S3, "open", _local_s3_open_factory(tmp_path))
+    agent = SimpleNamespace(session_state={})
+    result = gtm_operations.save_gtm_plot(
+        str(dataset), "small.pkl", descriptor_type="chembed", agent=agent
+    )
+    assert "Node data:" in result
+    figure = next(iter(agent.session_state["session_objects"]["figures"].values()))
+    paths = {k: tmp_path / Path(v).name for k, v in figure["paths"].items()}
+    table = pd.read_csv(paths["source_table_path"])
+    assert np.isclose(table["density"].sum(), 10)
+    assert table["requested_k"].eq(10).all() and table["effective_k"].eq(9).all()
+    assert table["population"].eq(10).all() and table["quality_population"].eq(10).all()
+    assert table["density_units"].eq("sum of responsibilities").all()
+    assert table["quality_missing"].equals(table["quality_percent"].isna())
+    assert "effective k=9" in figure["caption_facts"][-1]
+    assert figure["neighborhood_quality"]["effective_k"] == 9
+    assert paths["png_path"].read_bytes().startswith(b"\x89PNG")
+    html = paths["html_path"].read_text()
+    for legend in (
+        "requested k=10",
+        "effective k=9",
+        "sum of responsibilities",
+        "Blank quality = unavailable",
+    ):
+        assert legend in html
+    reloaded = gtm_operations.load_and_prepare_gtm_data_with_model(
+        str(dataset), "small.pkl", small_reference_gtm, descriptor_type="chembed"
+    )
+    np.testing.assert_allclose(reloaded.source["density"], table["density"])
+    assert reloaded.source_NB.attrs["effective_k"] == 9
+
+
+@pytest.mark.parametrize("smiles", [[], ["bogus-structure"]])
+def test_empty_and_invalid_datasets_have_explicit_empty_map(
+    smiles, tmp_path, monkeypatch, small_reference_gtm
+):
+    path = tmp_path / "empty.csv"
+    pd.DataFrame({"smi": smiles}).to_csv(path, index=False)
+    monkeypatch.setattr(gtm_operations, "load_gtm_model", lambda _path: small_reference_gtm)
+    for result in (gtm_operations.load_gtm_density_matrix, gtm_operations.save_gtm_plot):
+        assert "zero valid input rows" in result(str(path), "small.pkl", descriptor_type="morgan")
+    prepared = gtm_operations.load_and_prepare_gtm_data(str(path), "small.pkl")
+    assert prepared.source.empty and prepared.source_mols.empty
+    assert prepared.node_lookup_by_coords.empty
+
+
+@pytest.mark.parametrize("size", [0, 1, 10])
+def test_latent_projection_uses_same_empty_and_small_map_semantics(size, small_reference_gtm):
+    from sklearn.preprocessing import StandardScaler
+
+    features = np.arange(33, dtype=float).reshape(11, 3) / 30
+    scaler = StandardScaler().fit(features)
+    result = gtm_operations.populate_gtm_data_from_latent_vectors(
+        features[:size], small_reference_gtm, scaler
+    )
+    assert np.isclose(result.source["density"].sum(), size)
+    assert result.source_NB.attrs["effective_k"] == max(0, min(10, size - 1))
+    if size == 1:
+        assert result.source["quality_missing"].all()

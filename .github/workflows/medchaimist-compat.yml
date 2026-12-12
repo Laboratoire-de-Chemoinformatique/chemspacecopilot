@@ -1,0 +1,117 @@
+name: MedChAImist compatibility
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'src/cs_copilot/examples/**'
+      - 'src/cs_copilot/explorer/**'
+      - 'src/cs_copilot/mcp/**'
+      - 'src/cs_copilot/execution/**'
+      - 'src/cs_copilot/storage/**'
+      - 'src/cs_copilot/workflows/**'
+      - 'examples/medchaimist/**'
+      - 'examples/lab-import/**'
+      - 'packaging/explorer/**'
+      - 'tests/integration/mcp/test_explorer_tools.py'
+      - 'tests/integration/test_medchaimist_handoff.py'
+      - 'tests/integration/test_medchaimist_adapter.py'
+      - '.github/workflows/medchaimist-compat.yml'
+permissions:
+  contents: read
+jobs:
+  adapter:
+    name: MedChAImist MCP adapter / ${{ matrix.server }} Explorer
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [full, standalone]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v8.0.0
+      - name: Install the public MCP client dependencies in isolation
+        run: |
+          uv venv "$RUNNER_TEMP/adapter"
+          uv pip install --python "$RUNNER_TEMP/adapter/bin/python" pytest langchain-mcp-adapters==0.3.2 langchain-core==1.9.3 mcp==1.30.0
+      - name: Install the full server
+        if: matrix.server == 'full'
+        run: |
+          uv sync --frozen --extra mcp
+          echo "CHEMSPACE_TEST_MCP_SERVER=$GITHUB_WORKSPACE/.venv/bin/cscopilot-mcp" >> "$GITHUB_ENV"
+      - name: Install the standalone server
+        if: matrix.server == 'standalone'
+        run: |
+          uv venv "$RUNNER_TEMP/explorer"
+          uv pip install --python "$RUNNER_TEMP/explorer/bin/python" './packaging/explorer[mcp]'
+          echo "CHEMSPACE_TEST_MCP_SERVER=$RUNNER_TEMP/explorer/bin/chemspace-explorer-mcp" >> "$GITHUB_ENV"
+      - name: Check host configuration and reopen a fitted GTM selection through the adapter
+        run: |
+          "$RUNNER_TEMP/adapter/bin/python" -m pytest -q tests/integration/test_medchaimist_adapter.py tests/integration/test_medchaimist_handoff.py
+
+  # The native client and release asset are private. Never give PR code access to either.
+  client:
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    name: MedChAImist ${{ matrix.host }} calls ChemSpace
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ['0.5.3', 'main']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - if: matrix.host == 'main'
+        uses: actions/checkout@v6
+        with:
+          repository: AxelRolov/MedChAImist
+          token: ${{ secrets.MEDCHAIMIST_READ_TOKEN }}
+          ref: main
+          path: .host-source
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v8.0.0
+      - name: Provision ChemSpace and the host MCP dependencies separately
+        run: |
+          uv sync --frozen --extra mcp
+          uv venv "$RUNNER_TEMP/medchaimist-client"
+          uv pip install --python "$RUNNER_TEMP/medchaimist-client/bin/python" langchain-mcp-adapters==0.3.2 langchain-core==1.9.3 mcp==1.30.0 pydantic-settings python-dotenv rdkit==2025.9.4
+      - name: Install the published 0.5.3 wheel
+        if: matrix.host == '0.5.3'
+        working-directory: ${{ runner.temp }}
+        env:
+          MEDCHAIMIST_READ_TOKEN: ${{ secrets.MEDCHAIMIST_READ_TOKEN }}
+        run: |
+          wheel=medchaimist-0.5.3-py3-none-any.whl
+          curl --fail --silent --show-error --location --retry 3 \
+            --header "Authorization: Bearer $MEDCHAIMIST_READ_TOKEN" \
+            --header 'Accept: application/octet-stream' \
+            https://api.github.com/repos/AxelRolov/MedChAImist/releases/assets/858450877 --output "$wheel"
+          echo "5262f9654de65a16f6c81af8057a54a9c0e2c574ae7207671f9086b7a4b21cea  $wheel" | sha256sum --check
+          uv pip install --python "$RUNNER_TEMP/medchaimist-client/bin/python" --no-deps "./$wheel"
+      - name: Use the installed standalone ChemSpace server with the released client
+        if: matrix.host == '0.5.3'
+        run: |
+          uv build packaging/explorer --out-dir "$RUNNER_TEMP/explorer-dist"
+          uv venv "$RUNNER_TEMP/explorer-server"
+          wheels=("$RUNNER_TEMP"/explorer-dist/*.whl)
+          uv pip install --python "$RUNNER_TEMP/explorer-server/bin/python" "${wheels[0]}[mcp]"
+          echo "CHEMSPACE_TEST_MCP_SERVER=$RUNNER_TEMP/explorer-server/bin/chemspace-explorer-mcp" >> "$GITHUB_ENV"
+      - name: Select the current MedChAImist main as the MCP client
+        if: matrix.host == 'main'
+        run: |
+          git -C .host-source rev-parse HEAD
+          echo "PYTHONPATH=$GITHUB_WORKSPACE/.host-source/backend" >> "$GITHUB_ENV"
+      - name: Preview mapped files, verify imports and exchange selections through MedChAImist
+        env:
+          MEDCHAIMIST_PYTHON: ${{ runner.temp }}/medchaimist-client/bin/python
+        run: uv run --no-sync pytest tests/integration/test_medchaimist_handoff.py -q

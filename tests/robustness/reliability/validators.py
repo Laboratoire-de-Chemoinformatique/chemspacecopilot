@@ -252,12 +252,6 @@ def _in_session_descriptors(output) -> bool:
     return search(_state(output))
 
 
-def _normalize_digit_separators(text: str) -> str:
-    """Strip thousands separators so a count anchors regardless of formatting."""
-
-    return re.sub(r"(?<=\d)[,   ](?=\d{3}(?!\d))", "", text)
-
-
 def _assay_identifiers(value):
     """Yield each assay identifier in a cell.
 
@@ -336,18 +330,28 @@ def _result_evidence(output, names):
     ]
 
 
-def _report_texts(output):
-    paths = set()
-    for record in _new_records(output, "reports"):
-        paths.update(_paths(record))
-    for path in _all_paths(output):
-        if "report" in path.lower():
-            paths.add(path)
-    texts = []
+def _report_artifacts(output):
+    records = _new_records(output, "reports")
+    paths = {
+        path
+        for record in records
+        for path in _paths(
+            record.get("paths") or record.get("path") or record.get("artifact_path") or record
+        )
+        if path.lower().endswith((".md", ".html", ".txt", ".pdf"))
+    }
+    if not paths:
+        # Older runs sometimes register final outputs only in generated_files.
+        paths = {
+            path
+            for path in _all_paths(output)
+            if "report" in Path(path).name.lower()
+            and "standardization" not in Path(path).name.lower()
+            and path.lower().endswith((".md", ".html", ".txt", ".pdf"))
+        }
     for path in sorted(paths):
-        if not path.lower().endswith((".md", ".html", ".txt", ".pdf")):
-            continue
         data = _artifact_bytes(output, path, fresh=True)
+        text = ""
         if data:
             if path.lower().endswith(".pdf"):
                 try:
@@ -357,12 +361,105 @@ def _report_texts(output):
                         page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages
                     )
                 except Exception:
-                    continue
+                    pass
             else:
                 text = data.decode("utf-8", errors="replace")
-            if len(re.sub(r"<[^>]*>", "", text).strip()) >= 80:
-                texts.append(text)
-    return texts
+                if path.lower().endswith(".html"):
+                    from cs_copilot.report_claims import visible_html
+
+                    text = visible_html(text)
+        yield path, text
+
+
+def _report_texts(output):
+    return [text for _, text in _report_artifacts(output) if len(text.strip()) >= 80]
+
+
+def _binding_errors(output, path, dataset_path):
+    """Recheck saved bytes and the specific revisions used to render this report."""
+    for record in reversed(_new_records(output, "reports")):
+        formats = record.get("paths") or {}
+        if not isinstance(formats, dict) or path not in formats.values():
+            continue
+        bindings = record.get("evidence_bindings") or []
+        if not bindings:
+            return []
+        from cs_copilot.tools.io.reporting_evidence import get_report_evidence
+
+        errors = []
+        fmt = next(key for key, value in formats.items() if value == path)
+        saved = _artifact_bytes(output, path)
+        expected = (record.get("export_sha256") or {}).get(fmt)
+        if not saved or hashlib.sha256(saved).hexdigest() != expected:
+            errors.append("saved export differs from its evidence-bound rendition")
+        dataset = _artifact_bytes(output, dataset_path)
+        digest = hashlib.sha256(dataset).hexdigest() if dataset else None
+        for binding in bindings:
+            if binding.get("status") != "verified" or not binding.get("evidence_sha256"):
+                errors.append("unresolved bound report evidence")
+                continue
+            query = {key: value for key, value in binding.items() if key != "status"}
+            facts = json.loads(get_report_evidence(**query))
+            if facts["status"] != "verified":
+                errors.append(facts["reason"])
+            elif facts["dataset_version"] != digest:
+                errors.append("evidence belongs to another dataset revision")
+        return errors
+    return []
+
+
+def _saved_coverage(output, valid_datasets):
+    # A descriptor, raw retrieval or other run's table is not a substitute for
+    # the cleaned population the report claims to describe.
+    from cs_copilot.report_claims import inspect_counts, measurement_errors, population_counts
+
+    files = _state(output).get("data_file_paths") or {}
+    target = files.get("clean_dataset_path") or files.get("dataset_path")
+    candidates = (
+        [(p, t) for p, t in valid_datasets if p == target]
+        if target
+        else [
+            (p, t) for p, t in valid_datasets if any("assay" in str(c).lower() for c in t.columns)
+        ]
+    )
+    if len(candidates) != 1:
+        return False, "Missing or ambiguous cleaned report population"
+    dataset_path, table = candidates[0]
+    counts = population_counts(table, compound_rows=True)
+    known_ids = {
+        identifier
+        for col in table.columns
+        if str(col).lower() in {"assay_id", "assay_ids", "assay_chembl_id", "assay_chembl_ids"}
+        for value in table[col].dropna()
+        for identifier in _assay_identifiers(value)
+    }
+    if known_ids:
+        counts["assay"] = len(known_ids)
+    reports = list(_report_artifacts(output))
+    if not reports:
+        return False, "No saved scientific report"
+    problems = []
+    for path, text in reports:
+        grounded, errors = inspect_counts(text, counts)
+        errors.extend(measurement_errors(text, table))
+        errors.extend(_binding_errors(output, path, dataset_path))
+        grounded |= any(
+            re.search(r"(?<!\w)" + re.escape(identifier) + r"(?!\w)", text)
+            for identifier in known_ids
+        )
+        if not (
+            grounded
+            and re.search(r"assay", text, re.I)
+            and re.search(r"\bactive", text, re.I)
+            and re.search(
+                r"inactive|class separation|classification.*(unavailable|not possible)", text, re.I
+            )
+        ):
+            errors.append("missing grounded assay and class-separation discussion")
+        problems.extend(f"{path}: {error}" for error in errors)
+    return not problems, (
+        "; ".join(problems) if problems else f"Checked {len(reports)} saved report(s)"
+    )
 
 
 def _execution_checks(output):
@@ -481,32 +578,7 @@ def validate_seh_analysis(output):
         for text in scaffold_texts
     )
     reports = _report_texts(output)
-    narrative = "\n".join([_response(output), *reports])
-    known_ids = {
-        identifier
-        for _, table in valid_datasets
-        for col in table.columns
-        if "assay" in str(col).lower()
-        for value in table[col].dropna()
-        for identifier in _assay_identifiers(value)
-    }
-    count_anchors = {str(len(table)) for _, table in valid_datasets}
-    # "2,212 compounds" states the observed count just as truthfully as "2212".
-    # Anchoring on raw digits alone would score a formatting choice as an
-    # ungrounded claim.
-    grounded_text = _normalize_digit_separators(narrative)
-    grounded = any(
-        re.search(r"(?<!\d)" + re.escape(anchor) + r"(?!\d)", grounded_text)
-        for anchor in known_ids | count_anchors
-    )
-    coverage = bool(
-        re.search(r"assay", narrative, re.I)
-        and re.search(r"active", narrative, re.I)
-        and re.search(
-            r"inactive|class separation|classification.*(unavailable|not possible)", narrative, re.I
-        )
-        and grounded
-    )
+    coverage, coverage_evidence = _saved_coverage(output, valid_datasets)
     checks.extend(
         [
             _check(
@@ -556,7 +628,7 @@ def validate_seh_analysis(output):
             _check(
                 "assay_and_class_separation_reported",
                 coverage,
-                "narrative must use observed dataset counts/assay identifiers",
+                coverage_evidence,
                 category="unsupported_claim",
             ),
             _check(

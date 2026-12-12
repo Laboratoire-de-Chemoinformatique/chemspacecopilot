@@ -1675,3 +1675,111 @@ def test_markdown_report_appends_unresolved_evidence(local_session_root, tmp_pat
     content = _report_files(local_session_root, "report", "unresolved.md")[0].read_text()
     assert "Unresolved:" in content
     assert "retained" in content
+
+
+def test_figure_caption_uses_selected_records_and_pinned_original_measurement(
+    local_session_root, stored_png, tmp_path
+):
+    import json
+
+    import pandas as pd
+
+    from cs_copilot.tools.io.reporting_evidence import get_report_evidence, write_dataset_evidence
+
+    frame = pd.DataFrame(
+        {
+            "node_index": [7, 7, 7, 3],
+            "smiles": ["CC", "CC", "CCC", "O"],
+            "compound_id": ["A", "A", "B", "C"],
+            "observation_id": ["r01", "r02", "r03", "r04"],
+            "relation": ["=", "<", "=", "="],
+            "value": [10, 10, 20, 50],
+            "unit": ["nM", "nM", "nM", "µM"],
+        }
+    )
+    source = tmp_path / "selection.csv"
+    frame.to_csv(source, index=False)
+    ref = write_dataset_evidence(
+        str(source), {"selected": (frame, str(source), "Region N7")}, scaffold_nodes=[7]
+    )
+    state = {}
+    request = {
+        "evidence_path": ref["evidence_path"],
+        "evidence_sha256": ref["evidence_sha256"],
+        "population": "selected",
+        "observation_id": "r02",
+    }
+    save_rich_report(
+        title="Selection",
+        figures=[
+            {
+                "image_path": stored_png,
+                "name": "Region",
+                "caption": "999 compounds and 50 µM",
+                "figure_metadata": {
+                    "figure_kind": "map",
+                    "report_role": "inline_static",
+                    "paths": {"png": stored_png},
+                    "caption_facts": ["999 compounds."],
+                },
+                "evidence_request": request,
+            }
+        ],
+        formats=["md", "html"],
+        session_state=state,
+    )
+    saved = next(iter(state["session_objects"]["reports"].values()))
+    assert saved["evidence_bindings"] == [{**request, "status": "verified"}]
+    assert set(saved["export_sha256"]) == {"Markdown", "HTML"}
+    for fmt, path in saved["paths"].items():
+        with S3.open(path, "r") as file:
+            content = file.read()
+        for expected in (
+            "Compounds = 2",
+            "Observations = 3",
+            "r02 (A)",
+            "10 nM",
+            ref["evidence_sha256"],
+            ref["dataset_version"],
+        ):
+            assert expected in content
+        assert "999 compounds" not in content and "50 µM" not in content
+        assert ("&lt; 10 nM" if fmt == "HTML" else "< 10 nM") in content
+    assert (
+        json.loads(get_report_evidence(**{**request, "observation_id": "r04"}))["status"]
+        == "unresolved"
+    )
+
+
+def test_published_dataset_reference_pins_implicit_and_explicit_report_reads(
+    local_session_root, tmp_path
+):
+    import json
+    from pathlib import Path
+
+    import pandas as pd
+
+    from cs_copilot.tools.io.reporting_evidence import write_dataset_evidence
+    from cs_copilot.tools.io.session_memory import register_session_object
+
+    frame = pd.DataFrame({"smiles": ["CCO"], "assay_id": ["A"]})
+    source = tmp_path / "clean.csv"
+    frame.to_csv(source, index=False)
+    ref = write_dataset_evidence(str(source), {"clean": (frame, str(source), "Curated dataset")})
+    state = {"data_file_paths": {"evidence_path": ref["evidence_path"]}}
+    register_session_object(state, "dataset", {"reporting_evidence": ref})
+    evidence_file = Path(ref["evidence_path"])
+    content = json.loads(evidence_file.read_bytes())
+    content["populations"]["clean"]["coverage"]["row_count"] = 999
+    evidence_file.write_text(json.dumps(content))
+    save_markdown_report("# Report", filename="implicit", session_state=state)
+    save_markdown_report(
+        "# Report",
+        filename="explicit",
+        session_state=state,
+        evidence_requests=[{"evidence_path": ref["evidence_path"]}],
+    )
+    reports = state["session_objects"]["reports"].values()
+    assert all(r["evidence_bindings"][0]["status"] == "unresolved" for r in reports)
+    text = _report_files(local_session_root, "report", "explicit.md")[0].read_text()
+    assert "stale evidence digest" in text and "999" not in text

@@ -45,7 +45,13 @@ def test_default_registry_loads_workflow_catalog():
     ]
     assert workflow.tasks[-1].depends_on == ("chembl-retrieval", "gtm-landscapes")
     assert "html_report_path" in workflow.tasks[-1].output_artifacts
-    assert all(item.version == "2.0.0" for item in list_workflows())
+    assert {item.slug for item in list_workflows() if item.tasks} == {
+        "chembl-to-gtm-report",
+        "dataset-normalization",
+        "gtm-density-landscape",
+    }
+    assert get_workflow("dataset-normalization").version == "3.0.0"
+    assert get_workflow("gtm-density-landscape").version == "3.0.0"
 
 
 def test_default_registry_searches_metadata_and_tools():
