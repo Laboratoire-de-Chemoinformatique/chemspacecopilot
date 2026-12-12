@@ -38,6 +38,18 @@ python examples/agno/explorer.py --workspace ./lab --session-id study \
   --run-id RUN_ID --selection-ref LEFT_SELECTION_REF --compare-with RIGHT_SELECTION_REF
 ```
 
+To compare two selections shared by another local client, ask that client for a handoff link
+for each selection on the same map. Start a fresh Agno session in the same local workspace:
+
+```sh
+python examples/agno/explorer.py --workspace ./lab --session-id review --compare-handoffs
+```
+
+Paste each link at its hidden prompt. A script can supply the two links on standard input,
+one per line. Agno returns the compound, batch and observation IDs shared by the selections,
+the IDs unique to each side, and counts for the map nodes occupied by those selections.
+For N7 (A and B) compared with B and C, the shared evidence is compound B, batch B1 and observation r03.
+
 To try lab-specific CSV headers through Agno, run the synthetic example below. It calls `explorer_preview_import` with the [explicit column mapping](../lab-import/columns.json), passes the returned checksum to `explorer_import_dataset`, and saves both original sample IDs. This automated example uses a known mapping. In a live agent, present the field assignments, measurement samples and exclusions to the chemist before using the preview checksum to import.
 
 ```sh

@@ -19,6 +19,7 @@ import argparse
 import asyncio
 import json
 import sys
+from getpass import getpass
 from pathlib import Path
 
 from agno.agent import Agent
@@ -35,10 +36,15 @@ async def explore(
     run_id: str | None = None,
     selection_ref: str | None = None,
     compare_with: str | None = None,
+    compare_handoffs: tuple[str, str] | None = None,
     lab_example: bool = False,
     region: list[str] | None = None,
     structures_dir: Path | None = None,
 ) -> dict:
+    if compare_handoffs is not None and (
+        run_id or selection_ref or compare_with or region or structures_dir or lab_example
+    ):
+        raise ValueError("A handoff comparison uses only the two shared selections")
     if (run_id is None) != (selection_ref is None):
         raise ValueError("Resume requires both a run ID and a selection reference")
     if lab_example and run_id:
@@ -51,7 +57,7 @@ async def explore(
         raise ValueError("Use --structures-dir with one selection")
     workspace = workspace.expanduser().resolve()
     workspace.mkdir(parents=True, exist_ok=True)
-    profile = "explorer-readonly" if run_id else "explorer"
+    profile = "explorer-readonly" if run_id or compare_handoffs is not None else "explorer"
     args = [
         "-m",
         "cs_copilot.mcp",
@@ -64,6 +70,8 @@ async def explore(
     ]
     if run_id:
         args.extend(["--run-id", run_id])
+    if compare_handoffs is not None:
+        args.append("--local-handoffs")
     storage = workspace
     if run_id:
         # Older versions of this example used a cwd-relative "data" directory.
@@ -91,9 +99,7 @@ async def explore(
                 else:
                     envelope = json.loads(result.content)
             except (ValueError, TypeError) as exc:
-                raise RuntimeError(
-                    f"{name} did not return an Explorer result: {result.content}"
-                ) from exc
+                raise RuntimeError(f"{name} did not return an Explorer result") from exc
             if envelope["status"] != "success":
                 raise RuntimeError(f"{name} failed: {envelope['error']}")
             if arguments.get("include_depictions"):
@@ -114,6 +120,11 @@ async def explore(
             options = {"include_depictions": True} if structures_dir is not None else {}
             return await call("explorer_get_selection", selection_ref=ref, **options)
 
+        if compare_handoffs is not None:
+            left, right = compare_handoffs
+            return await call(
+                "explorer_compare_handoffs", left_handoff_ref=left, right_handoff_ref=right
+            )
         if compare_with is not None:
             return await call(
                 "explorer_compare_selections", left_ref=selection_ref, right_ref=compare_with
@@ -166,7 +177,21 @@ def main() -> None:
     parser.add_argument(
         "--compare-with", help="Compare with a second saved selection on the same map"
     )
+    parser.add_argument(
+        "--compare-handoffs",
+        action="store_true",
+        help="Compare two local handoff links in a fresh read-only session. Enter them at the prompts or supply one per line on standard input.",
+    )
     args = parser.parse_args()
+    handoffs = None
+    if args.compare_handoffs:
+        if sys.stdin.isatty():
+            handoffs = (getpass("Left handoff link: "), getpass("Right handoff link: "))
+        else:
+            lines = sys.stdin.read().splitlines()
+            if len(lines) != 2 or not all(lines):
+                parser.error("Supply two local handoff links, one per line on standard input")
+            handoffs = (lines[0], lines[1])
     result = asyncio.run(
         explore(
             args.workspace,
@@ -174,6 +199,7 @@ def main() -> None:
             run_id=args.run_id,
             selection_ref=args.selection_ref,
             compare_with=args.compare_with,
+            compare_handoffs=handoffs,
             lab_example=args.lab_example,
             region=args.region,
             structures_dir=args.structures_dir,

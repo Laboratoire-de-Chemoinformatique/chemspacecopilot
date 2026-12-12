@@ -2,12 +2,58 @@
 
 import asyncio
 import hashlib
+import json
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 
-from cs_copilot.explorer.service import get_selection, save_selection
+from cs_copilot.explorer.cli import _reference_inputs
+from cs_copilot.explorer.handoff import share_selection
+from cs_copilot.explorer.service import get_selection, import_dataset, open_map, save_selection
 from cs_copilot.storage import S3
 from cs_copilot.workflows import RunContext
+
+
+def test_agno_compares_two_shared_selections_from_a_fresh_session(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("AGNO_TELEMETRY", "false")
+    with S3.scoped_session_prefix("sessions/original"):
+        producer = RunContext.create("mcp-session", session_id="original")
+        dataset = import_dataset(producer, *_reference_inputs())
+        mapped = open_map(producer, dataset["dataset_ref"])
+        left = save_selection(producer, mapped["map_ref"], nodes=["N7"])
+        right = save_selection(producer, mapped["map_ref"], compounds=["B", "C"])
+        links = [
+            share_selection(producer, x["selection_ref"])["handoff_ref"] for x in (left, right)
+        ]
+    command = [
+        sys.executable,
+        str(Path(__file__).resolve().parents[3] / "examples/agno/explorer.py"),
+        "--workspace",
+        str(workspace),
+        "--session-id",
+        "new-reader",
+        "--compare-handoffs",
+    ]
+    process = subprocess.run(
+        command,
+        input="\n".join(links) + "\n",
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        timeout=90,
+    )
+    assert all(link not in process.stdout + process.stderr for link in links)
+    assert process.returncode == 0, process.stderr
+    result = json.loads(process.stdout)
+    assert result["structure_records"]["both"] == {"count": 1, "preview": [["B", "B1"]]}
+    assert result["observations"]["both"] == {"count": 1, "preview": ["r03"]}
+    assert result["left_membership_sha256"] == left["membership_sha256"]
+    assert result["right_membership_sha256"] == right["membership_sha256"]
+    assert {row["node"] for row in result["selection_nodes"]["nodes"]} == {"N3", "N7"}
 
 
 def test_agno_reopens_the_saved_region(tmp_path):
