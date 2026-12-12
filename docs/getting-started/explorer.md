@@ -37,7 +37,7 @@ python -m pip install './packaging/explorer[mcp]'
 chemspace-explorer setup codex claude
 ```
 
-If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.1rc4-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
+If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.1rc5-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
 
 MedChAImist can use the same local `chemspace-explorer-mcp` executable in its existing MCP server settings. The CPU server supports the `explorer` and `explorer-readonly` profiles. Full ChemSpace also supports the broader Agno and scientific workflows. [Client compatibility](../testing/explorer-clients.md)
 

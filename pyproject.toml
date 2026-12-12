@@ -1,6 +1,6 @@
 [project]
 name = "cs_copilot"
-version = "0.4.1rc4"
+version = "0.4.1rc5"
 description = "LLM-powered agent system for GTM-based chemical space analysis"
 authors = [
     {name = "Alexey Orlov",email = "data2scale@gmail.com"},
@@ -199,7 +199,7 @@ postgresql = [
     "psycopg2-binary>=2.9.9",
 ]
 mcp = [
-    "mcp>=1.2,<2",
+    "mcp>=1.26,<2",
 ]
 # Aligned peptide sequence logos (analyze_peptide_candidates(align=True)): PyFAMSA
 # aligns and Logomaker renders, as for the published node-level logos. Optional because
