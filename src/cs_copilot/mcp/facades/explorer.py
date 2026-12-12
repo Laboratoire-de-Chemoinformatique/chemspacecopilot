@@ -33,6 +33,14 @@ class ArtifactAttachment(BaseModel):
 
 Attachment = TextAttachment | ArtifactAttachment
 PreviewDigest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$", min_length=64, max_length=64)]
+Region = Annotated[
+    list[str],
+    Field(
+        min_length=2,
+        max_length=2,
+        description="Two opposite corner node IDs on this map, inclusive.",
+    ),
+]
 
 
 class ColumnMapping(BaseModel):
@@ -179,6 +187,7 @@ class ExplorerFacade:
         *,
         nodes: list[str] | None = None,
         compounds: list[str] | None = None,
+        region: Region | None = None,
         cursor: int = 0,
         limit: int = 100,
         agent: Any = None,
@@ -186,7 +195,13 @@ class ExplorerFacade:
         from cs_copilot.explorer import service
 
         return service.inspect_view(
-            _run(agent), map_ref, nodes=nodes, compounds=compounds, cursor=cursor, limit=limit
+            _run(agent),
+            map_ref,
+            nodes=nodes,
+            compounds=compounds,
+            region=region,
+            cursor=cursor,
+            limit=limit,
         )
 
     def save_selection(
@@ -195,13 +210,20 @@ class ExplorerFacade:
         *,
         nodes: list[str] | None = None,
         compounds: list[str] | None = None,
+        region: Region | None = None,
         name: str | None = None,
         agent: Any = None,
     ) -> dict:
         from cs_copilot.explorer import service
 
         return _write(
-            agent, service.save_selection, map_ref, nodes=nodes, compounds=compounds, name=name
+            agent,
+            service.save_selection,
+            map_ref,
+            nodes=nodes,
+            compounds=compounds,
+            region=region,
+            name=name,
         )
 
     def get_selection(

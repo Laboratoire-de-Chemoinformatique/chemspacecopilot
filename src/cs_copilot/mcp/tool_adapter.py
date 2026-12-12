@@ -134,6 +134,9 @@ def build_tool(
                 for name in ("example", "column_mapping", "expected_preview_sha256"):
                     if kwargs.get(name) is None:
                         kwargs.pop(name, None)
+            if spec.mcp_name == "explorer_save_selection" and kwargs.get("region") is None:
+                # Preserve receipts for node and compound selections saved before region existed.
+                kwargs.pop("region", None)
         outcome = await execute_async(
             spec,
             ctx,

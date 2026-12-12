@@ -356,6 +356,16 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
             artifact = json.loads(await read_resource(saved["selection_ref"]))
             assert artifact["membership_sha256"] == row["membership_sha256"]
             if right is None:
+                # This rectangle covers the stereo pair at N7, and excludes the control at N3.
+                rectangle = await invoke(
+                    "explorer_inspect_view",
+                    expect_structured=True,
+                    map_ref=saved["map_ref"],
+                    region=["N7", "N5"],
+                )
+                assert rectangle["region"] == ["N4", "N8"]
+                assert rectangle["compounds"] == row["compounds"]
+                assert rectangle["observations"] == row["observations"]
                 return await invoke(
                     "explorer_save_selection",
                     map_ref=saved["map_ref"],

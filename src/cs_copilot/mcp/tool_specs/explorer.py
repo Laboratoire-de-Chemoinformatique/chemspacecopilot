@@ -35,12 +35,14 @@ _OPERATIONS = (
     ),
     (
         "inspect_view",
-        "Inspect a page of records on a map, optionally selecting nodes or compounds.",
+        "Inspect a page of records on a map. Optionally select by nodes, by compounds or by "
+        "region=[corner_node, opposite_corner_node] for an inclusive rectangle.",
         True,
     ),
     (
         "save_selection",
-        "Save the selected nodes or compounds as an immutable selection_ref.",
+        "Save an immutable selection_ref on this map. Optionally select by nodes, by compounds or by "
+        "region=[corner_node, opposite_corner_node] for an inclusive rectangle.",
         False,
     ),
     ("get_selection", "Reopen a saved selection_ref and page through its source records.", True),

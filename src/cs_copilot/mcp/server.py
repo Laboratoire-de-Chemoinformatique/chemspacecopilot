@@ -50,13 +50,15 @@ EXPLORER_INSTRUCTIONS = {
         "Use explorer_open_map for the resulting dataset. "
         "Pass each input as {text: UTF-8 content} or {artifact_ref: current-run URI}. "
         "Use explorer_inspect_view to retrieve source records and page with cursor and limit. "
+        "To inspect or save a rectangle, pass region as its two opposite corner node IDs. "
         "Save, reopen, compare or export selections using the canonical references in data."
     ),
     "explorer-readonly": (
         "Inspect the active run with explorer_inspect_view, explorer_get_selection and "
         "explorer_compare_selections. Compare two saved selections on the same map to see "
         "their shared and distinct members and counts by node. Page through original records "
-        "with cursor and limit using the current run's canonical references."
+        "with cursor and limit using the current run's canonical references. For an inclusive "
+        "rectangle, pass two opposite corner node IDs as region to explorer_inspect_view."
     ),
 }
 

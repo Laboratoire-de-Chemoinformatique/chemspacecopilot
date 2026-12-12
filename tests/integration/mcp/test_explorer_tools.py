@@ -69,7 +69,8 @@ async def _exercise(tmp_path):
         for name in ("registry.csv", "assays.csv", "structures.sdf")
     }
     async with _client(tmp_path, "explorer") as writer:
-        inventory = {tool.name: tool.annotations for tool in (await writer.list_tools()).tools}
+        tools = {tool.name: tool for tool in (await writer.list_tools()).tools}
+        inventory = {name: tool.annotations for name, tool in tools.items()}
         assert set(inventory) == {
             "explorer_preview_import",
             "explorer_import_dataset",
@@ -87,6 +88,14 @@ async def _exercise(tmp_path):
             "explorer_inspect_view",
             "explorer_compare_selections",
         }
+        for name in ("explorer_inspect_view", "explorer_save_selection"):
+            schema = tools[name].inputSchema
+            assert "region" not in schema["required"]
+            rectangle = next(
+                s for s in schema["properties"]["region"]["anyOf"] if s["type"] == "array"
+            )
+            assert rectangle["minItems"] == rectangle["maxItems"] == 2
+            assert rectangle["items"]["type"] == "string"
 
         # A transport attachment can refer only to immutable bytes in this run.
         invalid = {**inputs, "registry_csv": {"artifact_ref": str(tmp_path / "unregistered.csv")}}
@@ -130,6 +139,14 @@ async def _exercise(tmp_path):
         working_set = json.loads(manifest.text)["working_set"]
         assert working_set["current"]["selection"] == newer["selection_ref"]
         assert working_set["aliases"]["pair"] == [saved["selection_ref"]]
+        # N7 and N5 are the upper-left and lower-right corners, respectively.
+        args = {"map_ref": mapped["map_ref"], "region": ["N7", "N5"]}
+        rectangle = (await _call(writer, "save_selection", **args))["data"]
+        assert rectangle["region"] == ["N4", "N8"]
+        assert rectangle["membership_sha256"] == saved["membership_sha256"]
+        assert [r["observation_id"] for r in rectangle["observations"]] == ["r01", "r02", "r03"]
+        await _call(writer, "save_selection", **args, nodes=["N7"], success=False)
+        assert (await writer.call_tool("explorer_inspect_view", {**args, "region": ["N7"]})).isError
         exported = (await _call(writer, "export_selection", selection_ref=saved["selection_ref"]))[
             "data"
         ]
@@ -140,6 +157,16 @@ async def _exercise(tmp_path):
         assert {tool.name for tool in (await reader.list_tools()).tools} == readonly - {
             "explorer_preview_import"
         }
+        inspected = (
+            await _call(reader, "inspect_view", map_ref=mapped["map_ref"], region=["N8", "N4"])
+        )["data"]
+        assert inspected["region"] == rectangle["region"]
+        assert inspected["compounds"] == rectangle["compounds"]
+        assert inspected["observations"] == rectangle["observations"]
+        reopened = (await _call(reader, "get_selection", selection_ref=rectangle["selection_ref"]))[
+            "data"
+        ]
+        assert reopened["region"] == inspected["region"]
         selection = (await _call(reader, "get_selection", selection_ref=saved["selection_ref"]))[
             "data"
         ]

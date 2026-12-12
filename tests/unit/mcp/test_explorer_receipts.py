@@ -5,6 +5,7 @@ from importlib.resources import files
 
 import pytest
 
+from cs_copilot.execution.idempotency import _request_digest
 from cs_copilot.explorer.service import import_dataset, open_map
 from cs_copilot.mcp.context import MCPAgentContext
 from cs_copilot.mcp.facades.explorer import ExplorerFacade
@@ -58,7 +59,7 @@ def test_reconnect_returns_original_selection_without_resetting_working_set(mapp
     assert newer["status"] == "success", newer
     reopened = _context(run)
     before = reopened.run_context.run.working_set
-    replay = _select(reopened, {**a, "compounds": None})
+    replay = _select(reopened, {**a, "compounds": None, "region": None})
     assert replay["status"] == "success" and replay["metrics"]["cached"], replay
     assert replay["data"] == original["data"] and replay["artifact_ids"] == original["artifact_ids"]
     assert reopened.run_context.refresh().working_set == before
@@ -68,6 +69,10 @@ def test_reconnect_returns_original_selection_without_resetting_working_set(mapp
         if e.payload.get("stage") == "result_accepted" and e.payload.get("operation_receipt")
     ]
     assert len(receipts) == 2
+    # A pre-rectangle release hashed these four public arguments for this exact request.
+    assert receipts[0].payload["operation_receipt"]["request_digest"] == _request_digest(
+        {"map_ref": map_ref, "nodes": ["N7"], "compounds": None, "name": "left"}, {}
+    )
     assert all("client-private-key" not in repr(e.payload) for e in reopened.run_context.events)
     conflict = _select(_context(run), {**a, "nodes": ["N3"]})
     assert conflict["error"]["code"] == "invalid_input"
