@@ -293,3 +293,69 @@ def test_fitted_projection_uses_the_reviewed_mapping_and_rejects_the_other_inter
     assert service.inspect_view(run, mapped["map_ref"])["observations"][0]["endpoint"] == "test"
     with pytest.raises(ValueError, match="parents disagree"):
         service.open_map(run, original["dataset_ref"], projection_ref)
+
+
+def test_compare_checks_fitted_lineage_once_and_prioritizes_both_sides_on_a_large_grid(
+    case, monkeypatch
+):
+    run, doc = case
+    side = 20
+    doc["nodes"] = [
+        {"node_id": i + 1, "x": i // side + 1, "y": i % side + 1, "density": 2 / side**2}
+        for i in range(side**2)
+    ]
+    doc["assignments"][0]["node_id"] = 400
+    projection_ref = publish(run, doc)
+    mapped = service.open_map(run, doc["dataset_ref"], projection_ref)
+    left = service.save_selection(run, mapped["map_ref"], nodes=["N400"])
+    right = service.save_selection(run, mapped["map_ref"], nodes=["N3"])
+    read = projection.read_projection
+    calls = []
+
+    def counted(run, ref, dataset_ref, dataset):
+        calls.append(ref)
+        return read(run, ref, dataset_ref, dataset)
+
+    monkeypatch.setattr(projection, "read_projection", counted)
+    summary = service.compare_selections(run, left["selection_ref"], right["selection_ref"])[
+        "comparison_map"
+    ]
+    assert calls == [projection_ref]
+    assert (summary["projection_ref"], summary["model_ref"], summary["model_sha256"]) == (
+        projection_ref,
+        doc["model_ref"],
+        doc["model_sha256"],
+    )
+    assert summary["x"] == {"label": "GTM grid x", "ticks": [str(x + 1) for x in range(side)]}
+    assert summary["grid_shape"] == [20, 20] and summary["scale_max"] == 1
+    assert summary["cell_preview"] == {"total_cells": 400, "returned_cells": 256, "complete": False}
+    assert [
+        (c["node"], c["x"], c["y"], c["left_compounds"], c["right_compounds"], c["both_compounds"])
+        for c in summary["cells"][:2]
+    ] == [("N3", 0, 2, 0, 1, 0), ("N400", 19, 19, 1, 0, 0)]
+
+    store = ExplorerStore(run)
+    altered = json.loads(store.read(mapped["map_ref"]))
+    altered["points"][0]["node"] = "N1"
+    forged_map = store.put(
+        "explorer_map",
+        service._json(altered),
+        mime_type="application/json",
+        parents=tuple(store.describe(mapped["map_ref"])["parents"]),
+    )
+    selection = json.loads(store.read(left["selection_ref"]))
+    selection["map_ref"] = forged_map
+    forged = store.put(
+        "explorer_selection",
+        service._json(selection),
+        mime_type="application/json",
+        parents=(forged_map, selection["view_ref"]),
+    )
+    with pytest.raises(ValueError, match="geometry differs"):
+        service.compare_selections(run, forged, forged)
+    model = projection.trusted_model_record(run, doc["model_ref"])
+    with S3.scoped_session_prefix(f"sessions/{run.layout.session_id}"):
+        with S3.open(run.layout.artifact_rel_path(model.relative_path), "wb") as out:
+            out.write(b"changed model")
+    with pytest.raises(ArtifactIntegrityError):
+        service.compare_selections(run, left["selection_ref"], right["selection_ref"])

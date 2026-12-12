@@ -35,12 +35,15 @@ def _publish(store, kind, doc, *parents):
     )
 
 
-def _document(store, ref, kind):
-    if store.describe(ref)["kind"] != kind:
+def _document(store, ref, kind, *, parent_fields=()):
+    info = store.describe(ref)
+    if info["kind"] != kind:
         raise ValueError(f"Expected a {kind} artifact")
     doc = json.loads(store.read(ref))
     if doc.get("schema_version") != 1:
         raise ValueError(f"Unsupported {kind} schema")
+    if parent_fields and [doc[k] for k in parent_fields if k in doc] != info["parents"]:
+        raise ValueError(f"{kind} parents differ from its immutable inputs")
     return doc
 
 
@@ -313,24 +316,20 @@ def open_map(run: RunContext, dataset_ref: str, projection_ref: str | None = Non
     return _remember(run, "open_map", {**_scope(run), **header, "map_ref": ref})
 
 
-def _load_population(store, map_ref, *, nodes=None, compounds=None):
-    if nodes is not None and compounds is not None:
-        raise ValueError("Choose nodes or compound IDs for one selector")
-    map_doc = _document(store, map_ref, "explorer_map")
+def _load_map_inputs(store, map_ref, *, verify_sources=False):
+    map_doc = _document(
+        store,
+        map_ref,
+        "explorer_map",
+        parent_fields=("dataset_ref", "projection_ref", "figure_ref", "view_ref"),
+    )
     dataset_ref = map_doc["dataset_ref"]
     dataset, originals = _load_dataset(
-        store, dataset_ref, verify_sources=bool(map_doc.get("projection_ref"))
+        store, dataset_ref, verify_sources=verify_sources or bool(map_doc.get("projection_ref"))
     )
     if map_doc.get("projection_ref"):
         from .projection import map_geometry, read_projection
 
-        if store.describe(map_ref)["parents"] != [
-            dataset_ref,
-            map_doc["projection_ref"],
-            map_doc["figure_ref"],
-            map_doc["view_ref"],
-        ]:
-            raise ValueError("Fitted map parents differ from its immutable inputs")
         projection = read_projection(store.run, map_doc["projection_ref"], dataset_ref, dataset)
         grid, method, points, evidence = map_geometry(projection, map_doc["projection_ref"])
         expected = dict(
@@ -342,6 +341,24 @@ def _load_population(store, map_ref, *, nodes=None, compounds=None):
         )
         if any(map_doc.get(key) != value for key, value in expected.items()):
             raise ValueError("Fitted map geometry differs from the verified projection")
+    elif verify_sources:
+        if map_doc["method"]["name"] == "fitted-gtm/v1":
+            raise ValueError("A fitted map requires a registered projection")
+        expected_keys = {_key(r) for r in dataset["compounds"]} - {
+            _key(r) for r in dataset["exclusions"]
+        }
+        assignments = map_doc["points"]
+        if (
+            len(assignments) != len(expected_keys)
+            or {_key(p) for p in assignments} != expected_keys
+        ):
+            raise ValueError("Map assignments differ from the original mappable structure records")
+    return map_doc, dataset, originals
+
+
+def _population_rows(map_doc, dataset, *, nodes=None, compounds=None):
+    if nodes is not None and compounds is not None:
+        raise ValueError("Choose nodes or compound IDs for one selector")
     points = map_doc["points"]
     if nodes is not None:
         wanted = set(nodes)
@@ -356,7 +373,27 @@ def _load_population(store, map_ref, *, nodes=None, compounds=None):
     keys = {_key(p) for p in points}
     rows = [r for r in dataset["compounds"] if _key(r) in keys]
     assays = [r for r in dataset["observations"] if _key(r) in keys]
+    return rows, assays
+
+
+def _load_population(store, map_ref, *, nodes=None, compounds=None):
+    map_doc, dataset, originals = _load_map_inputs(store, map_ref)
+    rows, assays = _population_rows(map_doc, dataset, nodes=nodes, compounds=compounds)
     return map_doc, dataset, rows, assays, originals
+
+
+def _map_axes(map_doc):
+    method, grid = map_doc["method"], map_doc["grid"]
+    fitted = bool(map_doc.get("projection_ref"))
+
+    def axis(name, fallback, size):
+        edges = method.get(f"{name}_edges")
+        ticks = (
+            _intervals(edges) if edges is not None else [str(i + int(fitted)) for i in range(size)]
+        )
+        return {"label": method.get(name, fallback), "ticks": ticks}
+
+    return {"x": axis("x", "Grid column", len(grid[0])), "y": axis("y", "Grid row", len(grid))}
 
 
 def _map_summary(map_doc, rows):
@@ -379,13 +416,6 @@ def _map_summary(map_doc, rows):
         if _key(point) in keys:
             selected[point["node"]].add(point["compound_id"])
 
-    def axis(name, fallback, size):
-        edges = method.get(f"{name}_edges")
-        ticks = (
-            _intervals(edges) if edges is not None else [str(i + int(fitted)) for i in range(size)]
-        )
-        return {"label": method.get(name, fallback), "ticks": ticks}
-
     large = total_cells > _MAX_INLINE_MAP_CELLS
     cells = [
         {
@@ -404,8 +434,7 @@ def _map_summary(map_doc, rows):
         "method": method["name"],
         "origin": "lower-left",
         "count_unit": "distinct_source_compounds",
-        "x": axis("x", "Grid column", len(grid[0])),
-        "y": axis("y", "Grid row", len(grid)),
+        **_map_axes(map_doc),
         "cells": cells,
     }
     if fitted:
@@ -546,17 +575,35 @@ def save_selection(
     )
 
 
-def _saved(store, ref):
-    selection = _document(store, ref, "explorer_selection")
-    map_doc, dataset, rows, assays, originals = _load_population(
-        store, selection["map_ref"], **selection["selector"]
-    )
+def _read_selection(store, ref):
+    return _document(store, ref, "explorer_selection", parent_fields=("map_ref", "view_ref"))
+
+
+def _verified_selection_rows(selection, map_doc, dataset):
+    selector = selection["selector"]
+    if not isinstance(selector, dict) or set(selector) not in (set(), {"nodes"}, {"compounds"}):
+        raise ValueError("Invalid saved selection filter")
+    for values in selector.values():
+        if (
+            not isinstance(values, list)
+            or not all(isinstance(value, str) for value in values)
+            or len(values) != len(set(values))
+        ):
+            raise ValueError("A saved selection filter requires distinct identifiers")
+    rows, assays = _population_rows(map_doc, dataset, **selector)
     membership = _membership(dataset["snapshot_sha256"], rows, assays)
     if (
         membership != selection["membership"]
         or hashlib.sha256(_json(membership)).hexdigest() != selection["membership_sha256"]
     ):
         raise ValueError("Saved membership differs from the versioned source records")
+    return rows, assays
+
+
+def _saved(store, ref):
+    selection = _read_selection(store, ref)
+    map_doc, dataset, originals = _load_map_inputs(store, selection["map_ref"])
+    rows, assays = _verified_selection_rows(selection, map_doc, dataset)
     return (selection, map_doc, dataset, rows, assays), originals
 
 
@@ -577,38 +624,32 @@ def get_selection(
 
 
 def compare_selections(run: RunContext, left_ref: str, right_ref: str) -> dict:
+    """Compare two verified memberships on the same immutable source grid."""
+    from .comparison import compare_memberships, selection_label
+
     store = ExplorerStore(run)
-    left, right = (_document(store, r, "explorer_selection") for r in (left_ref, right_ref))
+    left = _read_selection(store, left_ref)
+    right = _read_selection(store, right_ref) if right_ref != left_ref else left
     if left["map_ref"] != right["map_ref"]:
         raise ValueError("Select a common reference map before comparing memberships")
-    map_doc = _document(store, left["map_ref"], "explorer_map")
-    dataset, _ = _load_dataset(
-        store, map_doc["dataset_ref"], verify_sources=bool(map_doc.get("projection_ref"))
+    map_doc, dataset, _ = _load_map_inputs(store, left["map_ref"], verify_sources=True)
+    _verified_selection_rows(left, map_doc, dataset)
+    if right_ref != left_ref:
+        _verified_selection_rows(right, map_doc, dataset)
+    result = compare_memberships(
+        map_doc, left["membership"], right["membership"], _MAX_INLINE_MAP_CELLS
     )
-    if any(
-        item["membership"]["source_snapshot"] != dataset["snapshot_sha256"]
-        for item in (left, right)
-    ):
-        raise ValueError("A saved membership differs from the common dataset snapshot")
-    result = {}
-
-    def members(doc, kind):
-        records = doc["membership"][kind]
-        return (
-            {tuple(record) for record in records} if kind == "structure_records" else set(records)
-        )
-
-    for key in ("structure_records", "observations"):
-        a, b = members(left, key), members(right, key)
-        result[key] = {
-            k: {"count": len(v), "preview": sorted(v)[:100]}
-            for k, v in (("both", a & b), ("left_only", a - b), ("right_only", b - a))
-        }
+    result["comparison_map"].update(_map_axes(map_doc))
     return {
         **_scope(run),
+        "dataset_ref": map_doc["dataset_ref"],
         "map_ref": left["map_ref"],
         "left_ref": left_ref,
         "right_ref": right_ref,
+        "left_label": selection_label(left["selector"]),
+        "right_label": selection_label(right["selector"]),
+        "left_membership_sha256": left["membership_sha256"],
+        "right_membership_sha256": right["membership_sha256"],
         **result,
     }
 
