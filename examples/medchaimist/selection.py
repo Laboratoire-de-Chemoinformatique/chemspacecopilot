@@ -1,14 +1,20 @@
 """Call ChemSpace Explorer from the installed MedChAImist MCP client."""
 
 import argparse
+import asyncio
+import base64
+import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 from uuid import uuid4
 
 SERVER_NAME = "chemspace-explorer"
+MAX_DRAWINGS = 4
+MAX_PNG_BASE64_CHARS = 64 * 1024  # 48 KiB of PNG bytes
 
 
 def server_config(
@@ -98,9 +104,77 @@ def _import_arguments(args):
     return result
 
 
-def read_selection(selection_ref, cursor, limit):
+async def _read_depictions(tool, arguments):
+    """Read the typed MCP result before MedChAImist's agent wrapper converts it to text."""
+    from langchain_mcp_adapters.client import MultiServerMCPClient
+    from medchaimist.tools.mcp import config
+    from medchaimist.tools.mcp.client import _resolve_auth
+
+    spec = config.servers().get(SERVER_NAME)
+    resolved = _resolve_auth({SERVER_NAME: spec}) if spec else {}
+    if SERVER_NAME not in resolved:
+        raise ValueError(
+            "Configure and authorize the ChemSpace Explorer connection in MedChAImist."
+        )
+    client = MultiServerMCPClient({SERVER_NAME: config.connection(resolved[SERVER_NAME])})
+    async with client.session(SERVER_NAME) as session:
+        response = await session.call_tool(tool, {**arguments, "include_depictions": True})
+    envelope = response.structuredContent or {}
+    if response.isError or envelope.get("status") != "success":
+        raise ValueError(
+            "The configured ChemSpace server could not read this selection with drawings."
+        )
+    data = envelope["data"]
+    page = data.get("depictions") or {}
+    rows = data["compounds"]
+    records = page.get("records")
+    if (
+        page.get("page_structure_count") != len(rows)
+        or not isinstance(records, list)
+        or len(records) != min(MAX_DRAWINGS, len(rows))
+    ):
+        raise ValueError("The depiction manifest differs from the returned structure page.")
+    images = iter(block for block in response.content if block.type == "image")
+    for row, record in zip(rows[:MAX_DRAWINGS], records, strict=True):
+        if (
+            any(record.get(key) != row[key] for key in ("compound_id", "batch_id"))
+            or record.get("source_smiles_sha256")
+            != hashlib.sha256(row["smiles"].encode()).hexdigest()
+            or "data" in record
+        ):
+            raise ValueError("A drawing does not match its original compound, batch and SMILES.")
+        if "unavailable" in record:
+            continue
+        block = next(images, None)
+        if (
+            block is None
+            or block.mimeType != "image/png"
+            or record.get("mime_type") != "image/png"
+            or len(block.data) > MAX_PNG_BASE64_CHARS
+        ):
+            raise ValueError("Expected a bounded PNG attachment for each available drawing.")
+        png = base64.b64decode(block.data, validate=True)
+        if (
+            png[:8] != b"\x89PNG\r\n\x1a\n"
+            or png[12:16] != b"IHDR"
+            or len(png) < 24
+            or struct.unpack(">II", png[16:24]) != (record.get("width"), record.get("height"))
+            or hashlib.sha256(png).hexdigest() != record.get("sha256")
+        ):
+            raise ValueError("PNG attachment bytes differ from their source depiction manifest.")
+        record["data"] = block.data
+    if next(images, None) is not None:
+        raise ValueError("Unexpected extra image in the ChemSpace selection response.")
+    return data
+
+
+def read_selection(selection_ref, cursor, limit, *, include_depictions=False):
     tool, key = _selection_tool(selection_ref)
-    result = _call_explorer(tool, {key: selection_ref, "cursor": cursor, "limit": limit})
+    arguments = {key: selection_ref, "cursor": cursor, "limit": limit}
+    if include_depictions:
+        result = asyncio.run(_read_depictions(tool, arguments))
+    else:
+        result = _call_explorer(tool, arguments)
     if result.get(key) != selection_ref:
         raise ValueError("ChemSpace returned a different selection reference")
     return result
@@ -238,7 +312,7 @@ def _count(value, singular):
     return f"{value} {singular}" + ("" if value == 1 else "s")
 
 
-def _workbench_session(title, detail, tool, args, preview, artifacts):
+def _workbench_session(title, detail, tool, args, preview, artifacts, *, drawings=()):
     from medchaimist.core import events
     from medchaimist.session import store
 
@@ -248,10 +322,29 @@ def _workbench_session(title, detail, tool, args, preview, artifacts):
         events.tool_result(call_id, tool, summary=detail, preview=preview, artifacts=artifacts),
         *(events.artifact(a["kind"], a["data"]) for a in artifacts),
     ]
+    thread_id = f"chemspace-import-{uuid4().hex}"
+    answer = detail
+    if drawings:
+        from medchaimist.session.workspace import save_upload
+
+        for number, record, png in drawings:
+            filename = record["workspace_file"]
+            save_upload(thread_id, filename, png, by="ChemSpace Explorer")
+            # The stock workbench renders Markdown images and downloads session files
+            # through this authenticated same-origin route, including after a restart.
+            # Source IDs are literal text, including any Markdown punctuation.
+            labels = [
+                "".join(c if c.isalnum() or c == " " else f"&#{ord(c)};" for c in record[key])
+                for key in ("compound_id", "batch_id")
+            ]
+            answer += (
+                f"\n\n**Drawing {number}** · Compound {labels[0]} · Batch {labels[1]}"
+                f"\n\n![ChemSpace source drawing {number}](/api/workspace/{thread_id}/download?path={filename})"
+            )
     return store.append_turn(
-        f"chemspace-import-{uuid4().hex}",
+        thread_id,
         title,
-        detail,
+        answer,
         events=[event.to_dict() for event in trace],
     )
 
@@ -403,12 +496,12 @@ def show_comparison(data):
     }
 
 
-def show_selection(selection_ref):
+def show_selection(selection_ref, *, include_depictions=False):
     """Fetch once through the host and save a fresh local import session for its workbench."""
     from medchaimist.tools.spec import MAX_TABLE_ROWS, table
 
     limit = min(MAX_TABLE_ROWS, 500)
-    data = read_selection(selection_ref, 0, limit)
+    data = read_selection(selection_ref, 0, limit, include_depictions=include_depictions)
     tool, key = _selection_tool(selection_ref)
     # The persistent workbench transcript needs the source identity only.
     args = {
@@ -419,6 +512,22 @@ def show_selection(selection_ref):
     counts = data["counts"]
     plot = _region_plot(data.get("map_summary"))
     artifacts = [plot] if plot else []
+    drawings = []
+    depiction_receipt = {}
+    if include_depictions:
+        args["include_depictions"] = True
+        records = data["depictions"]["records"]
+        for number, record in enumerate(records, 1):
+            if "data" in record:
+                filename = f"drawing-{number}-{record['sha256']}.png"
+                record["workspace_file"] = filename
+                drawings.append((number, record, base64.b64decode(record.pop("data"))))
+        depiction_receipt["depictions"] = data["depictions"]
+        if records:
+            columns = list(dict.fromkeys(key for record in records for key in record))
+            renderer = data["depictions"]["renderer"]
+            caption = f"ChemSpace source drawings in page order · {renderer['name']} {renderer['version']}"
+            artifacts.append(table(records, columns=columns, caption=caption))
     occupancy = data.get("selection_nodes")
     if occupancy and occupancy["nodes"]:
         label = "Selected compounds per map node"
@@ -467,11 +576,14 @@ def show_selection(selection_ref):
         selected_nodes = [p["node"] for p in plot["data"]["points"] if p["selected_compounds"]]
         if selected_nodes:
             summary += " · " + ", ".join(selected_nodes[:9])
-    session = _workbench_session(summary, detail, tool, args, data["membership_sha256"], artifacts)
+    session = _workbench_session(
+        summary, detail, tool, args, data["membership_sha256"], artifacts, drawings=drawings
+    )
     return {
         "thread_id": session.thread_id,
         "title": session.title,
         **receipt,
+        **depiction_receipt,
         "counts": counts,
         "next_cursor": data["next_cursor"],
         "artifacts": [item["kind"] for item in artifacts],
@@ -558,6 +670,12 @@ def main():
         "show", help="Import a saved selection into a new MedChAImist workbench session"
     )
     show.add_argument("selection_ref")
+    for command in (reader, show):
+        command.add_argument(
+            "--include-depictions",
+            action="store_true",
+            help="Request verified source PNGs for up to four structure records on this page.",
+        )
     args = parser.parse_args()
     try:
         if args.action == "config":
@@ -581,7 +699,7 @@ def main():
                 {"map_ref": args.map_ref, "name": args.name, **selector},
             )
         elif args.action == "show":
-            result = show_selection(args.selection_ref)
+            result = show_selection(args.selection_ref, include_depictions=args.include_depictions)
         elif args.action == "compare":
             result = compare_selections(args.left_ref, args.right_ref)
             if args.show:
@@ -594,7 +712,12 @@ def main():
         elif args.action == "export-handoff":
             result = export_handoff(args.handoff_ref, args.output_dir)
         else:
-            result = read_selection(args.selection_ref, args.cursor, args.limit)
+            result = read_selection(
+                args.selection_ref,
+                args.cursor,
+                args.limit,
+                include_depictions=args.include_depictions,
+            )
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))

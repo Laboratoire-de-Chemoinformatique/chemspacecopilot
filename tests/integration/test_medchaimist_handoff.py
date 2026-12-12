@@ -1,5 +1,6 @@
 """Exercise the example connection shape and optionally the native MedChAImist loader."""
 
+import base64
 import csv
 import hashlib
 import io
@@ -175,6 +176,84 @@ def test_comparison_rejects_local_handoff_without_opening_it(tmp_path):
     )
     assert refused.returncode and "two saved selection references" in refused.stderr
     assert link not in refused.stderr
+
+
+@pytest.mark.skipif(
+    not os.getenv("MEDCHAIMIST_PYTHON"),
+    reason="Set MEDCHAIMIST_PYTHON to the installed host interpreter",
+)
+def test_medchaimist_verifies_pngs_and_stores_them_in_its_workbench(tmp_path, monkeypatch):
+    from cs_copilot.examples.explorer import reference_inputs
+    from cs_copilot.explorer.service import import_dataset, open_map, save_selection
+    from cs_copilot.workflows import RunContext
+
+    workspace = tmp_path / "source workspace"
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    run = RunContext.create("mcp-session", session_id="lab")
+    dataset = import_dataset(run, *reference_inputs())
+    mapped = open_map(run, dataset["dataset_ref"])
+    saved = save_selection(run, mapped["map_ref"], nodes=["N7"])
+    ref = saved["selection_ref"]
+    marks = list(run.refresh().artifacts)
+    interpreter, host_env = native_host(tmp_path, workspace, saved, os.environ)
+
+    def host(*args):
+        return run_host_command(tmp_path, interpreter, host_env, list(args))
+
+    # The host's normal agent adapter retains the JSON descriptors, dropping the image blocks.
+    stock = host(
+        "-c",
+        "import json,runpy,sys; call=runpy.run_path(sys.argv[1])['_call_explorer']; "
+        "result=call('explorer_get_selection',{'selection_ref':sys.argv[2],'include_depictions':True}); "
+        "print(json.dumps(result['depictions']))",
+        str(EXAMPLE),
+        ref,
+    )
+    assert [(r["compound_id"], r["batch_id"]) for r in stock["records"]] == [
+        ("A", "A1"),
+        ("B", "B1"),
+    ]
+    assert all("data" not in record for record in stock["records"])
+
+    page = host(str(EXAMPLE), "read", ref, "--include-depictions", "--cursor", "1", "--limit", "1")
+    assert page["membership_sha256"] == saved["membership_sha256"]
+    [record] = page["depictions"]["records"]
+    assert (record["compound_id"], record["batch_id"]) == ("B", "B1")
+    assert record["source_smiles_sha256"] == hashlib.sha256(b"C[C@@H](O)C(=O)O").hexdigest()
+    assert (
+        hashlib.sha256(base64.b64decode(record["data"], validate=True)).hexdigest()
+        == stock["records"][1]["sha256"]
+    )
+    assert [(r["observation_id"], r["relation"]) for r in page["observations"]] == [("r02", "<")]
+
+    shown = host(str(EXAMPLE), "show", ref, "--include-depictions")
+    records = shown["depictions"]["records"]
+    assert [{k: v for k, v in r.items() if k != "workspace_file"} for r in records] == stock[
+        "records"
+    ]
+    assert records[0]["sha256"] != records[1]["sha256"]
+    reopened = host(
+        "-c",
+        """
+import hashlib, json, sys
+from medchaimist.session import store, workspace
+thread = sys.argv[1]
+answer = store.load(thread).turns[0].answer
+files = {e.name: hashlib.sha256(workspace.resolve(thread, e.path).read_bytes()).hexdigest()
+         for e in workspace.tree(thread) if not e.is_dir}
+print(json.dumps({'answer': answer, 'files': files}))
+""",
+        shown["thread_id"],
+    )
+    assert reopened["files"] == {r["workspace_file"]: r["sha256"] for r in records}
+    for r in records:
+        assert (
+            f"/api/workspace/{shown['thread_id']}/download?path={r['workspace_file']}"
+            in reopened["answer"]
+        )
+    assert "base64" not in reopened["answer"]
+    assert list(run.refresh().artifacts) == marks
 
 
 @pytest.mark.skipif(
@@ -458,12 +537,18 @@ def test_native_medchaimist_saves_and_reopens_selection(tmp_path, monkeypatch):
         unbound.pop(name, None)
     handoff = shared["handoff_ref"]
     opened = run_host_command(
-        tmp_path, interpreter, unbound, [str(EXAMPLE), "read", handoff, "--cursor", "1"]
+        tmp_path,
+        interpreter,
+        unbound,
+        [str(EXAMPLE), "read", handoff, "--cursor", "1", "--include-depictions"],
     )
     assert opened["selection_ref"] == authored["selection_ref"]
     assert opened["membership_sha256"] == authored["membership_sha256"]
     assert [(r["observation_id"], r["relation"]) for r in opened["observations"]] == [("r02", "<")]
     assert "map_summary" not in opened
+    [drawing] = opened["depictions"]["records"]
+    assert (drawing["compound_id"], drawing["batch_id"]) == ("B", "B1")
+    assert hashlib.sha256(base64.b64decode(drawing["data"])).hexdigest() == drawing["sha256"]
     shown = run_host_command(tmp_path, interpreter, unbound, [str(EXAMPLE), "show", handoff])
     assert shown["selection_ref"] == authored["selection_ref"]
     assert shown["source_run_id"] == authored["run_id"]

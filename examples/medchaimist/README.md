@@ -147,6 +147,15 @@ Open MedChAImist, choose the new **ChemSpace selection import** session in the s
 
 The scatter plot has one point per original map cell. Hover over N7 in the example to see **2 of 2** distinct source compounds selected. N3 shows **0 of 1**. Point positions are grid indices. The original map method and bin labels accompany the plotted cells. The source tables retain the original batch IDs, isomeric structures and measurement qualifiers. The provenance table identifies the dataset, map, selection and membership checksum.
 
+To request the original structure drawings from ChemSpace, use the following options in the MedChAImist environment. The read command prints the current page with verified PNGs as base64 in `depictions.records[].data`. The show command displays each original PNG with its compound and batch ID in the new session’s answer. Its file is also available under **Files**. The **ChemSpace source drawings in page order** table identifies each file by compound, batch, original SMILES checksum and PNG checksum.
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py read SELECTION_REF --limit 4 --include-depictions
+/path/to/medchaimist/python examples/medchaimist/selection.py show SELECTION_REF --include-depictions
+```
+
+ChemSpace attempts the first four structure records on each requested page. Use `--cursor` and `--limit 4` to read later records. A structure that cannot be drawn carries its reason. Each call stays within the saved selection or local handoff. The stock agent tool wrapper keeps the MCP text and discards image blocks. For this opt-in read, the example uses the MCP client installed with MedChAImist and its configured ChemSpace connection to receive the image bytes directly. It verifies each image against the compound, batch, exact source SMILES, PNG dimensions and SHA-256 before returning or saving it. [MedChAImist tool adapter](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/adapter.py)
+
 For large selections the plot counts cover the entire selection. Each native table previews up to 50 records and shows how many records it represents. Use the returned cursor with the `read` command for additional rows, or export the full CSV and SDF. If a saved map cannot supply grid coordinates, the workbench keeps the source tables and marks the plot unavailable.
 
 The import uses the native MCP loader, session store and plot/table format of the installed MedChAImist. The ordinary MCP tool response in a chat remains available as text. [Host MCP response adapter](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/mcp/adapter.py#L62-L90) · [Host scatter renderer](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/frontend/src/components/artifacts/Plot.tsx#L89-L131)

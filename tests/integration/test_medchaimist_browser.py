@@ -1,5 +1,6 @@
 """Opt-in check of the installed MedChAImist workbench and its native scatter and tables."""
 
+import hashlib
 import json
 import os
 import re
@@ -184,7 +185,10 @@ def test_saved_selection_in_native_workbench(tmp_path):
         config(workspace, saved["session_id"], saved["run_id"], server)
     )
     imported = run_host_command(
-        tmp_path, interpreter, env, [str(EXAMPLE), "show", saved["selection_ref"]]
+        tmp_path,
+        interpreter,
+        env,
+        [str(EXAMPLE), "show", saved["selection_ref"], "--include-depictions"],
     )
     assert imported["membership_sha256"] == saved["membership_sha256"]
 
@@ -208,6 +212,23 @@ def inspect_import(playwright, url, token, saved, imported):
         page.get_by_role("button", name="Open", exact=True).click()
         session = page.get_by_role("button", name=re.compile("^" + re.escape(imported["title"])))
         session.click()
+        for number, record in enumerate(imported["depictions"]["records"], 1):
+            label = (
+                f"Drawing {number} · Compound {record['compound_id']} · Batch {record['batch_id']}"
+            )
+            expect(page.get_by_text(label, exact=True)).to_be_visible()
+            drawing = page.get_by_role("img", name=f"ChemSpace source drawing {number}", exact=True)
+            expect(drawing).to_be_visible()
+            drawing.evaluate("(img) => img.decode()")
+            assert drawing.evaluate("(img) => [img.naturalWidth, img.naturalHeight]") == [320, 220]
+            fetched = page.request.get(drawing.evaluate("(img) => img.currentSrc"))
+            assert fetched.ok and fetched.headers["content-type"].startswith("image/png")
+            assert hashlib.sha256(fetched.body()).hexdigest() == record["sha256"]
+        if output := os.getenv("CHEMSPACE_MEDCHAIMIST_DEPICTIONS_SCREENSHOT"):
+            page.get_by_role(
+                "img", name="ChemSpace source drawing 1", exact=True
+            ).scroll_into_view_if_needed()
+            page.screenshot(path=output, animations="disabled")
         gallery = page.locator("aside").filter(
             has=page.get_by_role("button", name=re.compile(r"^Artifacts"))
         )
