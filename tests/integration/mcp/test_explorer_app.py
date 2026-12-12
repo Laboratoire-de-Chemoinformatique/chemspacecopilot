@@ -6,6 +6,7 @@ import os
 import shutil
 import sys
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from importlib.resources import files
 from pathlib import Path
 
@@ -20,7 +21,8 @@ pytestmark = pytest.mark.live
 MIME = "text/html;profile=mcp-app"
 URI = "ui://chemspace/explorer/v1"
 TOOL = "explorer_get_selection"
-UI_TOOLS = {TOOL, "explorer_inspect_view"}
+COMPARE = "explorer_compare_selections"
+UI_TOOLS = {TOOL, "explorer_inspect_view", COMPARE}
 APP_CAPABILITY = {"io.modelcontextprotocol/ui": {"mimeTypes": [MIME]}}
 
 
@@ -106,7 +108,7 @@ def test_app_negotiation_keeps_native_tool_and_result(saved, extension, resource
     async def check():
         async with connection(saved, extension, *resource_flag) as session:
             definitions = {tool.name: tool for tool in (await session.list_tools()).tools}
-            assert set(definitions) == UI_TOOLS | {"explorer_compare_selections"}
+            assert set(definitions) == UI_TOOLS
             tagged = {
                 name: tool.meta["ui"]["resourceUri"]
                 for name, tool in definitions.items()
@@ -239,6 +241,173 @@ async def render_app(saved, browser_api, browser_expect):
 def test_local_host_renders_and_pages_the_negotiated_resource(saved):
     playwright = pytest.importorskip("playwright.async_api")
     asyncio.run(render_app(saved, playwright.async_playwright, playwright.expect))
+
+
+async def render_comparison(saved, mixed, bc, empty, browser_api, expect):
+    async with connection(saved, APP_CAPABILITY) as session:
+        tool = next(t for t in (await session.list_tools()).tools if t.name == COMPARE)
+        [asset] = (await session.read_resource(tool.meta["ui"]["resourceUri"])).contents
+        args = {"left_ref": mixed["selection_ref"], "right_ref": saved["selection_ref"]}
+        zero_args = dict.fromkeys(args, empty["selection_ref"])
+
+        async def compare(arguments):
+            result = await session.call_tool(COMPARE, arguments)
+            assert not result.isError
+            return result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+        async def unexpected_call(params):
+            pytest.fail(f"Comparison requested another operation: {params}")
+
+        first, zero = await compare(args), await compare(zero_args)
+        async with browser_host(browser_api, tool, asset, unexpected_call) as (
+            page,
+            mount,
+            external,
+        ):
+            frame = page.frame_locator("iframe")
+            await mount(first, args)
+            left = frame.get_by_role("figure", name="Left selection map")
+            right = frame.get_by_role("figure", name="Right selection map")
+            await expect(frame.locator("#comparison")).to_be_visible()
+            await expect(frame.locator("#records")).to_be_hidden()
+            await expect(left.locator("figcaption")).to_have_text("Left selection · Compounds A, C")
+            await expect(right.locator("figcaption")).to_have_text("Right selection · Node N7")
+            await expect(frame.locator(".scale b")).to_have_text(["0", "2"])
+            # N6..N8 are the top row of this grid. The same count has the same shade on both sides.
+            await expect(left.locator("button").first).to_have_attribute("data-node", "N6")
+
+            async def shade(layer, node):
+                return await layer.locator(f'[data-node="{node}"]').evaluate(
+                    "n => getComputedStyle(n).backgroundColor"
+                )
+
+            assert await shade(left, "N0") == await shade(right, "N3")
+            assert await shade(left, "N3") == await shade(left, "N7")
+            assert await shade(left, "N7") != await shade(right, "N7")
+            await expect(frame.locator("#node-reading")).to_have_text(
+                "Left 1 · Right 2 · In both 1"
+            )
+            await left.get_by_role("button", name="Left selection, N3, 1 distinct compound").focus()
+            await page.keyboard.press("Enter")
+            await expect(frame.locator("#comparison-node")).to_have_value("N3")
+            await expect(right.locator('[data-node="N3"]')).to_have_attribute(
+                "aria-pressed", "true"
+            )
+            await expect(frame.locator("#node-reading")).to_have_text(
+                "Left 1 · Right 0 · In both 0"
+            )
+            await frame.locator("#comparison-node").select_option("N7")
+            table = frame.get_by_role("table", name="Selection membership")
+            await expect(table.get_by_role("row").nth(1).locator("td")).to_have_text(
+                ["Distinct source compounds", "1", "1", "1"]
+            )
+            await expect(table.get_by_role("row").nth(3).locator("td")).to_have_text(
+                ["Assay observations", "1", "2", "1"]
+            )
+            await frame.get_by_text("Exact counts by node", exact=True).click()
+            exact = frame.get_by_role("table", name="Distinct compounds per node")
+            await expect(exact.get_by_role("row").filter(has_text="N7").locator("td")).to_have_text(
+                ["N7", "1", "2", "1", "2", "1", "2"]
+            )
+            await frame.get_by_text("Comparison sources", exact=True).click()
+            await expect(frame.locator("#comparison-refs")).to_contain_text(
+                mixed["membership_sha256"]
+            )
+            await expect(frame.locator("#comparison-refs")).to_contain_text(saved["selection_ref"])
+            await frame.get_by_text("Comparison sources", exact=True).click()
+            # Check a narrow host and the plain JSON mirror of the same real empty selection.
+            await page.set_viewport_size({"width": 370, "height": 760})
+            await mount({"content": zero["content"]}, zero_args)
+            await expect(frame.locator(".scale b")).to_have_text(["0"])
+            await expect(frame.locator("#node-reading")).to_have_text(
+                "Left 0 · Right 0 · In both 0"
+            )
+            assert await frame.locator("body").evaluate("n => n.scrollWidth <= window.innerWidth")
+            assert (await left.bounding_box())["y"] < (await right.bounding_box())["y"]
+
+            # A capped sparse grid can have an unreturned scale maximum and unlisted positions.
+            sparse = deepcopy(first)
+            grid = sparse["structuredContent"]["data"]["comparison_map"]
+            c = next(c for c in grid["cells"] if c["node"] == "N7")
+            grid.update(
+                cells=[{**c, "x": 2, "y": 18}],
+                grid_shape=[20, 10],
+                scale_max=12,
+                x={"label": "Grid column", "ticks": [str(i + 1) for i in range(10)]},
+                y={"label": "Grid row", "ticks": [str(i + 1) for i in range(20)]},
+                cell_preview={"returned_cells": 1, "total_cells": 200, "complete": False},
+            )
+            await mount(sparse, args)
+            await expect(frame.locator("#comparison-map")).to_contain_text(
+                "1 of 200 nodes returned"
+            )
+            await expect(frame.locator(".scale b")).to_have_text(["0", "12"])
+            await expect(left.locator("i")).to_have_count(1)
+            await expect(right.locator("i")).to_have_count(1)
+            assert await left.locator("i").evaluate("n => [n.style.left,n.style.bottom]") == [
+                "25%",
+                "92.5%",
+            ]
+            await frame.get_by_text("Exact counts by node", exact=True).click()
+            await expect(exact.get_by_role("row")).to_have_count(2)
+            await expect(exact.get_by_role("row").last.locator("td")).to_have_text(
+                ["N7", "3", "19", "1", "2", "1", "2"]
+            )
+            del sparse["structuredContent"]["data"]["comparison_map"]
+            await mount(sparse, args)
+            await expect(frame.locator("#comparison-map")).to_contain_text("unavailable")
+            await expect(table).to_be_visible()
+            await mount(first, zero_args)
+            await expect(frame.locator("#status")).to_contain_text("different saved selections")
+            await expect(frame.locator("#comparison")).to_be_hidden()
+
+            # The installed-client example compares saved node N7 with compounds B and C.
+            await page.set_viewport_size({"width": 1000, "height": 1200})
+            example_args = {"left_ref": saved["selection_ref"], "right_ref": bc["selection_ref"]}
+            example = await compare(example_args)
+            await mount(example, example_args)
+            await expect(left.locator("figcaption")).to_have_text("Left selection · Node N7")
+            await expect(right.locator("figcaption")).to_have_text(
+                "Right selection · Compounds B, C"
+            )
+            await expect(frame.locator("#node-reading")).to_have_text(
+                "Left 2 · Right 1 · In both 1"
+            )
+            await frame.get_by_text("Exact counts by node", exact=True).click()
+            await expect(exact.get_by_role("row").filter(has_text="N3").locator("td")).to_have_text(
+                ["N3", "0", "1", "0", "1", "0", "1"]
+            )
+            await expect(table.get_by_role("row").last.locator("td")).to_have_text(
+                ["Assay observations", "2", "1", "1"]
+            )
+            assert example["structuredContent"]["data"]["observations"]["both"]["preview"] == [
+                "r03"
+            ]
+            if output := os.getenv("CHEMSPACE_MCP_COMPARISON_SCREENSHOT"):
+                await frame.locator("main").screenshot(path=output, animations="disabled")
+            assert not external
+            events = await page.evaluate("window.events")
+            assert all(
+                e["message"].get("method") not in ("tools/call", "resources/read")
+                for e in events
+                if e["from"] == "view"
+            )
+
+
+def test_negotiated_comparison_aligns_two_selections_on_a_common_scale(saved):
+    from cs_copilot.explorer.service import save_selection
+    from cs_copilot.storage import S3
+    from cs_copilot.workflows import RunContext
+
+    playwright = pytest.importorskip("playwright.async_api")
+    with S3.scoped_session_prefix("sessions/" + saved["session_id"]):
+        run = RunContext.load(saved["run_id"], session_id=saved["session_id"])
+        mixed = save_selection(run, saved["map_ref"], compounds=["A", "C"])
+        bc = save_selection(run, saved["map_ref"], compounds=["B", "C"])
+        empty = save_selection(run, saved["map_ref"], nodes=[])
+    asyncio.run(
+        render_comparison(saved, mixed, bc, empty, playwright.async_playwright, playwright.expect)
+    )
 
 
 async def render_shared_selection(saved, browser_api, expect):

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4BvYWMOioX7o+0t+B/9Yj36iqSjNSwreYMrRG6kTtKI='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-keOY3pdvnUPEwLRDwCtIcUzZgSk3lHptU2nAfEBQQi4='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ChemSpace Explorer</title>
 <style>
 :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
@@ -41,7 +41,27 @@ table { border-collapse: collapse; font-size: .9rem; }
 #page { margin-top: 1rem; display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
 details { margin-top: .8rem; }
 summary { cursor: pointer; }
-#references dd { font: .82rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+#references dd, #comparison-refs dd { font: .82rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+#comparison .layers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+#comparison figure { min-width: 0; padding: .7rem; border: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); border-radius: .45rem; }
+#comparison figcaption { font-weight: 650; overflow-wrap: anywhere; }
+.compare-grid { display: grid; gap: .2rem; margin-block: .5rem; align-items: stretch; }
+.compare-grid .tick { font-size: .72rem; align-self: center; text-align: center; overflow-wrap: anywhere; }
+.compare-grid .tile { min-width: 0; padding: .24rem .12rem; font: inherit; border: 1px solid color-mix(in srgb, CanvasText 16%, Canvas); border-radius: .22rem; }
+.compare-grid .tile span, .compare-grid .tile b { display: block; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.compare-grid .tile span { font-size: .74rem; overflow-wrap: anywhere; }
+.compare-grid .missing { align-self: center; text-align: center; color: GrayText; }
+.compare-fill { background: color-mix(in srgb, #469d78 var(--fill), Canvas); }
+.compare-grid .tile[aria-pressed=true], .compare-plot .marked { outline: 2px solid CanvasText; outline-offset: -2px; }
+.compare-grid .tile:focus-visible { outline: 3px solid Highlight; outline-offset: 1px; }
+.compare-plot { position: relative; height: 10rem; margin-block: .35rem; border-left: 1px solid GrayText; border-bottom: 1px solid GrayText; }
+.compare-plot i { position: absolute; transform: translate(-50%, 50%); border: 1px solid color-mix(in srgb, CanvasText 48%, Canvas); border-radius: 50%; box-sizing: border-box; }
+.scale { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin: .55rem 0; font-size: .85rem; }
+.scale i { width: 4rem; height: .52rem; border: 1px solid color-mix(in srgb, CanvasText 30%, Canvas); border-radius: .2rem;
+  background: linear-gradient(to right, Canvas, color-mix(in srgb, #469d78 58%, Canvas)); }
+#node-inspector { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-block: .65rem; font-size: .85rem; }
+#node-inspector select { font: inherit; color: CanvasText; background: Canvas; padding: .2rem; }
+@media (max-width: 38rem) { #comparison .layers { grid-template-columns: 1fr; } }
 button { cursor: pointer; border: 1px solid color-mix(in srgb, CanvasText 38%, Canvas); background: Canvas; color: CanvasText; border-radius: .3rem; padding: .38rem .8rem; font: inherit; }
 button:disabled { opacity: .48; cursor: default; }
 [hidden] { display: none !important; }
@@ -60,6 +80,17 @@ button:disabled { opacity: .48; cursor: default; }
   <h2>Structure sample</h2><div id="preview-structures"></div>
   <h2>Assay sample</h2><div id="preview-assays"></div>
   <details id="preview-proof" hidden><summary>Preview checksum (SHA-256)</summary><code id="preview-checksum"></code></details>
+</section>
+<section id="comparison" aria-label="Saved selection comparison" hidden>
+  <h2>Map occupancy</h2>
+  <div id="comparison-map"></div>
+  <div id="node-inspector" hidden>
+    <label for="comparison-node">Inspect a node</label><select id="comparison-node"></select>
+    <span id="node-reading" role="status"></span>
+  </div>
+  <h2>Selection membership</h2><div id="comparison-membership"></div>
+  <details id="comparison-nodes"><summary>Exact counts by node</summary><div></div></details>
+  <details><summary>Comparison sources</summary><dl id="comparison-refs"></dl></details>
 </section>
 <section id="records" aria-label="Explorer result" hidden>
   <dl id="counts"></dl>
@@ -199,6 +230,138 @@ function recordTable(title, fields, rows) {
   }
   scroller.append(table); return scroller;
 }
+function comparisonCells(map) {
+  if (map?.origin !== "lower-left" || map.count_unit !== "distinct_source_compounds" ||
+      !count(map.scale_max) || !Array.isArray(map.grid_shape) || map.grid_shape.length !== 2) return null;
+  const [height, width] = map.grid_shape, preview = map.cell_preview;
+  if (!count(height) || !height || !count(width) || !width || !count(height * width) ||
+      !Array.isArray(map.x?.ticks) || map.x.ticks.length !== width ||
+      !Array.isArray(map.y?.ticks) || map.y.ticks.length !== height ||
+      !Array.isArray(map.cells) || map.cells.length > 256 || preview?.total_cells !== height * width ||
+      preview.returned_cells !== map.cells.length || preview.complete !== (map.cells.length === height * width)) return null;
+  const nodes = new Set(), positions = new Set();
+  for (const c of map.cells) {
+    if (!object(c) || typeof c.node !== "string" || !c.node || !count(c.x) || c.x >= width || !count(c.y) || c.y >= height ||
+        ![c.left_compounds, c.right_compounds, c.both_compounds, c.total_compounds].every(count) ||
+        Math.min(c.left_compounds, c.right_compounds) < c.both_compounds ||
+        Math.max(c.left_compounds, c.right_compounds) > Math.min(c.total_compounds, map.scale_max) ||
+        nodes.has(c.node) || positions.has(c.y * width + c.x)) return null;
+    nodes.add(c.node); positions.add(c.y * width + c.x);
+  }
+  return [...map.cells].sort((a, b) => b.y - a.y || a.x - b.x);
+}
+function comparisonLayer(side, label, field, map, cells, inspect) {
+  const figure = element("figure"), [height, width] = map.grid_shape;
+  figure.setAttribute("aria-label", side + " selection map");
+  figure.append(element("figcaption", side + " selection" + (typeof label === "string" && label ? " · " + label : "")));
+  const fill = c => (map.scale_max ? 58 * c[field] / map.scale_max : 0) + "%";
+  if (width <= 6 && height <= 6) {
+    figure.append(element("p", "Y · " + map.y.label, "axis"));
+    const grid = element("div", undefined, "compare-grid"), byPosition = new Map(cells.map(c => [c.y * width + c.x, c]));
+    grid.style.gridTemplateColumns = "minmax(1.3rem, .8fr) repeat(" + width + ", minmax(0, 1fr))";
+    for (let y = height - 1; y >= 0; y--) {
+      grid.append(element("span", map.y.ticks[y], "tick"));
+      for (let x = 0; x < width; x++) {
+        const c = byPosition.get(y * width + x);
+        if (!c) {
+          const gap = element("span", "—", "missing"); gap.title = "Cell outside the returned preview"; grid.append(gap); continue;
+        }
+        const button = element("button", undefined, "tile compare-fill"); button.type = "button";
+        button.append(element("span", c.node), element("b", c[field]));
+        button.dataset.node = c.node; button.style.setProperty("--fill", fill(c));
+        button.setAttribute("aria-label", side + " selection, " + c.node + ", " + c[field] + (c[field] === 1 ? " distinct compound" : " distinct compounds"));
+        button.setAttribute("aria-pressed", "false"); button.addEventListener("click", () => inspect(c.node));
+        grid.append(button);
+      }
+    }
+    grid.append(element("span"));
+    for (const tick of map.x.ticks) grid.append(element("span", tick, "tick"));
+    figure.append(grid, element("p", "X · " + map.x.label, "axis"));
+  } else {
+    // Place only the returned nodes inside the common extent. Large grids never allocate a dense DOM.
+    const plot = element("div", undefined, "compare-plot"); plot.setAttribute("aria-hidden", "true");
+    for (const c of cells) {
+      const mark = element("i", undefined, "compare-fill"); mark.dataset.node = c.node;
+      mark.style.left = (c.x + .5) / width * 100 + "%"; mark.style.bottom = (c.y + .5) / height * 100 + "%";
+      mark.style.width = "clamp(3px, " + 100 / width + "%, .75rem)";
+      mark.style.height = "clamp(3px, " + 100 / height + "%, .75rem)";
+      mark.style.setProperty("--fill", fill(c)); plot.append(mark);
+    }
+    const extent = axis => axis.ticks[0] + " to " + axis.ticks.at(-1);
+    figure.append(element("p", "Y · " + map.y.label + " (" + extent(map.y) + ")", "axis"), plot,
+      element("p", "X · " + map.x.label + " (" + extent(map.x) + ")", "axis"));
+  }
+  return figure;
+}
+function showComparisonMap(map, leftLabel, rightLabel) {
+  const box = $("comparison-map"), disclosure = $("comparison-nodes"), selector = $("comparison-node");
+  const cells = comparisonCells(map);
+  if (cells === null) {
+    box.append(element("p", "Aligned node counts are unavailable for this comparison.", "note"));
+    disclosure.hidden = true; return;
+  }
+  const methods = {"illustrative-reference/v1": "Illustrative reference map", "rdkit-descriptor-grid/v1": "RDKit descriptor grid", "fitted-gtm/v1": "Fitted GTM"};
+  const preview = map.cell_preview;
+  box.append(element("p", [methods[map.method] || map.method, map.grid_shape.join(" × ") + " grid"].filter(Boolean).join(" · "), "method"));
+  if (!preview.complete) {
+    box.append(element("p", "Partial map · " + preview.returned_cells + " of " + preview.total_cells +
+      " nodes returned. Blank positions have no reported value.", "note"));
+  }
+  const scale = element("div", undefined, "scale");
+  scale.append(element("span", "Shared scale · distinct selected compounds per node"));
+  if (map.scale_max > 0) scale.append(element("b", 0), element("i"), element("b", map.scale_max));
+  else scale.append(element("b", 0));
+  box.append(scale);
+  if (!cells.length) {
+    box.append(element("p", "No node counts in the returned preview.", "note"));
+    disclosure.hidden = true; return;
+  }
+  const byNode = new Map(cells.map(c => [c.node, c]));
+  function inspect(node) {
+    selector.value = node;
+    const c = byNode.get(node);
+    $("node-reading").textContent = c ? "Left " + c.left_compounds + " · Right " + c.right_compounds + " · In both " + c.both_compounds : "";
+    for (const mark of box.querySelectorAll("[data-node]")) {
+      if (mark.tagName === "BUTTON") mark.setAttribute("aria-pressed", String(mark.dataset.node === node));
+      else mark.classList.toggle("marked", mark.dataset.node === node);
+    }
+  }
+  const layers = element("div", undefined, "layers");
+  layers.append(comparisonLayer("Left", leftLabel, "left_compounds", map, cells, inspect),
+    comparisonLayer("Right", rightLabel, "right_compounds", map, cells, inspect));
+  box.append(layers);
+  for (const c of cells) selector.add(new Option(c.node, c.node));
+  selector.onchange = () => inspect(selector.value);
+  $("node-inspector").hidden = false;
+  inspect((cells.find(c => c.both_compounds > 0) || cells.find(c => c.left_compounds || c.right_compounds) || cells[0]).node);
+  const rows = cells.map(c => ({...c, x_tick: map.x.ticks[c.x], y_tick: map.y.ticks[c.y]}));
+  disclosure.querySelector("div").append(recordTable("Distinct compounds per node", [["node", "Node"], ["x_tick", "X"], ["y_tick", "Y"],
+    ["left_compounds", "Left"], ["right_compounds", "Right"], ["both_compounds", "In both"], ["total_compounds", "Reference population"]], rows));
+}
+function showComparison(data) {
+  if (input && (input.left_ref !== data.left_ref || input.right_ref !== data.right_ref)) {
+    throw new Error("This comparison belongs to different saved selections.");
+  }
+  showComparisonMap(data.comparison_map, data.left_label, data.right_label);
+  const membership = [["source_compounds", "Distinct source compounds"], ["structure_records", "Structure records"], ["observations", "Assay observations"]];
+  const rows = membership.map(([key, label]) => {
+    const row = {label};
+    for (const group of ["left_only", "both", "right_only"]) {
+      const n = data[key]?.[group]?.count;
+      row[group] = count(n) ? n : "Unavailable";
+    }
+    return row;
+  });
+  $("comparison-membership").append(recordTable("Selection membership", [["label", "Record type"], ["left_only", "Left only"],
+    ["both", "In both"], ["right_only", "Right only"]], rows));
+  const refs = $("comparison-refs");
+  for (const [key, label] of [["left_ref", "Left selection"], ["left_membership_sha256", "Left membership SHA-256"],
+    ["right_ref", "Right selection"], ["right_membership_sha256", "Right membership SHA-256"], ["dataset_ref", "Dataset"], ["map_ref", "Map"]]) {
+    if (typeof data[key] === "string") refs.append(element("dt", label), element("dd", data[key]));
+  }
+  refs.parentElement.hidden = !refs.childElementCount;
+  $("comparison").hidden = false; status("Saved selection comparison");
+}
 function previewMapping(data, key, label) {
   const box = $("preview-mapping");
   box.append(element("h3", label));
@@ -288,6 +451,9 @@ function showPage(result, offset) {
   if (result?.isError || envelope?.status === "error") throw new Error(envelope?.error?.message || text || "Explorer tool returned an error.");
   if (envelope?.status !== "success" || !object(envelope.data)) throw new Error("The Explorer result is unavailable.");
   const data = envelope.data;
+  if (tool === "explorer_compare_selections" || (!tool && data.left_ref && data.right_ref)) {
+    showComparison(data); return;
+  }
   if (tool === "explorer_preview_import" || (!tool && data.required_fields && typeof data.ready === "boolean")) {
     showImportPreview(data); return;
   }
@@ -351,7 +517,7 @@ function onMessage(event) {
   if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
     cancelled = true; finishRequest(); resize?.disconnect();
     window.removeEventListener("message", onMessage);
-    input = null; page = null; $("records").replaceChildren(); $("import-preview").replaceChildren(); status("View closed.");
+    input = null; page = null; $("records").replaceChildren(); $("import-preview").replaceChildren(); $("comparison").replaceChildren(); status("View closed.");
     post({id: msg.id, result: {}}); return;
   }
   if (msg.method === "ping" && msg.id !== undefined) { post({id: msg.id, result: {}}); return; }
@@ -384,7 +550,7 @@ function onMessage(event) {
       try { showPage(params, cursor); } catch (error) { status(error.message); }
       break;
     case "ui/notifications/tool-cancelled":
-      cancelled = true; finishRequest(); $("records").hidden = true; $("import-preview").hidden = true;
+      cancelled = true; finishRequest(); $("records").hidden = true; $("import-preview").hidden = true; $("comparison").hidden = true;
       status("Tool call cancelled." + (typeof params.reason === "string" ? " " + params.reason : "")); break;
   }
 }
