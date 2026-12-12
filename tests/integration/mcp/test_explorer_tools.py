@@ -1,6 +1,7 @@
 """Two independent stdio clients exchange the same durable Explorer references."""
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -173,9 +174,8 @@ def test_import_select_export_and_resume_readonly_in_independent_clients(tmp_pat
     asyncio.run(_exercise(tmp_path))
 
 
-def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
-    tmp_path, monkeypatch
-):
+@pytest.fixture
+def handoff_source(tmp_path, monkeypatch):
     from cs_copilot.explorer import service
     from cs_copilot.mcp.profiles import _supports_local_handoffs
     from cs_copilot.storage import S3
@@ -199,8 +199,18 @@ def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
         mapped = service.open_map(source, dataset["dataset_ref"])
         saved = service.save_selection(source, mapped["map_ref"], compounds=["A"])
         source.complete()
-        source_artifacts = set(source.run.artifacts)
-        source_working_set = source.run.working_set
+    return workspace, source, saved, secret_record
+
+
+def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
+    tmp_path, handoff_source
+):
+    from cs_copilot.storage import S3
+    from cs_copilot.workflows import RunContext
+
+    workspace, source, saved, secret_record = handoff_source
+    source_artifacts = set(source.run.artifacts)
+    source_working_set = source.run.working_set
 
     async def exercise():
         ref = saved["selection_ref"]
@@ -210,7 +220,8 @@ def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
             tools = {t.name: t for t in (await writer.list_tools()).tools}
             share_tool = tools["explorer_share_selection"]
             assert share_tool.annotations.idempotentHint and not share_tool.annotations.readOnlyHint
-            assert set(share_tool.inputSchema["properties"]) == {"selection_ref"}
+            assert set(share_tool.inputSchema["properties"]) == {"selection_ref", "include_exports"}
+            assert share_tool.inputSchema["properties"]["include_exports"]["default"] is False
             share = (await _call(writer, "share_selection", selection_ref=ref))["data"]
             repeated = (await _call(writer, "share_selection", selection_ref=ref))["data"]
             assert repeated == share
@@ -220,6 +231,10 @@ def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
         ) as reader:
             tools = {t.name: t for t in (await reader.list_tools()).tools}
             assert "explorer_share_selection" not in tools
+            assert "explorer_export_handoff" not in tools
+            assert (
+                await reader.call_tool("explorer_export_handoff", {"handoff_ref": handle})
+            ).isError
             opened = tools["explorer_open_handoff"]
             assert opened.annotations.readOnlyHint and not opened.annotations.openWorldHint
             assert set(opened.inputSchema["properties"]) == {"handoff_ref", "cursor", "limit"}
@@ -262,3 +277,113 @@ def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
             body = path.read_bytes()
             assert handle.removeprefix("cscopilot://handoffs/").encode() not in body
             assert secret_record.encode() not in body
+
+
+def test_export_handoff_delivers_selected_bytes_to_an_independent_run(tmp_path, handoff_source):
+    workspace, source, saved, selected_observation = handoff_source
+    fixture = files("cs_copilot.examples").joinpath("explorer_v1")
+    sdf = fixture.joinpath("structures.sdf").read_bytes()
+    assays = (
+        fixture.joinpath("assays.csv").read_bytes().replace(b"r01", selected_observation.encode())
+    )
+    expected = {
+        "sdf": sdf.split(b"$$$$\n", 1)[0] + b"$$$$\n",
+        "csv": b"".join(assays.splitlines(keepends=True)[:3]),
+    }
+
+    async def transfer():
+        async with _client(
+            tmp_path, "explorer", source.layout.run_id, session_id="author", handoffs=True
+        ) as sender:
+            ref = saved["selection_ref"]
+            plain = (await _call(sender, "share_selection", selection_ref=ref))["data"][
+                "handoff_ref"
+            ]
+            grant = (
+                await _call(sender, "share_selection", selection_ref=ref, include_exports=True)
+            )["data"]
+            allowed = grant["handoff_ref"]
+            assert allowed != plain and grant["include_exports"]
+            reissued = (
+                await _call(sender, "share_selection", selection_ref=ref, include_exports=False)
+            )["data"]
+            assert reissued["handoff_ref"] == plain and not reissued["include_exports"]
+        async with _client(
+            tmp_path, "explorer", session_id="exporter", handoffs=True, compatibility=True
+        ) as receiver:
+            tools = {tool.name: tool for tool in (await receiver.list_tools()).tools}
+            tool = tools["explorer_export_handoff"]
+            assert tool.annotations.idempotentHint and not tool.annotations.readOnlyHint
+            assert not tool.annotations.destructiveHint and not tool.annotations.openWorldHint
+            assert set(tool.inputSchema["properties"]) == {"handoff_ref"}
+            await _call(receiver, "export_handoff", handoff_ref=plain, success=False)
+            resources = {str(r.uri) for r in (await receiver.list_resources()).resources}
+            assert not any("/artifacts/" in uri for uri in resources)
+            [manifest_uri] = [uri for uri in resources if uri.endswith("/manifest.json")]
+            run_id = manifest_uri.removeprefix("cscopilot://runs/").split("/", 1)[0]
+            # Two independent stdio servers race to publish the same first export.
+            async with _client(
+                tmp_path, "explorer", run_id, session_id="exporter", handoffs=True
+            ) as peer:
+                first, second = await asyncio.gather(
+                    _call(receiver, "export_handoff", handoff_ref=allowed),
+                    _call(peer, "export_handoff", handoff_ref=allowed),
+                )
+            result = first["data"]
+            assert result == second["data"]
+            assert result["session_id"] == "exporter" and result["run_id"] != source.layout.run_id
+            assert result["membership_sha256"] == saved["membership_sha256"]
+            prefix = f"cscopilot://runs/{result['run_id']}/"
+            refs = {result[key] for key in ("sdf_ref", "csv_ref", "manifest_ref", "provenance_ref")}
+            assert all(ref.startswith(prefix + "artifacts/") for ref in refs)
+            assert {ref.rsplit("/", 1)[-1] for ref in refs} == set(first["artifact_ids"]) | set(
+                second["artifact_ids"]
+            )
+            registered = {str(r.uri) for r in (await receiver.list_resources()).resources}
+            assert refs <= registered and not any(source.layout.run_id in uri for uri in registered)
+            for kind, expected_bytes in expected.items():
+                [item] = (await receiver.read_resource(result[kind + "_ref"])).contents
+                actual = (
+                    item.text.encode()
+                    if hasattr(item, "text")
+                    else base64.b64decode(item.blob, validate=True)
+                )
+                assert actual == expected_bytes
+                assert hashlib.sha256(actual).hexdigest() == result["output_sha256"][kind]
+            [manifest] = (await receiver.read_resource(prefix + "manifest.json")).contents
+            records = json.loads(manifest.text)["artifacts"]
+            assert all(r["producer_tool"] == "explorer_export_handoff" for r in records)
+            spans = {first["trace"]["span_id"], second["trace"]["span_id"]}
+            assert len(spans) == 2 and all(
+                r["provenance"]["invocation_span_id"] in spans for r in records
+            )
+            assert (await _call(receiver, "export_handoff", handoff_ref=allowed))["data"] == result
+            # A successful export must never satisfy a subsequent retry from an in-memory cache.
+            record = source.run.artifacts[saved["selection_ref"].rsplit("/", 1)[-1]]
+            original = (
+                workspace
+                / "sessions"
+                / "author"
+                / source.layout.artifact_rel_path(record.relative_path)
+            )
+            original.write_bytes(b"corrupt source selection")
+            await _call(receiver, "export_handoff", handoff_ref=allowed, success=False)
+            [after] = (await receiver.read_resource(prefix + "manifest.json")).contents
+            assert json.loads(after.text)["artifacts"] == records
+            with pytest.raises(McpError):
+                await receiver.read_resource(saved["selection_ref"])
+            source_id = "resource:" + saved["selection_ref"].removeprefix("cscopilot://runs/")
+            assert (await receiver.call_tool("fetch", {"id": source_id})).isError
+            return plain, allowed
+
+    handles = asyncio.run(transfer())
+    recipient = workspace / "sessions" / "exporter"
+    for path in recipient.rglob("*"):
+        if path.is_file():
+            body = path.read_bytes()
+            assert all(
+                handle.removeprefix("cscopilot://handoffs/").encode() not in body
+                for handle in handles
+            )
+            if path.suffix == ".jsonl":
+                assert selected_observation.encode() not in body

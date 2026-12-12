@@ -81,11 +81,29 @@ def local_handoff_specs(profile: str) -> tuple[ToolSpec, ...]:
         mcp_name="explorer_share_selection",
         toolkit_factory=_EXPLORER,
         method="share_selection",
-        summary="Create or reuse a private local handoff for one saved selection in the active run.",
+        summary=(
+            "Share one saved selection from the active run. Set include_exports=true to issue "
+            "a separate handoff that permits exporting its SDF and CSV into a recipient run."
+        ),
         group="explorer",
         write_scope="external",
         risk="medium",
         idempotent=True,
         profiles=("explorer",),
     )
-    return shared, opened
+    exported = ToolSpec(
+        mcp_name="explorer_export_handoff",
+        toolkit_factory=_EXPLORER,
+        method="export_handoff",
+        summary=(
+            "Export the verified SDF and CSV from an export-enabled local selection handoff "
+            "into the active run. Read the returned sdf_ref and csv_ref as MCP resources."
+        ),
+        group="explorer",
+        write_scope="session",
+        risk="medium",
+        idempotent=True,
+        manages_run_artifacts=True,
+        profiles=("explorer",),
+    )
+    return shared, opened, exported
