@@ -30,6 +30,7 @@ from .session import BootstrapConfig, apply_session_id, bootstrap, configure_log
 _TRANSPORTS = ("stdio", "sse", "streamable-http")
 _LLM_POLICIES = ("external", "agno-model", "disabled")
 _EXPLORER_PROFILES = ("explorer", "explorer-readonly")
+_INTROSPECTION_SECRET_ENV = "CS_COPILOT_MCP_INTROSPECTION_SECRET"
 
 
 def _parse_args(
@@ -140,7 +141,7 @@ def _parse_args(
     )
     parser.add_argument(
         "--auth-token-env",
-        default=DEFAULT_AUTH_TOKEN_ENV,
+        default=None,
         help=(
             "Environment variable containing a bearer token required by HTTP "
             "transports. Leave unset for no built-in bearer auth."
@@ -156,7 +157,7 @@ def _parse_args(
     )
     parser.add_argument(
         "--auth-client-id",
-        default=DEFAULT_AUTH_CLIENT_ID,
+        default=None,
         help="Client id exposed to the MCP SDK after bearer-token verification.",
     )
     parser.add_argument(
@@ -176,6 +177,18 @@ def _parse_args(
         help="Public MCP resource URL advertised in auth metadata.",
     )
     parser.add_argument(
+        "--auth-introspection-url",
+        help="Serve one existing read-only run over Streamable HTTP using this HTTPS OAuth introspection endpoint.",
+    )
+    parser.add_argument(
+        "--auth-introspection-client-id",
+        help=f"Confidential client id at the introspection endpoint. Set its secret in {_INTROSPECTION_SECRET_ENV}.",
+    )
+    parser.add_argument(
+        "--auth-subject",
+        help="Exact issuer subject authorized to read the selected run.",
+    )
+    parser.add_argument(
         "--session-id",
         default=None,
         help="Session id used as the storage prefix. Defaults to the SESSION_ID "
@@ -183,7 +196,7 @@ def _parse_args(
     )
     parser.add_argument(
         "--run-id",
-        default=os.getenv("CS_COPILOT_RUN_ID") or None,
+        default=None,
         help="Resume an existing v2 workflow run instead of creating a new run.",
     )
     parser.add_argument(
@@ -274,6 +287,14 @@ def _parse_args(
     args = parser.parse_args(argv)
     if args.profile is None:
         args.profile = args.default_profile
+    args.introspection = _introspection_config(parser, args)
+    # An existing non-OAuth launcher may inherit its run and static bearer options.
+    if args.run_id is None:
+        args.run_id = os.getenv("CS_COPILOT_RUN_ID") or None
+    if args.auth_token_env is None:
+        args.auth_token_env = DEFAULT_AUTH_TOKEN_ENV
+    if args.auth_client_id is None:
+        args.auth_client_id = DEFAULT_AUTH_CLIENT_ID
     if args.local_handoffs or args.local_handoffs_if_explorer:
         try:
             args.local_handoffs = validate_local_handoffs(
@@ -322,6 +343,78 @@ def _parse_args(
     return args
 
 
+def _introspection_config(parser: argparse.ArgumentParser, args: argparse.Namespace):
+    secret = os.getenv(_INTROSPECTION_SECRET_ENV)
+    if args.auth_introspection_url is None:
+        if (
+            args.auth_introspection_client_id is not None
+            or args.auth_subject is not None
+            or (secret and args.transport != "stdio")
+        ):
+            parser.error(
+                "OAuth introspection credentials and --auth-subject require --auth-introspection-url"
+            )
+        return None
+    if (
+        args.auth_token is not None
+        or args.auth_token_env is not None
+        or args.auth_client_id is not None
+        or os.getenv(DEFAULT_AUTH_TOKEN_ENV)
+    ):
+        parser.error(
+            f"OAuth introspection cannot be combined with static bearer authentication. "
+            f"Unset {DEFAULT_AUTH_TOKEN_ENV} and remove --auth-token, --auth-token-env or --auth-client-id."
+        )
+    if args.transport != "streamable-http" or args.profile != "explorer-readonly":
+        parser.error(
+            "OAuth introspection requires --transport streamable-http and --profile explorer-readonly"
+        )
+    if args.disable_dns_rebinding_protection:
+        parser.error("OAuth introspection requires enabled DNS-rebinding protection")
+    if args.llm_policy not in {"external", "disabled"} or args.enable_agno_team_tool:
+        parser.error("OAuth introspection cannot enable an in-process model or Agno team")
+    if not args.session_id or not args.run_id:
+        parser.error(
+            "OAuth introspection requires explicit --session-id and --run-id for an existing run"
+        )
+    if not all(
+        (
+            args.auth_issuer_url,
+            args.auth_resource_url,
+            args.auth_introspection_client_id,
+            args.auth_subject,
+            args.auth_scope,
+            secret,
+        )
+    ):
+        parser.error(
+            "OAuth introspection requires --auth-issuer-url, --auth-resource-url, "
+            f"--auth-introspection-client-id, --auth-subject, --auth-scope and {_INTROSPECTION_SECRET_ENV}"
+        )
+    from cs_copilot.storage.layout import validate_identifier
+
+    from .auth import IntrospectionConfig, build_introspection_auth_settings
+
+    try:
+        for key in ("session_id", "run_id"):
+            value = getattr(args, key)
+            if validate_identifier(value, field=key) != value:
+                raise ValueError(f"{key} cannot contain surrounding whitespace")
+        config = IntrospectionConfig(
+            issuer_url=args.auth_issuer_url,
+            resource_url=args.auth_resource_url,
+            introspection_url=args.auth_introspection_url,
+            client_id=args.auth_introspection_client_id,
+            client_secret=secret,
+            subject=args.auth_subject,
+            required_scopes=tuple(args.auth_scope),
+        )
+        build_introspection_auth_settings(config)
+    except ValueError as exc:
+        parser.error(str(exc))
+    return config
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -351,9 +444,15 @@ def main(
     configure_logging(config.log_level)
     apply_session_id(config.session_id)
     ctx = bootstrap(config)
+    if args.introspection is not None:
+        layout = ctx.run_context.layout
+        if (layout.session_id, layout.run_id) != (config.session_id, config.run_id):
+            raise ValueError(
+                "OAuth introspection requires the exact session and run selected at startup"
+            )
 
     auth_token = None
-    if args.transport != "stdio":
+    if args.transport != "stdio" and args.introspection is None:
         auth_token = args.auth_token or os.getenv(args.auth_token_env)
 
     # Import build_server only after bootstrap so storage / context vars are
@@ -366,7 +465,7 @@ def main(
         workflow_slug=args.workflow_slug,
         include_tools=not args.no_tools,
         include_chatgpt_compat=not args.no_chatgpt_compat,
-        include_prompts=not (explorer_only or args.no_prompts),
+        include_prompts=not (explorer_only or args.introspection or args.no_prompts),
         include_resources=not args.no_resources,
         local_handoffs=args.local_handoffs,
         enable_agno_team_tool=args.enable_agno_team_tool,
@@ -380,6 +479,7 @@ def main(
         stateless_http=args.stateless_http,
         log_level=args.log_level,
         auth_token=auth_token,
+        auth_introspection=args.introspection,
         auth_token_client_id=args.auth_client_id,
         auth_token_scopes=args.auth_scope,
         auth_issuer_url=args.auth_issuer_url,

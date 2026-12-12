@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import logging
 from importlib.resources import files
-from typing import Any, Callable
-from urllib.parse import quote
+from typing import TYPE_CHECKING, Any, Callable
+from urllib.parse import quote, urlsplit
 
 from .context import MCPAgentContext
 from .lazy import require_mcp
+
+if TYPE_CHECKING:
+    from .auth import IntrospectionConfig
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +82,7 @@ def build_server(
     stateless_http: bool = False,
     log_level: str = "INFO",
     auth_token: str | None = None,
+    auth_introspection: IntrospectionConfig | None = None,
     auth_token_client_id: str = "cs_copilot-mcp-client",
     auth_token_scopes: list[str] | None = None,
     auth_issuer_url: str | None = None,
@@ -92,6 +96,26 @@ def build_server(
     from .profiles import get_profile, validate_local_handoffs, validate_workflow_profile
 
     selected_profile = get_profile(profile)
+    if auth_introspection is not None:
+        if auth_token is not None:
+            raise ValueError(
+                "Select a single authentication mode: OAuth introspection or static bearer."
+            )
+        if (
+            selected_profile.name != "explorer-readonly"
+            or getattr(ctx, "mcp_profile", None) != selected_profile.name
+            or getattr(getattr(ctx, "run_context", None), "run", None) is None
+            or ctx.model is not None
+            or enable_agno_team_tool
+            or local_handoffs
+        ):
+            raise ValueError(
+                "OAuth introspection requires an existing run bound to explorer-readonly."
+            )
+        if disable_dns_rebinding_protection:
+            raise ValueError("OAuth introspection requires enabled DNS-rebinding protection.")
+        # Trust the explicitly configured resource authority when a TLS proxy forwards Host.
+        allowed_hosts = [*(allowed_hosts or []), urlsplit(auth_introspection.resource_url).netloc]
     if local_handoffs:
         validate_local_handoffs(selected_profile.name, "stdio")
     if workflow_slug:
@@ -141,7 +165,14 @@ def build_server(
         def sse_app(self, mount_path: str | None = None):
             if local_handoffs:
                 raise ValueError("Local handoffs require the stdio transport.")
+            if auth_introspection is not None:
+                raise ValueError("OAuth introspection requires the Streamable HTTP transport.")
             return super().sse_app(mount_path)
+
+        async def run_stdio_async(self) -> None:
+            if auth_introspection is not None:
+                raise ValueError("OAuth introspection requires the Streamable HTTP transport.")
+            await super().run_stdio_async()
 
         def streamable_http_app(self):
             if local_handoffs:
@@ -150,6 +181,10 @@ def build_server(
 
         async def list_tools(self) -> list[MCPTool]:
             tools = await super().list_tools()
+            if auth_introspection is not None:
+                scheme = {"type": "oauth2", "scopes": list(auth_introspection.required_scopes)}
+                for tool in tools:
+                    tool.meta = {**(tool.meta or {}), "securitySchemes": [scheme]}
             if self._supports_explorer_ui():
                 for tool in tools:
                     if tool.name in ui_tools:
@@ -207,7 +242,12 @@ def build_server(
 
     auth_settings = None
     token_verifier = None
-    if auth_token:
+    if auth_introspection is not None:
+        from .auth import IntrospectionTokenVerifier, build_introspection_auth_settings
+
+        auth_settings = build_introspection_auth_settings(auth_introspection)
+        token_verifier = IntrospectionTokenVerifier(auth_introspection)
+    elif auth_token:
         from .auth import StaticBearerTokenVerifier, build_auth_settings
 
         protected_endpoint = auth_resource_url or _endpoint_url(
@@ -277,7 +317,7 @@ def build_server(
         )
         if include_resources:
             ui_tools.update(registered & _EXPLORER_UI_TOOLS)
-    if include_prompts:
+    if include_prompts and auth_introspection is None:
         _register_prompts(server, Prompt)
 
     return server
