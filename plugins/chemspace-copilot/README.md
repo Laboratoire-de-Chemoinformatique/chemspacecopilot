@@ -6,7 +6,7 @@ Install Codex CLI, Claude Code, or both, and sign in to the client with your usu
 
 ```sh
 python3.12 -m venv ~/.venvs/chemspace-explorer
-~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc8-py3-none-any.whl[mcp]'
+~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc9-py3-none-any.whl[mcp]'
 ~/.venvs/chemspace-explorer/bin/chemspace-explorer setup codex claude
 ```
 
