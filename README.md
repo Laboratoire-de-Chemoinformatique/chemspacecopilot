@@ -84,6 +84,8 @@ For your own registry and assay CSVs, preview the exact column mapping, sample r
 
 To share a saved region, ask the first client for a local handoff link. By default the link lets a second chat inspect the selected structures and measurements. If you also want the files, ask the first client to **include exports of the selected structures and original assay rows**. Paste that link into a fresh writable Codex or Claude Code chat and ask it to export the SDF and CSV. ChemSpace records the files and their manifest in the receiving run. Both clients use the same OS account and private local workspace. [Try the two-chat example](plugins/chemspace-copilot/README.md#open-a-saved-selection-in-another-client)
 
+With the example map open, ask **“Compare node N7 with compounds B and C. Show which compounds and assay observations are shared.”** Explorer can show both selections on one scale inside a compatible MCP App or save the comparison as a PNG from the CLI. [Compare two saved selections](docs/getting-started/explorer.md#compare-two-saved-selections)
+
 ### MedChAImist, ChatGPT and Claude
 
 MedChAImist can call ChemSpace from its existing **Settings → MCP servers** connection. Its chemist agent can inspect a region, save a selection and retrieve the original records. Local clients launch the ChemSpace MCP server with the operating-system user's permissions. Explorer operations need no ChemSpace API key or model-provider key. [Connect MedChAImist to ChemSpace](examples/medchaimist/README.md)

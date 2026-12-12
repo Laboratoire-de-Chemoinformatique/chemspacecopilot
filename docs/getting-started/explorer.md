@@ -115,15 +115,15 @@ The bundled N7 selection contains two original stereoisomers and three assay obs
 
 ### Compare two saved selections
 
-From the same session and workspace used above, save compound A as the second selection. Compare it with node N7 and write the figure to a new PNG file.
+From the same session and workspace used above, save compounds B and C together as the second selection. Compare it with node N7 and write the figure to a new PNG file.
 
 ```sh
-cscopilot explorer save --map "$map_ref" --compound A --name "Compound A" > compound-a.json
-right_ref=$(python -c 'import json; print(json.load(open("compound-a.json"))["selection_ref"])')
+cscopilot explorer save --map "$map_ref" --compound B --compound C --name "B and C" > compounds-b-c.json
+right_ref=$(python -c 'import json; print(json.load(open("compounds-b-c.json"))["selection_ref"])')
 cscopilot explorer compare --left "$selection_ref" --right "$right_ref" --figure comparison.png
 ```
 
-The standalone command is `chemspace-explorer compare --left "$selection_ref" --right "$right_ref" --figure comparison.png`. Both references must identify saved selections on the same source map and run. With the bundled example, the left panel contains two compounds in N7 and the right panel contains one. Compound A and its two measurements occur in both selections. The panels share one color scale for distinct compounds per node. The figure labels its map method and reports full membership totals for compounds, batch records and assay observations. On large maps, gray marks cells outside the returned preview. Omit `--figure` for JSON only. With the option, `downloaded.figure` gives the local path.
+The standalone command is `chemspace-explorer compare --left "$selection_ref" --right "$right_ref" --figure comparison.png`. Both references must identify saved selections on the same source map and run. With the bundled example, the left panel places A and B in N7. The right panel places B in N7 and C in N3. B and its original assay observation r03 occur in both selections. The panels share one color scale for distinct compounds per node. The figure labels its map method and reports full membership totals for compounds, batch records and assay observations. On large maps, gray marks cells outside the returned preview. Omit `--figure` for JSON only. With the option, `downloaded.figure` gives the local path.
 
 To read longer tables, supply `--limit` and the returned `next_cursor` as `--cursor` to `inspect` or `get`. You can repeat `--node` to select several nodes or use `--compound` to select original compound IDs.
 

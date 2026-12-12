@@ -45,7 +45,7 @@ For a manually managed MCP installation, sample client configurations are in `ex
 
 ## Compare selections in a CLI chat
 
-In the source chat, ask **“Import the bundled explorer-v1 example and open its map. Save node N7 as Stereo pair and save compound A as a second selection. Compare Stereo pair on the left with A on the right, and save the figure as comparison.png in this folder.”** The PNG shows both selections on the same grid and count scale. The reported overlap includes compound A and its two assay measurements. For an existing pair, give the client both selection references, the source session, and the desired filename. [Comparison command and output](../../docs/getting-started/explorer.md#compare-two-saved-selections)
+In the source chat, ask **“Import the bundled explorer-v1 example and open its map. Save node N7 as Stereo pair and save compounds B and C together as a second selection. Compare Stereo pair on the left with B and C on the right, and save the figure as comparison.png in this folder.”** The PNG shows both selections on the same grid and count scale. The shared compound is B, with assay observation r03. A appears only on the left and C only on the right. For an existing pair, give the client both selection references, the source session, and the desired filename. [Comparison command and output](../../docs/getting-started/explorer.md#compare-two-saved-selections)
 
 ## Open a saved selection in another client
 
