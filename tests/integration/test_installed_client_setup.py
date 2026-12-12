@@ -15,6 +15,7 @@ import pytest
 
 from .claude_plugin_probe import _messages, _prompt, _SelectionTurn
 from .test_codex_medchaimist import EXPLORER_TOOLS, codex_tools
+from .test_medchaimist_handoff import EXAMPLE, config, run_host_command
 
 PLUGIN = "chemspace-copilot@chemspace-local"
 LOCAL_TOOLS = EXPLORER_TOOLS | {"explorer_share_selection", "explorer_open_handoff"}
@@ -163,6 +164,7 @@ def _check_installed_commands(root, cli):
     ):
         spec = json.loads(path.read_text())["mcpServers"]["chemspace-copilot"]
         assert Path(spec["command"]) == Path(server).absolute()
+    return server
 
 
 def _share_with_configured_claude(claude, project, env):
@@ -209,7 +211,7 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
         assert plugins["lab-note@existing-lab"] == "1.0.0"
         assert markets["chemspace-local"].is_relative_to(Path(env["XDG_DATA_HOME"]))
         assert PLUGIN in plugins
-    _check_installed_commands(first[0][0]["chemspace-local"], cli)
+    server = _check_installed_commands(first[0][0]["chemspace-local"], cli)
     assert (
         json.loads((Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json").read_text())["language"]
         == "English"
@@ -288,6 +290,25 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
     ] == [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM"), ("r03", "=", "20", "nM")]
     assert not (receiver / "data").exists()
     assert not (project / "data").exists()
+
+    if med_python := os.getenv("MEDCHAIMIST_PYTHON"):
+        med_project = tmp_path / "fresh MedChAImist project"
+        med_project.mkdir()
+        connection = config(workspace, None, None, server, "--local-handoffs")
+        opened = run_host_command(
+            med_project,
+            med_python,
+            {**env, "MCP_SERVERS_JSON": json.dumps(connection)},
+            [str(EXAMPLE), "read", handoff, "--limit", "100"],
+        )
+        for key in (
+            "selection_sha256",
+            "membership_sha256",
+            "compounds",
+            "observations",
+            "selection_nodes",
+        ):
+            assert opened[key] == reopened[key]
 
 
 def test_setup_preserves_a_foreign_marketplace_with_the_same_name(tmp_path):
