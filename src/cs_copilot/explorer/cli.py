@@ -6,10 +6,11 @@ import sys
 import tempfile
 from contextlib import ExitStack, contextmanager
 from importlib.metadata import version
-from importlib.resources import files
 from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from cs_copilot.examples.explorer import reference_inputs as _reference_inputs
 
 from . import DEFAULT_LOCAL_WORKSPACE
 
@@ -154,14 +155,6 @@ def _run_from_refs(args):
     if len(identifiers) > 1:
         raise ValueError("All artifact references and --run-id must refer to the same run")
     return next(iter(identifiers), None)
-
-
-def _reference_inputs():
-    directory = files("cs_copilot.examples").joinpath("explorer_v1")
-    return tuple(
-        directory.joinpath(name).read_bytes()
-        for name in ("registry.csv", "assays.csv", "structures.sdf")
-    )
 
 
 def _inputs(args):

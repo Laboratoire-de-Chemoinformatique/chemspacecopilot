@@ -15,7 +15,8 @@ def _accepted_patch(tool, arguments, result):
 _OPERATIONS = (
     (
         "import_dataset",
-        "Import registry CSV, assay CSV and optional SDF as UTF-8 attachments or verified current-run artifact references. Returns dataset_ref.",
+        "Import the bundled example with example='explorer-v1', or supply registry_csv and assays_csv "
+        "plus optional structures_sdf as UTF-8 attachments or verified current-run artifacts. Returns dataset_ref.",
         False,
     ),
     (

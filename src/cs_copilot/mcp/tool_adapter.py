@@ -128,6 +128,9 @@ def build_tool(
                 if param.default is not inspect.Parameter.empty
             }
             kwargs = {**defaults, **kwargs}
+            # Preserve attachment-import receipt digests made before bundled examples existed.
+            if spec.mcp_name == "explorer_import_dataset" and kwargs.get("example") is None:
+                kwargs.pop("example", None)
         outcome = await execute_async(
             spec,
             ctx,

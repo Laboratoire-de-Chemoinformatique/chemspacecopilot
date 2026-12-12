@@ -8,6 +8,10 @@ description: Open chemical-space maps, inspect the compounds and original assay 
 Use the connected ChemSpace Copilot MCP server. In a resource-capable client,
 the bundled illustrative map is available at `cscopilot://examples/explorer-v1`.
 Read `cscopilot://examples/explorer-v1/nodes/N7` for the two-stereoisomer region.
+To save or share that region from a fresh chat, call `explorer_import_dataset`
+with `{"example": "explorer-v1"}`, then pass its `dataset_ref` to
+`explorer_open_map`. This imports the packaged registry, assays and SDF into
+the current run. Save node `N7` from the returned `map_ref`.
 
 For a user's registry and assay files, call `explorer_import_dataset` with
 authorized artifact references or the supplied CSV text. Preserve the original

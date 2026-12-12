@@ -10,6 +10,12 @@ from importlib.resources.abc import Traversable
 _INPUTS = ("registry.csv", "assays.csv", "structures.sdf")
 
 
+def reference_inputs() -> tuple[bytes, ...]:
+    """Original registry CSV, assay CSV and SDF for the bundled Explorer example."""
+    directory = files("cs_copilot.examples").joinpath("explorer_v1")
+    return tuple(directory.joinpath(name).read_bytes() for name in _INPUTS)
+
+
 def _unique_rows(data: bytes, key: str) -> dict[str, dict[str, str]]:
     records = {}
     for row in csv.DictReader(io.StringIO(data.decode("utf-8"), newline="")):

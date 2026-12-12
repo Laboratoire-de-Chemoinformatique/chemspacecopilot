@@ -41,7 +41,7 @@ For a manually managed MCP installation, sample client configurations are in `ex
 
 Set up both clients under the same operating-system account with the same private local Explorer workspace. Use a directory the account controls, such as the default installed by setup.
 
-1. In Claude Code, ask **“Save N7 from the open map as Stereo pair and give me a local handoff link for Codex.”**
+1. In a fresh Claude Code chat, ask **“Use ChemSpace to import the bundled explorer-v1 example, open its map, save node N7 as Stereo pair, and give me a local handoff link for Codex.”**
 2. Start a fresh Codex chat, paste the `cscopilot://handoffs/…` link and ask **“Open this selection in ChemSpace. Show the original structures and assay measurements, including qualifiers.”**
 
 This works in either direction. The second client reads the selected records and can page through them. Each read checks the saved selection and its membership against the source. Both clients keep their own active runs. Local handoffs were verified on Linux. They require directory-relative file access with symlink protection, which native Windows Python does not provide.
