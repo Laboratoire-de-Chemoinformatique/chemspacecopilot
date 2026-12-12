@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-k57Ksh2wVeFk9I/U/VKVa67roabUlK9P5ZetmQ8sLuM='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4BvYWMOioX7o+0t+B/9Yj36iqSjNSwreYMrRG6kTtKI='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ChemSpace Explorer</title>
 <style>
 :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
@@ -206,15 +206,29 @@ function previewMapping(data, key, label) {
   if (!Array.isArray(fields) || !Array.isArray(headers)) {
     box.append(element("p", "Column information unavailable.", "note")); return;
   }
+  const summary = data.header_summary?.[key];
+  if (count(summary?.omitted) && summary.omitted > 0 && count(summary.total)) {
+    const lines = ["Showing " + headers.length + " of " + summary.total + " source headers.",
+      summary.omitted + " omitted from this preview."];
+    if (count(summary.oversized) && summary.oversized > 0) {
+      lines.push(summary.oversized + (summary.oversized === 1 ? " name exceeds the display limit." : " names exceed the display limit."));
+    }
+    box.append(element("p", lines.join(" "), "note"));
+  }
   const available = new Set(headers), used = new Set();
   const rows = fields.map(field => {
     const header = mapping?.[field];
-    if (available.has(header)) { used.add(header); return {header, field}; }
+    const info = summary?.mapped_fields?.[field];
+    if (info?.displayed === false) {
+      const state = info.present ? "Source header present" : "Source header missing";
+      return {header: state + " (" + info.source_characters + " characters, name omitted)", field};
+    }
+    if (info?.present ?? available.has(header)) { used.add(header); return {header, field}; }
     return {header: header ? header + " (missing)" : "Source header required", field};
   });
   box.append(recordTable(label + " column mapping", [["header", "Source header"], ["field", "ChemSpace field"]], rows));
   const extra = headers.filter(header => !used.has(header));
-  if (extra.length) box.append(element("h3", "Additional source columns"), element("p", extra.join(", "), "note"));
+  if (extra.length) box.append(element("h3", summary?.omitted ? "Additional source columns shown" : "Additional source columns"), element("p", extra.join(", "), "note"));
 }
 function previewSample(id, title, fields, data, table, section, total) {
   const box = $(id);

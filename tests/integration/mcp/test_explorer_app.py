@@ -457,6 +457,50 @@ async def render_import_preview(browser_api, expect):
             await expect(frame.locator("#preview-assays")).to_contain_text("Sample unavailable")
             await expect(frame.locator("#preview-proof")).to_be_hidden()
             assert not await frame.get_by_role("button").count()
+
+            # A wide source maps late columns and an oversized required header exactly.
+            # Their presence is authoritative even when their labels are omitted from the widget.
+            long_alias = "S" * 170
+            extras = [f"Other {i}" for i in range(96)]
+            lines = registry.splitlines()
+            wide_registry = (
+                "\n".join(
+                    [
+                        ",".join([*extras, lines[0].replace("Structure", long_alias)]),
+                        *[",".join(["x"] * len(extras) + [line]) for line in lines[1:]],
+                    ]
+                )
+                + "\n"
+            )
+            wide_mapping = {**mapping, "registry": {**mapping["registry"], "smiles": long_alias}}
+            wide_args = {
+                **args,
+                "registry_csv": {"text": wide_registry},
+                "column_mapping": wide_mapping,
+            }
+            wide = await preview(wide_args)
+            assert wide["structuredContent"]["data"]["ready"] is True
+            await mount(wide, wide_args)
+            await expect(frame.locator("#preview-mapping")).to_contain_text(
+                "Showing 32 of 100 source headers"
+            )
+            await expect(frame.locator("#preview-mapping")).to_contain_text(
+                "68 omitted from this preview"
+            )
+            await expect(frame.locator("#preview-mapping")).to_contain_text("1 name exceeds")
+            await expect(
+                registry_table.get_by_role("row").filter(has_text="smiles")
+            ).to_contain_text("Source header present (170 characters, name omitted)")
+            await expect(
+                registry_table.get_by_role("row").filter(has_text="compound_id")
+            ).to_contain_text("Registry ID")
+            await expect(frame.locator("main")).not_to_contain_text(long_alias)
+            wide_args["column_mapping"]["registry"]["smiles"] = "T" * 171
+            await mount(await preview(wide_args), wide_args)
+            await expect(frame.locator("#status")).to_contain_text("Needs review")
+            await expect(
+                registry_table.get_by_role("row").filter(has_text="smiles")
+            ).to_contain_text("Source header missing (171 characters, name omitted)")
             methods = await page.evaluate(
                 "events.filter(e => e.from === 'view').map(e => e.message.method)"
             )
