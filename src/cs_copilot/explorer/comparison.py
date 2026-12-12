@@ -5,10 +5,15 @@ from heapq import nsmallest
 from itertools import chain, islice
 
 
-def selection_label(selector):
+def selection_label(selector, region=None):
     """Describe an immutable filter, retaining only complete, printable identifiers."""
     if not selector:
         return "All mapped records"
+    if region is not None:
+        start, end = region
+        if any(len(node) > 24 or not node.isprintable() for node in region):
+            return f"Rectangular region ({len(selector['nodes'])} nodes)"
+        return f"Region {start}" if start == end else f"Region {start} to {end}"
     field = next(iter(selector))
     ids = selector[field]
     noun = "node" if field == "nodes" else "compound"

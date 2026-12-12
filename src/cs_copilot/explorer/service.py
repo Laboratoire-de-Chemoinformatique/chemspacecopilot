@@ -357,8 +357,6 @@ def _load_map_inputs(store, map_ref, *, verify_sources=False):
 
 
 def _population_rows(map_doc, dataset, *, nodes=None, compounds=None):
-    if nodes is not None and compounds is not None:
-        raise ValueError("Choose nodes or compound IDs for one selector")
     points = map_doc["points"]
     if nodes is not None:
         wanted = set(nodes)
@@ -376,10 +374,59 @@ def _population_rows(map_doc, dataset, *, nodes=None, compounds=None):
     return rows, assays
 
 
-def _load_population(store, map_ref, *, nodes=None, compounds=None):
-    map_doc, dataset, originals = _load_map_inputs(store, map_ref)
-    rows, assays = _population_rows(map_doc, dataset, nodes=nodes, compounds=compounds)
-    return map_doc, dataset, rows, assays, originals
+def _region_nodes(map_doc, region):
+    """Resolve grid positions from the complete registered map, including empty cells."""
+    if (
+        not isinstance(region, (list, tuple))
+        or len(region) != 2
+        or not all(isinstance(corner, str) and corner for corner in region)
+    ):
+        raise ValueError("A region requires exactly two corner node IDs.")
+    grid = map_doc.get("grid")
+    if (
+        not isinstance(grid, list)
+        or not grid
+        or not isinstance(grid[0], list)
+        or not grid[0]
+        or any(not isinstance(row, list) or len(row) != len(grid[0]) for row in grid)
+    ):
+        raise ValueError("A region requires a rectangular map grid.")
+    positions = {}
+    for y, row in enumerate(grid):
+        for x, node in enumerate(row):
+            if not isinstance(node, str) or not node or node in positions:
+                raise ValueError("A region requires distinct node IDs on the registered grid.")
+            positions[node] = (x, y)
+    if (
+        not isinstance(map_doc.get("node_counts"), dict)
+        or positions.keys() != map_doc["node_counts"].keys()
+    ):
+        raise ValueError("Region grid nodes differ from the registered map nodes.")
+    if any(corner not in positions for corner in region):
+        raise ValueError("Unknown region corner. Both node IDs must belong to the registered map.")
+    (x1, y1), (x2, y2) = (positions[corner] for corner in region)
+    west, east = sorted((x1, x2))
+    south, north = sorted((y1, y2))
+    corners = [grid[south][west], grid[north][east]]
+    nodes = sorted(node for row in grid[south : north + 1] for node in row[west : east + 1])
+    return nodes, {"region": corners, "region_bounds": [west, south, east, north]}
+
+
+def _load_population(store, map_ref, *, nodes=None, compounds=None, region=None):
+    if sum(value is not None for value in (nodes, compounds, region)) > 1:
+        raise ValueError("Choose only one selector: nodes, compounds, or region.")
+    map_doc, dataset, _ = _load_map_inputs(store, map_ref)
+    selector = {}
+    region_metadata = {}
+    if region is not None:
+        node_ids, region_metadata = _region_nodes(map_doc, region)
+        selector = {"nodes": node_ids}
+    elif nodes is not None:
+        selector = {"nodes": sorted(set(nodes))}
+    elif compounds is not None:
+        selector = {"compounds": sorted(set(compounds))}
+    rows, assays = _population_rows(map_doc, dataset, **selector)
+    return map_doc, dataset, rows, assays, selector, region_metadata
 
 
 def _map_axes(map_doc):
@@ -491,13 +538,14 @@ def inspect_view(
     *,
     nodes: list[str] | None = None,
     compounds: list[str] | None = None,
+    region: list[str] | None = None,
     cursor: int = 0,
     limit: int = 100,
 ) -> dict:
-    map_doc, dataset, rows, assays, _ = _load_population(
-        ExplorerStore(run), map_ref, nodes=nodes, compounds=compounds
+    map_doc, dataset, rows, assays, _, region_metadata = _load_population(
+        ExplorerStore(run), map_ref, nodes=nodes, compounds=compounds, region=region
     )
-    return _page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset)
+    return {**_page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset), **region_metadata}
 
 
 def _membership(snapshot, rows, assays):
@@ -515,22 +563,18 @@ def save_selection(
     name: str | None = None,
     nodes: list[str] | None = None,
     compounds: list[str] | None = None,
+    region: list[str] | None = None,
 ) -> dict:
     if name is not None and (not name.strip() or len(name.strip()) > 100):
         raise ValueError("A selection name must contain between 1 and 100 characters")
     if name is not None:
         name = name.strip()
     store = ExplorerStore(run)
-    map_doc, dataset, rows, assays, _ = _load_population(
-        store, map_ref, nodes=nodes, compounds=compounds
+    map_doc, dataset, rows, assays, selector, region_metadata = _load_population(
+        store, map_ref, nodes=nodes, compounds=compounds, region=region
     )
     membership = _membership(dataset["snapshot_sha256"], rows, assays)
     digest = hashlib.sha256(_json(membership)).hexdigest()
-    selector = (
-        {"nodes": sorted(set(nodes))}
-        if nodes is not None
-        else {"compounds": sorted(set(compounds))} if compounds is not None else {}
-    )
     selected_view = {
         **map_doc,
         "map_ref": map_ref,
@@ -545,6 +589,7 @@ def save_selection(
             dataset["compounds"],
             dataset["observations"],
             selected_keys={_key(row) for row in rows},
+            **region_metadata,
         ),
         mime_type="text/html",
         parents=(map_ref,),
@@ -556,6 +601,7 @@ def save_selection(
             "map_ref": map_ref,
             "view_ref": view_ref,
             "selector": selector,
+            **({"region": region_metadata["region"]} if region_metadata else {}),
             "membership": membership,
             "membership_sha256": digest,
         },
@@ -567,6 +613,7 @@ def save_selection(
         "save_selection",
         {
             **_page(run, map_ref, map_doc, rows, assays, 0, 100, dataset),
+            **region_metadata,
             "view_ref": view_ref,
             "selection_ref": ref,
             "name": name,
@@ -590,6 +637,13 @@ def _verified_selection_rows(selection, map_doc, dataset):
             or len(values) != len(set(values))
         ):
             raise ValueError("A saved selection filter requires distinct identifiers")
+    region_metadata = {}
+    if "region" in selection:
+        nodes, region_metadata = _region_nodes(map_doc, selection["region"])
+        if region_metadata["region"] != selection["region"] or selector != {"nodes": nodes}:
+            raise ValueError(
+                "Saved region corners differ from the canonical grid region and node selector."
+            )
     rows, assays = _population_rows(map_doc, dataset, **selector)
     membership = _membership(dataset["snapshot_sha256"], rows, assays)
     if (
@@ -597,14 +651,14 @@ def _verified_selection_rows(selection, map_doc, dataset):
         or hashlib.sha256(_json(membership)).hexdigest() != selection["membership_sha256"]
     ):
         raise ValueError("Saved membership differs from the versioned source records")
-    return rows, assays
+    return rows, assays, region_metadata
 
 
 def _saved(store, ref):
     selection = _read_selection(store, ref)
     map_doc, dataset, originals = _load_map_inputs(store, selection["map_ref"])
-    rows, assays = _verified_selection_rows(selection, map_doc, dataset)
-    return (selection, map_doc, dataset, rows, assays), originals
+    rows, assays, region_metadata = _verified_selection_rows(selection, map_doc, dataset)
+    return (selection, map_doc, dataset, rows, assays), originals, region_metadata
 
 
 def get_selection(
@@ -614,9 +668,12 @@ def get_selection(
     cursor: int = 0,
     limit: int = 100,
 ) -> dict:
-    (selection, map_doc, dataset, rows, assays), _ = _saved(ExplorerStore(run), selection_ref)
+    (selection, map_doc, dataset, rows, assays), _, region_metadata = _saved(
+        ExplorerStore(run), selection_ref
+    )
     return {
         **_page(run, selection["map_ref"], map_doc, rows, assays, cursor, limit, dataset),
+        **region_metadata,
         "view_ref": selection.get("view_ref"),
         "selection_ref": selection_ref,
         "membership_sha256": selection["membership_sha256"],
@@ -646,8 +703,8 @@ def compare_selections(run: RunContext, left_ref: str, right_ref: str) -> dict:
         "map_ref": left["map_ref"],
         "left_ref": left_ref,
         "right_ref": right_ref,
-        "left_label": selection_label(left["selector"]),
-        "right_label": selection_label(right["selector"]),
+        "left_label": selection_label(left["selector"], left.get("region")),
+        "right_label": selection_label(right["selector"], right.get("region")),
         "left_membership_sha256": left["membership_sha256"],
         "right_membership_sha256": right["membership_sha256"],
         **result,
@@ -694,7 +751,7 @@ def _encode_selection_files(rows, assays, assays_csv, structures_sdf, assay_mapp
 
 
 def _load_selection_export(store, selection_ref):
-    records, originals = _saved(store, selection_ref)
+    records, originals, _ = _saved(store, selection_ref)
     _, _, dataset, rows, assays = records
     if originals is None:
         sources = dataset["source_refs"]

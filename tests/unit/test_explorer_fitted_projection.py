@@ -359,3 +359,27 @@ def test_compare_checks_fitted_lineage_once_and_prioritizes_both_sides_on_a_larg
             out.write(b"changed model")
     with pytest.raises(ArtifactIntegrityError):
         service.compare_selections(run, left["selection_ref"], right["selection_ref"])
+
+
+def test_region_resolves_corners_and_empty_nodes_beyond_fitted_map_preview(case):
+    run, doc = case
+    side = 20
+    doc["nodes"] = [
+        {"node_id": i + 1, "x": i // side + 1, "y": i % side + 1, "density": 2 / side**2}
+        for i in range(side**2)
+    ]
+    doc["assignments"][0]["node_id"] = 399
+    projection_ref = publish(run, doc)
+    mp = service.open_map(run, doc["dataset_ref"], projection_ref)
+    full = service.inspect_view(run, mp["map_ref"])
+    shown = {cell["node"] for cell in full["map_summary"]["cells"]}
+    assert "N380" not in shown and "N400" not in shown
+    region = service.save_selection(run, mp["map_ref"], region=["N380", "N399"])
+    assert region["region"] == ["N379", "N400"] and region["projection_ref"] == projection_ref
+    assert region["region_bounds"] == [18, 18, 19, 19]
+    assert [r["batch_id"] for r in region["compounds"]] == ["01"]
+    assert not region["observations"]
+    store = ExplorerStore(run)
+    selected = json.loads(store.read(region["selection_ref"]))
+    assert selected["selector"] == {"nodes": ["N379", "N380", "N399", "N400"]}
+    assert service.get_selection(run, region["selection_ref"])["region"] == region["region"]
