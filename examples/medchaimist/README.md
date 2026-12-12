@@ -65,7 +65,7 @@ In Claude Code, Codex or the source MedChAImist chat, ask **“Share this select
 /path/to/medchaimist/python examples/medchaimist/selection.py share SELECTION_REF --include-exports
 ```
 
-In the receiving MedChAImist instance, use the local handoff configuration above with `--profile explorer`. The receiving account and private workspace must match the publisher. Ask **“Use explorer_export_handoff on this link and give me the export receipt.”** The receipt identifies the selected records, the source checksums and the files in the receiving run.
+In the receiving MedChAImist instance, use the local handoff configuration above with `--profile explorer`. The receiving account and private workspace must match the publisher. Ask **“Use explorer_export_handoff on this link and give me the export receipt.”** The receipt identifies the source selection, its membership checksum and the files in the receiving run.
 
 To save and open the files locally, run the helper from the ChemSpace checkout in the MedChAImist environment:
 
