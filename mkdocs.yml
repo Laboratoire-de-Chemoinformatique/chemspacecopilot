@@ -58,6 +58,7 @@ nav:
   - Home: index.md
   - Getting Started:
       - Chemical-space Explorer: getting-started/explorer.md
+      - Keycloak for a private Explorer run: getting-started/explorer-keycloak.md
       - Review an export in KNIME: getting-started/knime.md
       - Installation: getting-started/installation.md
       - Docker: getting-started/docker.md
