@@ -340,6 +340,149 @@ def test_fresh_host_displays_and_pages_only_the_shared_selection(saved):
     asyncio.run(render_shared_selection(saved, playwright.async_playwright, playwright.expect))
 
 
+async def render_import_preview(browser_api, expect):
+    source = files("cs_copilot.examples").joinpath("explorer_v1")
+    registry = (
+        source.joinpath("registry.csv")
+        .read_text()
+        .replace("compound_id,batch_id,smiles", "Registry ID,Lot <batch>,Structure")
+    )
+    registry = (
+        "\n".join(
+            row + (",Source tag" if index == 0 else ",bench")
+            for index, row in enumerate(registry.splitlines())
+        )
+        + "\n"
+    )
+    assays = (
+        source.joinpath("assays.csv")
+        .read_text()
+        .replace("endpoint,relation,value,unit", "endpoint,Qualifier,Reading,Unit")
+    )
+    assays = assays.replace("r05,D,D1,DEMO-1,", "r05,D,D1," + "a" * 600 + ",")
+    assays += "r06,C,C1,DEMO-1,IC50,=,0.10,µM\n"
+    mapping = {
+        "registry": {
+            "compound_id": "Registry ID",
+            "batch_id": "Lot <batch>",
+            "smiles": "Structure",
+        },
+        "assays": {"relation": "Qualifier", "value": "Reading", "unit": "Unit"},
+    }
+    args = {
+        "registry_csv": {"text": registry},
+        "assays_csv": {"text": assays},
+        "column_mapping": mapping,
+    }
+    tool_name = "explorer_preview_import"
+    async with connection(None, APP_CAPABILITY, profile="explorer") as session:
+        tools = {t.name: t for t in (await session.list_tools()).tools}
+        tool = tools[tool_name]
+        [widget] = (await session.read_resource(tool.meta["ui"]["resourceUri"])).contents
+        published_before = {
+            str(r.uri)
+            for r in (await session.list_resources()).resources
+            if "/artifacts/" in str(r.uri)
+        }
+
+        async def preview(arguments):
+            result = await session.call_tool(tool_name, arguments)
+            assert result.structuredContent["status"] == "success", result.content
+            assert json.loads(result.content[0].text)["data"] == result.structuredContent["data"]
+            return result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+        ready = await preview(args)
+        assert ready["structuredContent"]["data"]["ready"] is True
+        invalid_args = {
+            **args,
+            "column_mapping": {
+                **mapping,
+                "registry": {**mapping["registry"], "smiles": "Unknown column"},
+            },
+        }
+        blocked = await preview(invalid_args)
+        assert blocked["structuredContent"]["data"]["ready"] is False
+        calls = []
+
+        def observe_call(params):
+            calls.append(params)
+            return {
+                "isError": True,
+                "content": [{"type": "text", "text": "Unexpected widget call"}],
+            }
+
+        async with browser_host(browser_api, tool, widget, observe_call) as (page, mount, external):
+            await mount(ready, args)
+            frame = page.frame_locator("iframe")
+            await expect(frame.locator("#status")).to_contain_text("Ready to import")
+            registry_table = frame.get_by_role("table", name="Registry column mapping")
+            await expect(
+                registry_table.get_by_role("row").filter(has_text="Lot <batch>")
+            ).to_contain_text("batch_id")
+            await expect(
+                frame.get_by_role("table", name="Assays column mapping")
+                .get_by_role("row")
+                .filter(has_text="Reading")
+            ).to_contain_text("value")
+            await expect(frame.locator("#preview-counts dd")).to_have_text(["4", "4", "6"])
+            await expect(frame.locator("#preview-exclusions")).to_contain_text("1 structure record")
+            await expect(frame.locator("#preview-structures")).to_contain_text("C[C@@H](O)C(=O)O")
+            await expect(frame.locator("#preview-assays")).to_contain_text("Showing 5 of 6")
+            await expect(frame.locator("#preview-mapping")).to_contain_text("Source tag")
+            await expect(frame.locator("#preview-structures")).to_contain_text(
+                "Additional source columns are retained"
+            )
+            await expect(frame.locator("#preview-assays")).to_contain_text(
+                "Omitted from sample (600 characters)"
+            )
+            assay_table = frame.get_by_role("table", name="Sample assay observations")
+            await expect(
+                assay_table.get_by_role("row").filter(has_text="r02").get_by_role("cell")
+            ).to_have_text(["r02", "A", "A1", "DEMO-1", "IC50", "<", "10", "nM"])
+            await expect(
+                assay_table.get_by_role("row").filter(has_text="r04").get_by_role("cell")
+            ).to_have_text(["r04", "C", "C1", "DEMO-1", "IC50", "=", "0.05", "µM"])
+            await expect(frame.locator("#records")).to_be_hidden()
+            assert not await frame.get_by_role("button").count()
+            # A host retaining only the JSON text fallback must show the same approved mapping.
+            await mount({"content": ready["content"]}, args)
+            await expect(frame.locator("#preview-assays")).to_contain_text("Showing 5 of 6")
+            await mount(blocked, invalid_args)
+            await expect(frame.locator("#status")).to_contain_text("Needs review")
+            await expect(frame.locator("#preview-issues")).to_contain_text("Unknown column")
+            await expect(frame.locator("#preview-mapping")).to_contain_text(
+                "Unknown column (missing)"
+            )
+            await expect(frame.locator("#preview-counts dd")).to_have_text(["Unavailable"] * 3)
+            await expect(frame.locator("#preview-assays")).to_contain_text("Sample unavailable")
+            await expect(frame.locator("#preview-proof")).to_be_hidden()
+            assert not await frame.get_by_role("button").count()
+            methods = await page.evaluate(
+                "events.filter(e => e.from === 'view').map(e => e.message.method)"
+            )
+            assert "resources/read" not in methods and "tools/call" not in methods
+            assert not calls and not external
+        published_after = {
+            str(r.uri)
+            for r in (await session.list_resources()).resources
+            if "/artifacts/" in str(r.uri)
+        }
+        assert published_after == published_before
+
+    async with connection(None, None, profile="explorer") as plain:
+        definition = next(t for t in (await plain.list_tools()).tools if t.name == tool_name)
+        assert "ui" not in (definition.meta or {})
+        result = await plain.call_tool(tool_name, args)
+        assert result.structuredContent["data"] == ready["structuredContent"]["data"]
+        assert json.loads(result.content[0].text)["data"] == result.structuredContent["data"]
+
+
+def test_negotiated_import_preview_maps_headers_and_retains_raw_measurements(tmp_path, monkeypatch):
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(tmp_path / "workspace"))
+    playwright = pytest.importorskip("playwright.async_api")
+    asyncio.run(render_import_preview(playwright.async_playwright, playwright.expect))
+
+
 def validate_exchange(events, schema):
     from jsonschema import Draft202012Validator
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RCWH8JP0Tq0pC1u25IpcjyLbuH4Kr0ZfAXeCHuxYMZA='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-k57Ksh2wVeFk9I/U/VKVa67roabUlK9P5ZetmQ8sLuM='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ChemSpace Explorer</title>
 <style>
 :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
@@ -14,7 +14,9 @@ h1 { font-size: clamp(1.35rem, 4vw, 1.8rem); letter-spacing: -.035em; }
 h2 { font-size: 1.05rem; margin-block: 1rem .4rem; }
 #status, .note, .method, dt { color: color-mix(in srgb, CanvasText 76%, Canvas); }
 #status:empty { display: none; }
-#counts { display: flex; flex-wrap: wrap; gap: .6rem 2rem; margin-block: .75rem; }
+#counts, #preview-counts { display: flex; flex-wrap: wrap; gap: .6rem 2rem; margin-block: .75rem; }
+#import-preview h3 { font-size: .94rem; margin-block: .7rem .25rem; }
+#preview-checksum { overflow-wrap: anywhere; }
 dt { font-size: .82rem; }
 dd { margin: 0; font-size: 1.28rem; font-weight: 630; font-variant-numeric: tabular-nums; }
 .scroll { overflow-x: auto; }
@@ -48,6 +50,17 @@ button:disabled { opacity: .48; cursor: default; }
 <body>
 <main>
 <header><h1>ChemSpace Explorer</h1><p id="status" role="status">Waiting for the Explorer result.</p></header>
+<section id="import-preview" aria-label="Import preview" hidden>
+  <div id="preview-issues"></div>
+  <h2>Column mapping</h2>
+  <div id="preview-mapping"></div>
+  <h2>Source totals</h2>
+  <dl id="preview-counts"></dl>
+  <p id="preview-exclusions" class="note"></p>
+  <h2>Structure sample</h2><div id="preview-structures"></div>
+  <h2>Assay sample</h2><div id="preview-assays"></div>
+  <details id="preview-proof" hidden><summary>Preview checksum (SHA-256)</summary><code id="preview-checksum"></code></details>
+</section>
 <section id="records" aria-label="Explorer result" hidden>
   <dl id="counts"></dl>
   <section aria-labelledby="map-title"><h2 id="map-title">Compound map</h2><div id="map"></div></section>
@@ -90,12 +103,12 @@ function status(message) { $("status").textContent = message; }
 function setTheme(theme) {
   if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
 }
-function totals(values = {}) {
-  $("counts").replaceChildren();
+function totals(values = {}, container = $("counts")) {
+  container.replaceChildren();
   for (const [key, label] of [["source_compounds", "Distinct source compounds"], ["structure_records", "Structure records"], ["assay_observations", "Assay observations"]]) {
     const item = element("div");
     item.append(element("dt", label), element("dd", count(values[key]) ? values[key] : "Unavailable"));
-    $("counts").append(item);
+    container.append(item);
   }
 }
 function mapFigure(summary) {
@@ -172,6 +185,9 @@ function sourceTable(id, title, fields, rows, total) {
   }
   const end = cursor + rows.length;
   box.append(element("p", "Rows " + (cursor + 1) + "–" + end + (count(total) ? " of " + total : ""), "note"));
+  box.append(recordTable(title, fields, rows));
+}
+function recordTable(title, fields, rows) {
   const scroller = element("div", undefined, "scroll"); scroller.tabIndex = 0;
   scroller.setAttribute("aria-label", title + " table");
   const table = element("table", undefined, "source"); table.setAttribute("aria-label", title);
@@ -181,7 +197,66 @@ function sourceTable(id, title, fields, rows, total) {
     const tr = body.insertRow();
     for (const [key] of fields) tr.insertCell().textContent = record[key] ?? "—";
   }
-  scroller.append(table); box.append(scroller);
+  scroller.append(table); return scroller;
+}
+function previewMapping(data, key, label) {
+  const box = $("preview-mapping");
+  box.append(element("h3", label));
+  const fields = data.required_fields?.[key], headers = data.headers?.[key], mapping = data.effective_mapping?.[key];
+  if (!Array.isArray(fields) || !Array.isArray(headers)) {
+    box.append(element("p", "Column information unavailable.", "note")); return;
+  }
+  const available = new Set(headers), used = new Set();
+  const rows = fields.map(field => {
+    const header = mapping?.[field];
+    if (available.has(header)) { used.add(header); return {header, field}; }
+    return {header: header ? header + " (missing)" : "Source header required", field};
+  });
+  box.append(recordTable(label + " column mapping", [["header", "Source header"], ["field", "ChemSpace field"]], rows));
+  const extra = headers.filter(header => !used.has(header));
+  if (extra.length) box.append(element("h3", "Additional source columns"), element("p", extra.join(", "), "note"));
+}
+function previewSample(id, title, fields, data, table, section, total) {
+  const box = $(id);
+  const sampled = data.sample?.[table];
+  if (!data.ready || !Array.isArray(sampled) || sampled.some(row => !object(row))) {
+    box.replaceChildren(element("p", "Sample unavailable.", "note")); return;
+  }
+  const rows = sampled.slice(0, 5).map(row => ({...row}));
+  const hidden = data.sample_omissions?.oversized_cells;
+  if (Array.isArray(hidden)) {
+    const keys = new Set(fields.map(([key]) => key));
+    for (const cell of hidden) {
+      if (cell.table === table && count(cell.row) && cell.row > 0 && cell.row <= rows.length &&
+          keys.has(cell.field) && count(cell.characters)) {
+        rows[cell.row - 1][cell.field] = "Omitted from sample (" + cell.characters + " characters)";
+      }
+    }
+  }
+  box.replaceChildren(element("p", "Showing " + rows.length + (count(total) ? " of " + total : "") + " source records.", "note"));
+  if (data.sample_omissions?.extra_columns?.[section] > 0) box.append(element("p", "Sample shows the required fields. Additional source columns are retained on import.", "note"));
+  if (rows.length) box.append(recordTable(title, fields, rows));
+}
+function showImportPreview(data) {
+  if (typeof data.ready !== "boolean" || !Array.isArray(data.issues)) throw new Error("The import preview is incomplete.");
+  $("preview-issues").replaceChildren();
+  if (data.issues.length) {
+    const issues = element("ul");
+    for (const issue of data.issues) issues.append(element("li", issue));
+    $("preview-issues").append(element("h2", "Issues to review"), issues);
+  }
+  $("preview-mapping").replaceChildren();
+  previewMapping(data, "registry", "Registry");
+  previewMapping(data, "assays", "Assays");
+  const values = data.counts || {};
+  totals(values, $("preview-counts"));
+  $("preview-exclusions").textContent = count(data.excluded_records) ? data.excluded_records + (data.excluded_records === 1 ? " structure record excluded from the map." : " structure records excluded from the map.") : "";
+  previewSample("preview-structures", "Sample structure records", structureFields, data, "compounds", "registry", values.structure_records);
+  previewSample("preview-assays", "Sample assay observations", assayFields, data, "observations", "assays", values.assay_observations);
+  $("preview-proof").hidden = !data.preview_sha256;
+  $("preview-checksum").textContent = data.preview_sha256 || "";
+  $("import-preview").hidden = false;
+  status(data.ready ? "Import preview · Ready to import" : "Import preview · Needs review");
 }
 function updateNavigation() {
   const next = page?.next_cursor;
@@ -199,6 +274,9 @@ function showPage(result, offset) {
   if (result?.isError || envelope?.status === "error") throw new Error(envelope?.error?.message || text || "Explorer tool returned an error.");
   if (envelope?.status !== "success" || !object(envelope.data)) throw new Error("The Explorer result is unavailable.");
   const data = envelope.data;
+  if (tool === "explorer_preview_import" || (!tool && data.required_fields && typeof data.ready === "boolean")) {
+    showImportPreview(data); return;
+  }
   const key = readTools.get(tool);
   if (key && input && input[key] !== data[key]) throw new Error("This page belongs to another map or selection.");
   const shared = tool === handoffTool;
@@ -259,7 +337,7 @@ function onMessage(event) {
   if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
     cancelled = true; finishRequest(); resize?.disconnect();
     window.removeEventListener("message", onMessage);
-    input = null; page = null; $("records").replaceChildren(); status("View closed.");
+    input = null; page = null; $("records").replaceChildren(); $("import-preview").replaceChildren(); status("View closed.");
     post({id: msg.id, result: {}}); return;
   }
   if (msg.method === "ping" && msg.id !== undefined) { post({id: msg.id, result: {}}); return; }
@@ -292,7 +370,7 @@ function onMessage(event) {
       try { showPage(params, cursor); } catch (error) { status(error.message); }
       break;
     case "ui/notifications/tool-cancelled":
-      cancelled = true; finishRequest(); $("records").hidden = true;
+      cancelled = true; finishRequest(); $("records").hidden = true; $("import-preview").hidden = true;
       status("Tool call cancelled." + (typeof params.reason === "string" ? " " + params.reason : "")); break;
   }
 }
