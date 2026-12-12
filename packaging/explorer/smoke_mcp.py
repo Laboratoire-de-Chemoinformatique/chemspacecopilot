@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import os
+import re
 import subprocess
 import tempfile
 from contextlib import asynccontextmanager
@@ -22,14 +23,14 @@ MIME = "text/html;profile=mcp-app"
 
 
 @asynccontextmanager
-async def connect(command, directory, home, *args, workspace_env=None):
+async def connect(command, directory, home, *args, workspace_env=None, session="smoke"):
     from mcp import ClientSession, StdioServerParameters, types
     from mcp.client.stdio import stdio_client
 
     server = StdioServerParameters(
         command=command,
         cwd=directory,
-        args=["--session-id", "smoke", *args],
+        args=["--session-id", session, *args],
         env={
             "HOME": str(home),
             "USERPROFILE": str(home),
@@ -62,6 +63,56 @@ async def call(client, name, **args):
     result = await client.call_tool(name, args)
     assert not result.isError and result.structuredContent["status"] == "success", result.content
     return result.structuredContent["data"]
+
+
+async def check_local_handoff(command, writer_dir, reader_dir, home, workspace, saved):
+    async with connect(
+        command,
+        writer_dir,
+        home,
+        "--local-handoffs",
+        "--run-id",
+        saved["run_id"],
+        workspace_env=workspace,
+    ) as writer:
+        shared = await call(
+            writer, "explorer_share_selection", selection_ref=saved["selection_ref"]
+        )
+        handoff = shared["handoff_ref"]
+        assert re.fullmatch(r"cscopilot://handoffs/[0-9a-f]{64}", handoff)
+        assert shared["membership_sha256"] == saved["membership_sha256"]
+
+    # This client starts after the publisher exits. The reference is the only
+    # information supplied from the publisher; no run or producer session is bound.
+    async with connect(
+        command,
+        reader_dir,
+        home,
+        "--profile=explorer-readonly",
+        "--local-handoffs-if-explorer",
+        workspace_env=workspace,
+        session="handoff-recipient",
+    ) as reader:
+        inventory = {t.name: t for t in (await reader.list_tools()).tools}
+        assert set(inventory) == READS | COMPATIBILITY | {"explorer_open_handoff"}
+        assert inventory["explorer_open_handoff"].annotations.readOnlyHint
+        page = await call(reader, "explorer_open_handoff", handoff_ref=handoff, limit=2)
+        assert page["handoff_ref"] == handoff and page["selection_ref"] == saved["selection_ref"]
+        assert page["membership_sha256"] == saved["membership_sha256"]
+        assert page["selection_sha256"] == shared["selection_sha256"]
+        assert page["counts"] == saved["counts"] and "map_summary" not in page
+        assert [row["compound_id"] for row in page["compounds"]] == ["A", "B"]
+        assert [row["observation_id"] for row in page["observations"]] == ["r01", "r02"]
+        assert page["next_cursor"] == 2
+        last = await call(
+            reader,
+            "explorer_open_handoff",
+            handoff_ref=handoff,
+            cursor=page["next_cursor"],
+            limit=2,
+        )
+        assert [row["observation_id"] for row in last["observations"]] == ["r03"]
+        assert last["next_cursor"] is None
 
 
 async def roundtrip(command, root):
@@ -123,6 +174,7 @@ async def roundtrip(command, root):
             doc = await reader.call_tool("fetch", {"id": identifier})
             assert not doc.isError and doc.structuredContent["text"], doc.content
         assert not (await reader.list_prompts()).prompts
+    await check_local_handoff(command, writer_dir, reader_dir, home, workspace, saved)
 
 
 def main():
@@ -137,7 +189,9 @@ def main():
     for name in ("agno", "torch", "ugtm"):
         assert find_spec(name) is None, f"Use a clean standalone environment; found {name}"
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
+        # macOS can return a temporary root below the /var symlink. Handoffs use
+        # physical workspace paths so source verification can reject linked ancestors.
+        root = Path(temp).resolve()
         if args.without_sdk:
             assert find_spec("mcp") is None
             result = subprocess.run(
@@ -173,7 +227,8 @@ def main():
         assert remote.returncode and "Set USE_S3=false" in remote.stderr, remote.stderr
         asyncio.run(roundtrip(args.command, root))
         print(
-            "Verified installed Explorer MCP profiles, local storage, saved selection, export and Apps resource."
+            "Verified installed Explorer MCP profiles, saved selection, export, Apps resource "
+            "and local handoff between independent client sessions."
         )
 
 
