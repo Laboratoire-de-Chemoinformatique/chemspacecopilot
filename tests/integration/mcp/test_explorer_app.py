@@ -52,11 +52,11 @@ def saved(tmp_path, monkeypatch):
 @asynccontextmanager
 async def connection(saved, extension, *extra, profile="explorer-readonly"):
     scope = ["--session-id", saved["session_id"], "--run-id", saved["run_id"]] if saved else []
+    executable = os.getenv("CHEMSPACE_TEST_MCP_SERVER")
     server = StdioServerParameters(
-        command=sys.executable,
+        command=executable or sys.executable,
         args=[
-            "-m",
-            "cs_copilot.mcp",
+            *([] if executable else ["-m", "cs_copilot.mcp"]),
             "--profile",
             profile,
             *scope,
@@ -141,7 +141,9 @@ def test_app_negotiation_keeps_native_tool_and_result(saved, extension, resource
 @asynccontextmanager
 async def browser_host(browser_api, tool, asset, call_tool):
     async with browser_api() as playwright:
-        executable = shutil.which("chromium") or playwright.chromium.executable_path
+        executable = playwright.chromium.executable_path
+        if not Path(executable).is_file():
+            executable = shutil.which("chromium") or executable
         browser = await playwright.chromium.launch(executable_path=executable)
         try:
             page = await browser.new_page(viewport={"width": 1000, "height": 950})
