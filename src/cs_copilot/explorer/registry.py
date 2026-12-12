@@ -22,10 +22,18 @@ _OBSERVATION_COLUMNS = (
 REQUIRED_FIELDS = {"registry": _REGISTRY_COLUMNS, "assays": _OBSERVATION_COLUMNS}
 _SAMPLE_ROWS = 5
 _SAMPLE_CELL_CHARS = 512
+_HEADER_COUNT = 32
+_HEADER_CHARS = 128
 
 
 class ImportValidationError(ValueError):
     """The original source files or their proposed field mapping failed validation."""
+
+
+def _label(name):
+    if isinstance(name, str) and len(name) > _HEADER_CHARS:
+        return f"<name of {len(name)} characters>"
+    return repr(name)
 
 
 def _effective_mapping(column_mapping, issues):
@@ -39,7 +47,9 @@ def _effective_mapping(column_mapping, issues):
         return effective
     for section, overrides in column_mapping.items():
         if section not in effective:
-            issues.append(f"Unknown column_mapping section {section!r}; use registry or assays")
+            issues.append(
+                f"Unknown column_mapping section {_label(section)}; use registry or assays"
+            )
             continue
         if not isinstance(overrides, dict):
             issues.append(
@@ -48,7 +58,9 @@ def _effective_mapping(column_mapping, issues):
             continue
         for field, source in overrides.items():
             if field not in effective[section]:
-                issues.append(f"Unknown canonical field {field!r} in column_mapping.{section}")
+                issues.append(
+                    f"Unknown canonical field {_label(field)} in column_mapping.{section}"
+                )
             elif not isinstance(source, str) or not source.strip():
                 issues.append(
                     f"column_mapping.{section}.{field} requires a nonempty source header name"
@@ -56,7 +68,9 @@ def _effective_mapping(column_mapping, issues):
             else:
                 effective[section][field] = source
     for section, fields in effective.items():
-        repeated = [source for source, count in Counter(fields.values()).items() if count > 1]
+        repeated = [
+            _label(source) for source, count in Counter(fields.values()).items() if count > 1
+        ]
         if repeated:
             issues.append(
                 f"{section} maps multiple required fields to the same source column: {repeated!r}"
@@ -76,7 +90,9 @@ def _open_csv(data: bytes, mapping: dict[str, str], label: str, headers: dict) -
             raise ValueError(f"{label} contains empty or duplicate column names")
         inverse = {source: field for field, source in mapping.items()}
         missing = [
-            f"{field} ({source!r})" for field, source in mapping.items() if source not in header
+            f"{field} ({_label(source)})"
+            for field, source in mapping.items()
+            if source not in header
         ]
         if missing:
             raise ValueError(
@@ -246,7 +262,37 @@ def _sample(table, rows, fields, oversized):
     return sample
 
 
-def _prepare(registry_csv, assays_csv, structures_sdf, column_mapping):
+def _header_preview(header, fields):
+    present = set(header)
+    mapped = {
+        field: {
+            "present": name in present,
+            "source_characters": len(name),
+            "displayed": len(name) <= _HEADER_CHARS,
+        }
+        for field, name in fields.items()
+    }
+    wanted = {name for field, name in fields.items() if mapped[field]["displayed"]}
+    # Reserve a slot for each mapped column, including ones far to the right.
+    chosen = set()
+    for i, name in enumerate(header):
+        if name in wanted:
+            chosen.add(i)
+            wanted.remove(name)
+    for i, name in enumerate(header):
+        if len(chosen) >= _HEADER_COUNT:
+            break
+        if len(name) <= _HEADER_CHARS:
+            chosen.add(i)
+    return [header[i] for i in sorted(chosen)], {
+        "total": len(header),
+        "omitted": len(header) - len(chosen),
+        "oversized": sum(len(name) > _HEADER_CHARS for name in header),
+        "mapped_fields": mapped,
+    }
+
+
+def _prepare(registry_csv, assays_csv, structures_sdf, column_mapping, *, public):
     issues = []
     headers = {section: [] for section in REQUIRED_FIELDS}
     effective = _effective_mapping(column_mapping, issues)
@@ -260,6 +306,8 @@ def _prepare(registry_csv, assays_csv, structures_sdf, column_mapping):
         "sample_limits": {
             "rows_per_table": _SAMPLE_ROWS,
             "characters_per_cell": _SAMPLE_CELL_CHARS,
+            "headers_per_table": _HEADER_COUNT,
+            "characters_per_header": _HEADER_CHARS,
         },
         "sample_omissions": {"extra_columns": {}, "oversized_cells": []},
         "counts": None,
@@ -280,6 +328,18 @@ def _prepare(registry_csv, assays_csv, structures_sdf, column_mapping):
         section: len(set(fields).difference(effective[section].values()))
         for section, fields in headers.items()
     }
+    preview["header_summary"] = {}
+    display_headers = {}
+    for section, fields in effective.items():
+        display_headers[section], preview["header_summary"][section] = _header_preview(
+            headers[section], fields
+        )
+    if public:
+        preview["headers"] = display_headers
+        preview["effective_mapping"] = {
+            section: {field: name for field, name in fields.items() if len(name) <= _HEADER_CHARS}
+            for section, fields in effective.items()
+        }
     if issues:
         preview["issues"] = _bounded_issues(issues)
         return None, preview
@@ -326,7 +386,7 @@ def preview_import(
     column_mapping: dict | None = None,
 ) -> dict:
     """Validate the original files and describe their selected headers, values and full population."""
-    _, preview = _prepare(registry_csv, assays_csv, structures_sdf, column_mapping)
+    _, preview = _prepare(registry_csv, assays_csv, structures_sdf, column_mapping, public=True)
     return preview
 
 
@@ -337,8 +397,10 @@ def prepare_import(
     *,
     column_mapping: dict | None = None,
 ) -> tuple[dict, dict]:
-    """Return the canonical records and their exact preview, or raise before publication."""
-    records, preview = _prepare(registry_csv, assays_csv, structures_sdf, column_mapping)
+    """Return canonical records with the complete effective mapping for durable import."""
+    records, preview = _prepare(
+        registry_csv, assays_csv, structures_sdf, column_mapping, public=False
+    )
     if records is None:
         raise ImportValidationError(" ".join(preview["issues"]))
     return records, preview

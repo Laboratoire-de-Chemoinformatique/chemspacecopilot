@@ -1,4 +1,5 @@
 import io
+import json
 from importlib.resources import files
 
 import pytest
@@ -160,6 +161,57 @@ def test_preview_data_errors_keep_headers_and_reject_acceptance():
             "smiles",
         ]
         assert error in " ".join(preview["issues"])
+
+
+def test_wide_table_preview_keeps_late_required_headers_and_full_import_binding():
+    extras = [f"descriptor_{i:04d}_" + "x" * 48 for i in range(2048)]
+    long_name = "external_identifier_" + "a" * 512
+    header = [*extras, "Batch number", long_name, "smiles"]
+    registry = (
+        ",".join(header) + "\n" + ",".join(["7"] * len(extras) + ["01", "0001", "CCO"]) + "\n"
+    ).encode()
+    assays = ASSAYS.splitlines(keepends=True)[0]
+    mapping = {"registry": {"compound_id": long_name, "batch_id": "Batch number"}}
+    public = preview_import(registry, assays, column_mapping=mapping)
+    records, internal = prepare_import(registry, assays, column_mapping=mapping)
+    assert public["ready"] and public["preview_sha256"] == internal[
+        "preview_sha256"
+    ] == preview_digest(registry, assays, column_mapping=mapping)
+    assert (
+        internal["headers"]["registry"] == header
+        and internal["effective_mapping"]["registry"]["compound_id"] == long_name
+    )
+    assert all(records["compounds"][0][key] == "7" for key in extras)
+    assert public["headers"]["registry"] == [*extras[:30], "Batch number", "smiles"]
+    assert public["effective_mapping"]["registry"] == {
+        "batch_id": "Batch number",
+        "smiles": "smiles",
+    }
+    summary = public["header_summary"]["registry"]
+    assert (summary["total"], summary["omitted"], summary["oversized"]) == (
+        len(header),
+        len(header) - 32,
+        1,
+    )
+    assert summary["mapped_fields"]["compound_id"] == {
+        "present": True,
+        "displayed": False,
+        "source_characters": len(long_name),
+    }
+    assert len(json.dumps(public).encode()) < 12_000
+    assert long_name not in json.dumps(public)
+    missing = preview_import(
+        registry,
+        assays,
+        column_mapping={
+            "registry": {"compound_id": long_name + "missing", "batch_id": "Batch number"}
+        },
+    )
+    assert (
+        not missing["ready"]
+        and not missing["header_summary"]["registry"]["mapped_fields"]["compound_id"]["present"]
+    )
+    assert long_name not in json.dumps(missing)
 
 
 def test_parse_preserves_raw_rows_stereochemistry_bounds_and_exclusions():
