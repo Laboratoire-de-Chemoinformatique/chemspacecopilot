@@ -240,7 +240,9 @@ dataset readers also reopened the generated SDF and assay CSV. The two
 structures retained their opposite stereochemistry and custom SD properties.
 The three observations retained their original IDs, values, qualifiers and units.
 
-The same three host checks passed against the released 0.5.3 wheel. The compatibility workflow checks both that pinned source revision and the current `main` of AxelRolov/MedChAImist, logging the exact revision used by each job.
+The same three host checks passed against the 0.5.3 wheel. The native client and release are private. Public pull requests test the generated MedChAImist server configuration and its pinned public MCP adapter against both ChemSpace distributions. A fresh read-only client reopens the saved N6 selection and verifies the two library counts, membership digest and ChEMBL observations.
+
+To exercise the native loader and workbench locally, use the `MEDCHAIMIST_PYTHON` command above. For a trusted CI run, a maintainer can configure `MEDCHAIMIST_READ_TOKEN` with read-only contents access to `AxelRolov/MedChAImist` and manually dispatch **MedChAImist compatibility** on the default branch. That job checks the SHA-256 of the 0.5.3 wheel and logs the commit of the current MedChAImist `main`. Pull requests do not use this credential.
 
 The headless Chromium check opens the released workbench, verifies the nine plotted cells, structure and assay rows, and membership checksum, then repeats after a server restart. A new profile normally requires model discovery to enter the workbench. The test supplies a loopback model catalog and verifies that it receives only discovery requests. Activate the full ChemSpace MCP environment, install Chromium and run the following from the checkout. The screenshot path is optional.
 

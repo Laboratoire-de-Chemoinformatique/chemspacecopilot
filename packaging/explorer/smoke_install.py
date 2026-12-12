@@ -15,7 +15,9 @@ from rdkit import Chem
 
 def smoke(command: str, full_cli: str | None = None):
     with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
+        # macOS temp paths can start with /var -> /private/var. Pass the same
+        # physical workspace to the CLI and to the run-completion subprocess.
+        root = Path(directory).resolve(strict=True)
         first, second = root / "first", root / "second"
         first.mkdir()
         second.mkdir()
