@@ -29,6 +29,20 @@ Add the printed `chemspace-explorer` entry to MedChAImist’s existing `mcp_serv
 
 Start MedChAImist with this configuration. In **Settings → MCP servers**, check that `chemspace-explorer` connects. In Plan-Execute, ask “Use explorer_get_selection on SELECTION_REF and list each compound’s original isomeric SMILES, batch ID and the reported qualifier for each observation.” The pinned host code also accepts `agents: ["chemist"]` for its chemist specialist. [Host tool assignment](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/registry.py#L642-L658)
 
+## Receive local handoff links from Codex or Claude Code
+
+If you want to open links across chats, generate a read-only server entry for the same ChemSpace workspace. Use the path of the server installed on the MedChAImist backend machine, under the same OS account as the sharing client.
+
+```sh
+python examples/medchaimist/selection.py config --local-handoffs \
+  --workspace /absolute/path/to/chemspace-workspace \
+  --command /absolute/path/to/chemspace-explorer-mcp
+```
+
+Use that entry in MedChAImist's native MCP settings. In Codex or Claude Code ask for a **local handoff link** to a saved selection. In MedChAImist ask **“Open this link using explorer_open_handoff and show the original assay rows.”** The link is enough to read the selection in a fresh chat. For a workbench table of selected map nodes, structures, assays and provenance, pass the same link to `selection.py show` using the MedChAImist interpreter. Pass it to `selection.py read` with `--cursor` and `--limit` to read a particular page.
+
+MedChAImist can also create a link. Add `--local-handoffs` to a writable server entry attached to the source run. Ask the chemist agent to share the saved selection, or run `selection.py share SELECTION_REF` with the MedChAImist interpreter.
+
 ## Save a selection from MedChAImist
 
 Add `--profile explorer` to the configuration command above to let the host import datasets, open maps, save selections and export source records. In MedChAImist, ask “On MAP_REF, save node N7 as Stereo pair and return its ChemSpace selection reference.” The resulting selection is available to the other clients that can access this ChemSpace run. Use `explorer-readonly` for a connection that only needs inspection.

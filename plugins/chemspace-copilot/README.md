@@ -6,7 +6,7 @@ Install Codex CLI, Claude Code, or both, and sign in to the client with your usu
 
 ```sh
 python3.12 -m venv ~/.venvs/chemspace-explorer
-~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.0-py3-none-any.whl[mcp]'
+~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc1-py3-none-any.whl[mcp]'
 ~/.venvs/chemspace-explorer/bin/chemspace-explorer setup codex claude
 ```
 
@@ -37,14 +37,15 @@ Use `codex plugin remove chemspace-copilot@chemspace-local` or `claude plugin un
 
 For a manually managed MCP installation, sample client configurations are in `examples/mcp/claude_code.json` and `examples/mcp/codex.toml`. A developer who already registered the source checkout directly can continue using `chemspace-copilot@personal` in Codex or `chemspace-copilot@chemspace` in Claude Code. Choose one installation method per client to keep the tool list clear.
 
-## Continue a saved selection in another client
+## Open a saved selection in another client
 
-Use the same data directory for both clients. Start the second client with the
-session and run IDs that created the selection set in `SESSION_ID` and
-`CS_COPILOT_RUN_ID` respectively. Supply the saved selection URI to the skill.
-A run on a different machine requires shared authorized storage. Keep the run
-variable unset to start a fresh run. Codex forwards these optional IDs and
-`CHEMSPACE_WORKSPACE` from its environment when it starts the MCP server.
-Restart the client after changing the variables.
+Set up both clients under the same operating-system account with the same local Explorer workspace.
 
-For example, in Claude Code ask “Use ChemSpace Explorer to import these registry and assay files, open the map and save N7 as Stereo pair.” In a fresh Codex session connected to the same ChemSpace run, ask “Open SELECTION_REF, compare it with the whole map, then export the original structures and assay rows.” Stock MedChAImist can reopen that selection through its native MCP settings. All three clients call the same ChemSpace service. [MedChAImist setup](../../examples/medchaimist/README.md)
+1. In Claude Code, ask **“Save N7 from the open map as Stereo pair and give me a local handoff link for Codex.”**
+2. Start a fresh Codex chat, paste the `cscopilot://handoffs/…` link and ask **“Open this selection in ChemSpace. Show the original structures and assay measurements, including qualifiers.”**
+
+This works in either direction. The second client reads the selected records and can page through them. Each read checks the saved selection and its membership against the source. Both clients keep their own active runs. Local handoffs were verified on Linux. They require directory-relative file access with symlink protection, which native Windows Python does not provide.
+
+If you installed a previous candidate, update the wheel, rerun setup and restart the clients to load the new tools.
+
+To **compare with the whole map or export from the source run**, connect the second client to that run explicitly. Use the same workspace, set `SESSION_ID` and `CS_COPILOT_RUN_ID` to the values returned on save, restart the client and supply the original `selection_ref`. Stock MedChAImist can also read a local handoff through its existing MCP settings. [MedChAImist setup](../../examples/medchaimist/README.md)

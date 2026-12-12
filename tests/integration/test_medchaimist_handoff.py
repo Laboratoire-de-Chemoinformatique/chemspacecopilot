@@ -14,6 +14,7 @@ EXAMPLE = Path(__file__).resolve().parents[2] / "examples/medchaimist/selection.
 
 
 def config(workspace, session, run_id, server, *options):
+    scope = ["--session-id", session, "--run-id", run_id] if session and run_id else []
     output = subprocess.run(
         [
             sys.executable,
@@ -21,10 +22,7 @@ def config(workspace, session, run_id, server, *options):
             "config",
             "--workspace",
             str(workspace),
-            "--session-id",
-            session,
-            "--run-id",
-            run_id,
+            *scope,
             "--command",
             str(server),
             *options,
@@ -53,6 +51,11 @@ def test_connection_pins_the_local_readonly_profile(tmp_path):
     ]
     assert spec["env"] == {"CHEMSPACE_WORKSPACE": str(tmp_path.resolve()), "USE_S3": "false"}
     assert spec["agents"] == ["chemist"]
+
+
+def test_local_handoff_config_only_needs_a_workspace(tmp_path):
+    spec = config(tmp_path, None, None, sys.executable, "--local-handoffs")["chemspace-explorer"]
+    assert spec["args"] == ["--profile", "explorer-readonly", "--local-handoffs"]
 
 
 @pytest.mark.skipif(
@@ -87,6 +90,60 @@ def test_native_medchaimist_saves_and_reopens_selection(tmp_path, monkeypatch):
         authored["selection_ref"]
     ]
     verify_native_readback(tmp_path, workspace, authored, environment=os.environ)
+
+    # The unmodified host opens a link without being attached to its source run.
+    # Use the same MCP tool loader as the MedChAImist chat to create the link.
+    server = json.loads(host_env["MCP_SERVERS_JSON"])["chemspace-explorer"]["command"]
+    source = config(
+        workspace,
+        authored["session_id"],
+        authored["run_id"],
+        server,
+        "--profile",
+        "explorer",
+        "--local-handoffs",
+    )
+    shared = run_host_command(
+        tmp_path,
+        interpreter,
+        {**host_env, "MCP_SERVERS_JSON": json.dumps(source)},
+        [str(EXAMPLE), "share", authored["selection_ref"]],
+    )
+    reader = config(workspace, None, None, server, "--local-handoffs")
+    unbound = {**host_env, "MCP_SERVERS_JSON": json.dumps(reader)}
+    for name in ("CS_COPILOT_RUN_ID", "SESSION_ID", "CHEMSPACE_WORKSPACE"):
+        unbound.pop(name, None)
+    handoff = shared["handoff_ref"]
+    opened = run_host_command(
+        tmp_path, interpreter, unbound, [str(EXAMPLE), "read", handoff, "--cursor", "1"]
+    )
+    assert opened["selection_ref"] == authored["selection_ref"]
+    assert opened["membership_sha256"] == authored["membership_sha256"]
+    assert [(r["observation_id"], r["relation"]) for r in opened["observations"]] == [("r02", "<")]
+    assert "map_summary" not in opened
+    shown = run_host_command(tmp_path, interpreter, unbound, [str(EXAMPLE), "show", handoff])
+    assert shown["selection_ref"] == authored["selection_ref"]
+    assert shown["source_run_id"] == authored["run_id"]
+    events = run_host_command(
+        tmp_path,
+        interpreter,
+        unbound,
+        [
+            "-c",
+            "from medchaimist.session import store; import json,sys; "
+            "print(json.dumps(store.load(sys.argv[1]).turns[0].events))",
+            shown["thread_id"],
+        ],
+    )
+    assert handoff not in json.dumps(events)
+    nodes = [
+        event["data"]["data"]["rows"]
+        for event in events
+        if event["type"] == "artifact"
+        and event["data"]["kind"] == "table"
+        and event["data"]["data"]["caption"] == "Selected compounds per map node"
+    ]
+    assert nodes == [[{"node": "N7", "compound_count": 2}]]
 
 
 def native_host(tmp_path, workspace, saved, environment, *, profile="explorer-readonly"):

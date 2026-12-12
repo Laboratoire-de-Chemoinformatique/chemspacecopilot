@@ -1,6 +1,6 @@
 # Connect a client to ChemSpace Explorer
 
-Codex, ChatGPT, Claude and MedChAImist act as clients. ChemSpace Copilot is the MCP server. It owns each dataset, map, saved selection and export. A client that has access to the same workspace, session and run can reopen a selection by reference. The Explorer instance that runs inside each local client may be a separate process.
+Codex, ChatGPT, Claude and MedChAImist act as clients. ChemSpace Copilot is the MCP server. It owns each dataset, map, saved selection and export. A client attached to the source run can reopen a selection by its artifact reference. Local clients under the same OS account can also read an explicitly shared selection across separate runs using a handoff link and the same workspace.
 
 | Client | How it calls ChemSpace | Verification |
 | --- | --- | --- |
@@ -14,6 +14,12 @@ Codex, ChatGPT, Claude and MedChAImist act as clients. ChemSpace Copilot is the 
 Both native plugins were tested on Linux from full and CPU wheels installed outside the checkout. The tests ran setup twice, started both clients in a fresh project without the server on PATH or a workspace environment variable, and compared the selection checksum and original assay rows. A pre-existing unrelated plugin and its settings survived. Claude Code used scripted local model responses. Signed-in subscription entitlement and usage limits are managed by the host. The CPU server also passed the stock MedChAImist client tests against released 0.5.3 and the current main checkout. Its read-only HTTP endpoint returned 401 without a valid credential and returned the saved N7 records to an authorized MCP client.
 
 For the N7 example, verify two original stereoisomers A/A1 and B/B1, and three observations r01 (= 10 nM), r02 (< 10 nM) and r03 (= 20 nM). The selection reference and membership checksum identify the result across clients. The source checkout includes local setup in `plugins/chemspace-copilot/README.md` and `examples/medchaimist/README.md`. The remote setup is in `examples/mcp/chatgpt_remote.md`. [MedChAImist source](https://github.com/AxelRolov/MedChAImist/tree/main) · [ChatGPT developer mode](https://platform.openai.com/docs/guides/developer-mode) · [Claude custom connectors](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp)
+
+## Local selection handoffs
+
+The installed plugins enable `explorer_share_selection` on a writable Explorer connection and `explorer_open_handoff` on either Explorer profile. For a manually configured local stdio server, add `--local-handoffs` for this capability. The read returns selected source rows, selected compound counts by map node where available, and the original selection and membership checksums. Paging rechecks the source. Ordinary resource reads, search and fetch remain scoped to the receiving run.
+
+The link is local to the account and workspace path where it was created. Linux tests cover separate chats, client restarts and working directories. The host filesystem must support opening local files relative to a directory descriptor without following symbolic links. Native Windows Python lacks that capability. Remote HTTP clients use their configured access to the source run. To compare with the rest of a map or export the original SDF and CSV, open the source run with its session and run IDs.
 
 ## Local restore drill
 

@@ -37,9 +37,11 @@ python -m pip install './packaging/explorer[mcp]'
 chemspace-explorer setup codex claude
 ```
 
-If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.0-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. Restart Codex or Claude Code after setup and ask it to open the bundled map.
+If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.1rc1-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. Restart Codex or Claude Code after setup and ask it to open the bundled map.
 
 MedChAImist can use the same local `chemspace-explorer-mcp` executable in its existing MCP server settings. The CPU server supports the `explorer` and `explorer-readonly` profiles. Full ChemSpace also supports the broader Agno and scientific workflows. [Client compatibility](../testing/explorer-clients.md)
+
+To move a selection between chats, ask the first client to save a map region and **give you a local handoff link**. Paste the link into the second client and ask it to show the selected compounds and original measurements. Both clients use the same OS account and configured local workspace. The link opens one saved selection, including later pages, while each chat keeps its own run. For operations on the full source map, connect to the original session and run.
 
 ## Run the standalone Explorer with Docker
 
@@ -140,7 +142,7 @@ The reader verifies the source files, dataset snapshot, model checksum and regis
 
 Keep the returned artifact reference, session ID and workspace. The default local directory is `~/.local/share/chemspace-copilot`. Set `CHEMSPACE_WORKSPACE` to a shared absolute directory or pass `--workspace` on each Explorer command. The session defaults to `SESSION_ID` or `explorer`. Use `--session-id` to override it.
 
-A fresh CLI process can reopen a selection from another working directory using the same workspace and session. The artifact reference supplies the run ID. Import starts a new run by default. To import into an existing one, pass its `--run-id` and owning session. When sharing the result with a local MCP client, configure that server with the same workspace, session and run ID.
+A fresh CLI process can reopen a selection from another working directory using the same workspace and session. The artifact reference supplies the run ID. Import starts a new run by default. To import into an existing one, pass its `--run-id` and owning session. A local plugin can read an explicitly shared selection using its handoff link. To use the source run's regular tools and resources, configure the MCP server with that workspace, session and run ID.
 
 ### Private project pins
 

@@ -10,7 +10,9 @@ from uuid import uuid4
 SERVER_NAME = "chemspace-explorer"
 
 
-def server_config(workspace, session_id, run_id, command, profile="explorer-readonly"):
+def server_config(
+    workspace, session_id, run_id, command, profile="explorer-readonly", *, local_handoffs=False
+):
     """Produce the flat server map expected by MedChAImist's MCP_SERVERS_JSON."""
     if command is None:
         executable = shutil.which("cscopilot-mcp") or shutil.which("chemspace-explorer-mcp")
@@ -25,18 +27,18 @@ def server_config(workspace, session_id, run_id, command, profile="explorer-read
     workspace = Path(workspace).expanduser().resolve(strict=True)
     if not workspace.is_dir():
         raise ValueError("The Explorer workspace must be a directory")
+    if bool(session_id) != bool(run_id) or not (session_id or local_handoffs):
+        raise ValueError("Supply both --session-id and --run-id, or use --local-handoffs.")
+    args = ["--profile", profile]
+    if session_id:
+        args.extend(["--session-id", session_id, "--run-id", run_id])
+    if local_handoffs:
+        args.append("--local-handoffs")
     return {
         SERVER_NAME: {
             "transport": "stdio",
             "command": os.path.abspath(executable),
-            "args": [
-                "--profile",
-                profile,
-                "--session-id",
-                session_id,
-                "--run-id",
-                run_id,
-            ],
+            "args": args,
             "env": {"CHEMSPACE_WORKSPACE": str(workspace), "USE_S3": "false"},
             "agents": ["chemist"],
         }
@@ -61,10 +63,18 @@ def _call_explorer(name, arguments):
     )
 
 
+def _selection_tool(reference):
+    if reference.startswith("cscopilot://handoffs/"):
+        return "explorer_open_handoff", "handoff_ref"
+    return "explorer_get_selection", "selection_ref"
+
+
 def read_selection(selection_ref, cursor, limit):
-    return _call_explorer(
-        "explorer_get_selection", {"selection_ref": selection_ref, "cursor": cursor, "limit": limit}
-    )
+    tool, key = _selection_tool(selection_ref)
+    result = _call_explorer(tool, {key: selection_ref, "cursor": cursor, "limit": limit})
+    if result.get(key) != selection_ref:
+        raise ValueError("ChemSpace returned a different selection reference")
+    return result
 
 
 def _region_plot(summary):
@@ -137,14 +147,24 @@ def show_selection(selection_ref):
 
     limit = min(MAX_TABLE_ROWS, 500)
     call_id = events.new_call_id()
-    args = {"selection_ref": selection_ref, "cursor": 0, "limit": limit}
-    request = events.tool_call(call_id, "explorer_get_selection", args)
     data = read_selection(selection_ref, 0, limit)
-    if data["selection_ref"] != selection_ref:
-        raise ValueError("ChemSpace returned a different selection reference")
+    tool, key = _selection_tool(selection_ref)
+    # The persistent workbench transcript needs the source identity only.
+    args = {
+        key: selection_ref if key == "selection_ref" else "[private local handoff]",
+        "cursor": 0,
+        "limit": limit,
+    }
+    request = events.tool_call(call_id, tool, args)
     counts = data["counts"]
     plot = _region_plot(data.get("map_summary"))
     artifacts = [plot] if plot else []
+    occupancy = data.get("selection_nodes")
+    if occupancy and occupancy["nodes"]:
+        label = "Selected compounds per map node"
+        if not occupancy["complete"]:
+            label += " (preview)"
+        artifacts.append(table(occupancy["nodes"], caption=label))
     structures = _source_table(
         data["compounds"], counts["structure_records"], "Source structures and batches"
     )
@@ -157,7 +177,7 @@ def show_selection(selection_ref):
         f"Showing {len(data['compounds'])} of {_count(counts['structure_records'], 'structure record')} "
         f"and {len(data['observations'])} of {_count(counts['assay_observations'], 'assay observation')}."
     )
-    if not plot:
+    if not plot and occupancy is None:
         detail += " The source map summary is unavailable."
     if not counts["source_compounds"]:
         detail += " The saved selection is empty."
@@ -170,7 +190,7 @@ def show_selection(selection_ref):
         "source_run_id": data["run_id"],
         "dataset_ref": data["dataset_ref"],
         "map_ref": data["map_ref"],
-        "selection_ref": selection_ref,
+        "selection_ref": data["selection_ref"],
         "membership_sha256": data["membership_sha256"],
         "figure_ref": data.get("figure_ref"),
         "view_ref": data.get("view_ref"),
@@ -189,7 +209,7 @@ def show_selection(selection_ref):
             summary += " · " + ", ".join(selected_nodes[:9])
     response = events.tool_result(
         call_id,
-        "explorer_get_selection",
+        tool,
         summary=detail,
         preview=data["membership_sha256"],
         artifacts=artifacts,
@@ -218,8 +238,13 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     configure = commands.add_parser("config", help="Print a local MedChAImist MCP configuration")
     configure.add_argument("--workspace", required=True, type=Path)
-    configure.add_argument("--session-id", required=True)
-    configure.add_argument("--run-id", required=True)
+    configure.add_argument("--session-id")
+    configure.add_argument("--run-id")
+    configure.add_argument(
+        "--local-handoffs",
+        action="store_true",
+        help="Open explicitly shared local selections from this workspace by handoff link.",
+    )
     configure.add_argument(
         "--command",
         help="Absolute server path, or discover the full or CPU ChemSpace server on PATH",
@@ -238,6 +263,8 @@ def main():
         "--node", action="append", required=True, help="Map node to include (repeatable)"
     )
     save.add_argument("--name", required=True, help="Name for the saved selection")
+    share = commands.add_parser("share", help="Create a local handoff for a saved selection")
+    share.add_argument("selection_ref")
     reader = commands.add_parser("read", help="Reopen a selection through the native host adapter")
     reader.add_argument("selection_ref")
     reader.add_argument("--cursor", type=int, default=0)
@@ -250,7 +277,12 @@ def main():
     try:
         if args.action == "config":
             result = server_config(
-                args.workspace, args.session_id, args.run_id, args.command, args.profile
+                args.workspace,
+                args.session_id,
+                args.run_id,
+                args.command,
+                args.profile,
+                local_handoffs=args.local_handoffs,
             )
         elif args.action == "save":
             result = _call_explorer(
@@ -263,6 +295,10 @@ def main():
             )
         elif args.action == "show":
             result = show_selection(args.selection_ref)
+        elif args.action == "share":
+            result = _call_explorer(
+                "explorer_share_selection", {"selection_ref": args.selection_ref}
+            )
         else:
             result = read_selection(args.selection_ref, args.cursor, args.limit)
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
