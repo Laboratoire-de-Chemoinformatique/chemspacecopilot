@@ -162,7 +162,7 @@ async def browser_host(browser_api, tool, asset, call_tool, *, secure=False):
             page.on("request", lambda req: external.append(req.url))
 
             async def open_view(result, arguments, tool_definition=tool):
-                await page.evaluate(
+                generation = await page.evaluate(
                     "settings => boot(settings)",
                     {
                         "html": asset.text,
@@ -172,6 +172,9 @@ async def browser_host(browser_api, tool, asset, call_tool, *, secure=False):
                         "args": arguments,
                         "first": result,
                     },
+                )
+                await page.wait_for_function(
+                    "g => window.deliveredGeneration === g", arg=generation
                 )
 
             yield page, open_view, external
@@ -414,7 +417,8 @@ def test_on_demand_drawings_match_the_displayed_structures_and_scope(saved):
                     await expect(frame.locator("#structures")).to_contain_text("C[C@H](O)")
                 batch_args = {"map_ref": multi_batch["map_ref"], "cursor": 0, "limit": 5}
                 await mount(await fetch(inspect, batch_args), batch_args, tools[inspect])
-                await show.click()
+                await expect(frame.locator("#structures")).to_contain_text("Rows 1–5 of 5")
+                await show.press("Enter")
                 await expect(frame.locator("#drawing-status")).to_contain_text(
                     "3 of 4 drawings verified in this preview of 5"
                 )

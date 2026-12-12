@@ -4,15 +4,22 @@
 <iframe title="ChemSpace Explorer" sandbox="allow-scripts"></iframe>
 <script>
 "use strict";
-const frame = document.querySelector("iframe");
-let configuration, initialized = false;
+let frame = document.querySelector("iframe");
+let configuration, initialized = false, generation = 0;
 window.events = [];
 function send(message) {
   events.push({from:"host", message});
   frame.contentWindow.postMessage({jsonrpc:"2.0", ...message}, "*");
 }
 function notify(method, params) { send({method, params}); }
-function boot(settings) { initialized = false; configuration = settings; frame.srcdoc = settings.html; }
+function boot(settings) {
+  initialized = false; configuration = settings;
+  // A new WindowProxy keeps late messages or pointer events from the previous mount out of this view.
+  const fresh = document.createElement("iframe");
+  fresh.title = frame.title; fresh.setAttribute("sandbox", "allow-scripts"); fresh.srcdoc = settings.html;
+  frame.replaceWith(fresh); frame = fresh;
+  return ++generation;
+}
 addEventListener("message", async event => {
   if (event.source !== frame.contentWindow || event.data?.jsonrpc !== "2.0") return;
   events.push({from:"view", message:event.data});
@@ -24,8 +31,10 @@ addEventListener("message", async event => {
     initialized = true;
     notify("ui/notifications/tool-input", {arguments:configuration.args});
     notify("ui/notifications/tool-result", configuration.first);
+    window.deliveredGeneration = generation;
   } else if (method === "tools/call" && initialized) {
-    send({id, result:await nativeRead(params)});
+    const caller = event.source, reply = await nativeRead(params);
+    if (caller === frame.contentWindow) send({id, result:reply});
   } else if (method === "ui/notifications/size-changed" && Number.isFinite(params.height)) {
     frame.style.height = Math.ceil(params.height) + "px";
   } else if (id === "end" && result) {
