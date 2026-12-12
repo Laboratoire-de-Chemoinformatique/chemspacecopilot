@@ -18,4 +18,6 @@ With Codex or Claude Code installed, run `chemspace-explorer setup codex`, `chem
 
 The standalone server defaults to the local CLI’s workspace (`~/.local/share/chemspace-copilot`). Set `CHEMSPACE_WORKSPACE` to select another local workspace. Use the full server for S3-backed runs.
 
+To connect a hosted app to a private read-only run, the operator can configure an HTTPS MCP endpoint and their lab’s OAuth identity provider. Check its public discovery before logging in with `chemspace-explorer check-connection --url RESOURCE_URL --issuer ISSUER_URL --scope SCOPE`. The public endpoint, issuer and required scope come from the deployment.
+
 Both profiles support run-scoped search/fetch and Explorer resources, including the interactive view for compatible MCP Apps hosts. The full `cscopilot-mcp` server also provides catalog workflows, generic specialist prompts, additional scientific toolkits and the Agno team. [Explorer guide](https://github.com/Laboratoire-de-Chemoinformatique/chemspacecopilot/blob/main/docs/getting-started/explorer.md)

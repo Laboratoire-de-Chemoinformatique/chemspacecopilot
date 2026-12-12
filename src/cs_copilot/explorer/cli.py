@@ -38,6 +38,14 @@ def add_commands(commands):
     )
     _scope_options(explorer)
     actions = explorer.add_subparsers(dest="action", required=True)
+    connection = actions.add_parser(
+        "check-connection", help="Verify a remote Explorer's public OAuth discovery before sign-in."
+    )
+    connection.add_argument("--url", required=True, help="Public HTTPS MCP resource URL.")
+    connection.add_argument("--issuer", required=True, help="Expected OAuth issuer URL.")
+    connection.add_argument(
+        "--scope", action="append", default=[], help="Check an expected scope. Repeatable."
+    )
     from .project_pins import add_project_commands
 
     add_project_commands(actions, _scope_options)
@@ -366,6 +374,10 @@ def _doctor(root: Path, distribution: str) -> dict:
 
 def execute(args, *, distribution="cs-copilot") -> dict:
     """Resolve CLI state for this invocation and delegate to the shared Explorer service."""
+    if getattr(args, "action", None) == "check-connection":
+        from cs_copilot.mcp.discovery import check_connection
+
+        return check_connection(args.url, args.issuer, args.scope)
     if getattr(args, "action", None) in {"preview", "import"}:
         inputs = _inputs(args)
         mapping = _column_mapping(args.column_mapping)

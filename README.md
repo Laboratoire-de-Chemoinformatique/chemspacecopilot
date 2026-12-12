@@ -90,7 +90,7 @@ With the example map open, ask **“Compare node N7 with compounds B and C. Show
 
 MedChAImist can call ChemSpace from its existing **Settings → MCP servers** connection. Its chemist agent can inspect a region, save a selection and retrieve the original records. Local clients launch the ChemSpace MCP server with the operating-system user's permissions. Explorer operations need no ChemSpace API key or model-provider key. [Connect MedChAImist to ChemSpace](examples/medchaimist/README.md)
 
-ChatGPT and Claude on the web can use run-scoped Explorer tools through a reachable HTTPS MCP endpoint. For a private workspace, configure access through a gateway or a supported private tunnel. The current ChemSpace HTTP server can verify a deployment-managed bearer token. [Remote setup and access](docs/testing/explorer-clients.md)
+For hosted ChatGPT or Claude, a lab can expose one saved Explorer run over HTTPS and authorize an individual user through its existing OAuth provider. The app uses a read-only MCP endpoint to inspect the map and its evidence. Operators can verify the public connection details before sign-in with `chemspace-explorer check-connection --url RESOURCE_URL --issuer ISSUER_URL`. Local Codex and Claude Code plugins continue to launch directly from a subscription session. [Connect a hosted client](docs/testing/explorer-clients.md#http-access-for-incoming-clients)
 
 For the full file import, map, save and export workflow, see the
 [Explorer CLI guide](docs/getting-started/explorer.md).

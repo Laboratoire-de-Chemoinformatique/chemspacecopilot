@@ -205,6 +205,8 @@ def audit_standalone(dist_dir: Path) -> None:
         runtime + "cs_copilot/explorer/comparison.py",
         runtime + "cs_copilot/explorer/figure.py",
         runtime + "cs_copilot/mcp/explorer_app.html",
+        runtime + "cs_copilot/mcp/discovery.py",
+        runtime + "cs_copilot/mcp/auth.py",
     }
     for archive, entries, prefix in (
         (wheel, _zip_entries(wheel), ""),
@@ -248,6 +250,8 @@ def audit(dist_dir: Path) -> None:
             "cs_copilot/explorer/viewer.py",
             "cs_copilot/explorer/comparison.py",
             "cs_copilot/mcp/explorer_app.html",
+            "cs_copilot/mcp/discovery.py",
+            "cs_copilot/mcp/auth.py",
             "cs_copilot/mcp/facades/explorer.py",
         }
     )
