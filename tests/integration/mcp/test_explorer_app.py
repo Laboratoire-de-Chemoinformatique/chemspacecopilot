@@ -73,26 +73,28 @@ async def connection(saved, extension, *extra, profile="explorer-readonly"):
         },
     )
     async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
-        if extension is None:
-            await session.initialize()
-        else:
-            # MCP Python 1.x accepts the negotiated wire capability as an extension field.
-            await session.send_request(
-                types.ClientRequest(
-                    types.InitializeRequest(
-                        params=types.InitializeRequestParams(
-                            protocolVersion=types.LATEST_PROTOCOL_VERSION,
-                            clientInfo=types.Implementation(name="explorer-test-host", version="1"),
-                            capabilities=types.ClientCapabilities(extensions=extension),
-                        )
-                    )
-                ),
-                types.InitializeResult,
-            )
-            await session.send_notification(
-                types.ClientNotification(types.InitializedNotification())
-            )
+        await initialize(session, extension)
         yield session
+
+
+async def initialize(session, extension):
+    if extension is None:
+        await session.initialize()
+    else:
+        # MCP Python 1.x accepts the negotiated wire capability as an extension field.
+        await session.send_request(
+            types.ClientRequest(
+                types.InitializeRequest(
+                    params=types.InitializeRequestParams(
+                        protocolVersion=types.LATEST_PROTOCOL_VERSION,
+                        clientInfo=types.Implementation(name="explorer-test-host", version="1"),
+                        capabilities=types.ClientCapabilities(extensions=extension),
+                    )
+                )
+            ),
+            types.InitializeResult,
+        )
+        await session.send_notification(types.ClientNotification(types.InitializedNotification()))
 
 
 @pytest.mark.parametrize(
@@ -241,6 +243,67 @@ async def render_app(saved, browser_api, browser_expect):
 def test_local_host_renders_and_pages_the_negotiated_resource(saved):
     playwright = pytest.importorskip("playwright.async_api")
     asyncio.run(render_app(saved, playwright.async_playwright, playwright.expect))
+
+
+def test_oauth_host_renders_and_pages_original_n7_evidence(tmp_path, saved):
+    from oauth_test_provider import SCOPE, authorized_client, oauth_explorer
+
+    playwright = pytest.importorskip("playwright.async_api")
+
+    async def check():
+        async with (
+            oauth_explorer(tmp_path, saved) as (url, issuer),
+            authorized_client(url, issuer, initialize=False) as session,
+        ):
+            await initialize(session, APP_CAPABILITY)
+            tool = next(t for t in (await session.list_tools()).tools if t.name == TOOL)
+            assert tool.meta["securitySchemes"] == [{"type": "oauth2", "scopes": [SCOPE]}]
+            [asset] = (await session.read_resource(tool.meta["ui"]["resourceUri"])).contents
+            assert asset.mimeType == MIME
+            args = {"selection_ref": saved["selection_ref"], "cursor": 0, "limit": 1}
+            cursors = []
+
+            async def read_page(params):
+                assert params["name"] == TOOL
+                cursor = params["arguments"]["cursor"]
+                assert params["arguments"] == {**args, "cursor": cursor}
+                result = await session.call_tool(TOOL, params["arguments"])
+                assert not result.isError
+                data = result.structuredContent["data"]
+                assert data["membership_sha256"] == saved["membership_sha256"]
+                cursors.append(cursor)
+                return result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+            first = await read_page({"name": TOOL, "arguments": args})
+            async with browser_host(playwright.async_playwright, tool, asset, read_page) as (
+                page,
+                mount,
+                external,
+            ):
+                await mount(first, args)
+                frame = page.frame_locator("iframe")
+                await playwright.expect(frame.locator("#map")).to_contain_text("N7")
+                await playwright.expect(frame.locator("#structures")).to_contain_text("C[C@H](O)")
+                await playwright.expect(frame.locator("#assays")).to_contain_text("r01")
+                await frame.get_by_role("button", name="Next").click()
+                await playwright.expect(frame.locator("#structures")).to_contain_text("C[C@@H](O)")
+                await playwright.expect(frame.locator("#assays")).to_contain_text("r02")
+                await playwright.expect(frame.locator("#assays")).to_contain_text("<")
+                await frame.get_by_role("button", name="Next").click()
+                await playwright.expect(frame.locator("#assays")).to_contain_text("r03")
+                await playwright.expect(frame.get_by_role("button", name="Next")).to_be_disabled()
+                assert cursors == [0, 1, 2]
+                assert not external
+                # Authorization belongs to the host transport. Only scientific payloads
+                # and tool metadata cross the opaque-origin iframe boundary.
+                messages = await page.evaluate("JSON.stringify(window.events)")
+                assert len(issuer.claims) == 1
+                assert not any(token in messages for token in issuer.claims)
+                assert all(
+                    s not in messages for s in ('"access_token"', '"refresh_token"', "Bearer ")
+                )
+
+    asyncio.run(check())
 
 
 async def render_comparison(saved, mixed, bc, empty, browser_api, expect):
