@@ -91,7 +91,7 @@ def _private(info, *, directory):
         )
 
 
-def _check_state_parent(directory):
+def _check_state_parent(directory, *, storage="private project pin storage", guidance=""):
     # SQLite opens its database and sidecar files by name. An untrusted account
     # must not be able to replace an ancestor between the metadata check and
     # that open. A sticky system directory (such as /tmp) protects owned entries.
@@ -102,7 +102,9 @@ def _check_state_parent(directory):
             if info.st_uid not in {0, os.geteuid()} or (
                 writable and not info.st_mode & stat.S_ISVTX
             ):
-                raise PermissionError(f"Untrusted parent of private project pin storage: {path}")
+                raise PermissionError(
+                    f"{path} is an untrusted parent directory for {storage}. {guidance}".rstrip()
+                )
 
 
 class _PinLedger:

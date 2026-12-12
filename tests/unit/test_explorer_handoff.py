@@ -172,3 +172,19 @@ def test_readonly_store_and_live_publisher_do_not_block_readback(example, monkey
     monkeypatch.setenv("S3_BUCKET_NAME", "example")
     with pytest.raises(ValueError, match="absolute local workspace"):
         open_handoff(ref)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX parent directory permissions")
+def test_untrusted_workspace_names_selection_handoffs_and_offers_recovery(example):
+    root, run, saved = example
+    mode = stat.S_IMODE(root.stat().st_mode)
+    root.chmod(mode | 0o020)
+    try:
+        with pytest.raises(PermissionError) as failure:
+            share_selection(run, saved["selection_ref"])
+    finally:
+        root.chmod(mode)
+    message = str(failure.value)
+    assert "private selection handoff storage" in message and str(root) in message
+    assert "Create the source run in a private local workspace" in message
+    assert not (root / ".chemspace-handoffs").exists()

@@ -49,7 +49,11 @@ def _workspace():
         )
     # Reject linked ancestors before using a path with the SQLite filesystem API.
     os.close(_open_existing_directory_tree(root))
-    _check_state_parent(root / ".chemspace-handoffs")
+    _check_state_parent(
+        root / ".chemspace-handoffs",
+        storage="private selection handoff storage",
+        guidance="Create the source run in a private local workspace you own and configure both clients to use it.",
+    )
     return root
 
 
