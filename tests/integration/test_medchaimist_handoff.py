@@ -83,25 +83,16 @@ def test_medchaimist_saves_reopens_and_exports_a_rectangle(tmp_path, monkeypatch
     map_ref = mapped["map_ref"]
     interpreter, writer = native_host(tmp_path, workspace, mapped, os.environ, profile="explorer")
 
-    def native_tool(environment, tool_name, arguments):
-        program = (
-            "import json, runpy, sys; "
-            "call = runpy.run_path(sys.argv[1])['_call_explorer']; "
-            "print(json.dumps(call(sys.argv[2], json.loads(sys.argv[3]))))"
-        )
-        return run_host_command(
-            tmp_path,
-            interpreter,
-            environment,
-            ["-c", program, str(EXAMPLE), tool_name, json.dumps(arguments)],
-        )
-
     # Both corners are empty. Their inclusive rectangle covers N7 but leaves C/C1 at N3 outside.
     save = [str(EXAMPLE), "save", map_ref, "--name", "Selected map area"]
     saved = run_host_command(tmp_path, interpreter, writer, [*save, "--region", "N8", "N4"])
     explicit_nodes = ["N4", "N5", "N7", "N8"]
-    explicit = native_tool(
-        writer, "explorer_save_selection", {"map_ref": map_ref, "nodes": explicit_nodes}
+    explicit = run_host_tool(
+        tmp_path,
+        interpreter,
+        writer,
+        "explorer_save_selection",
+        {"map_ref": map_ref, "nodes": explicit_nodes},
     )
     _, reader = native_host(tmp_path, workspace, mapped, os.environ)
     reopened = run_host_command(
@@ -133,8 +124,12 @@ def test_medchaimist_saves_reopens_and_exports_a_rectangle(tmp_path, monkeypatch
     assert [tuple(r[k] for k in assay_fields) for r in reopened["observations"]] == expected_assays
 
     # Crossing diagonals between two other empty corners covers both occupied cells.
-    wider = native_tool(
-        reader, "explorer_inspect_view", {"map_ref": map_ref, "region": ["N6", "N4"]}
+    wider = run_host_tool(
+        tmp_path,
+        interpreter,
+        reader,
+        "explorer_inspect_view",
+        {"map_ref": map_ref, "region": ["N6", "N4"]},
     )
     assert wider["region"] == ["N3", "N7"]
     assert [(r["compound_id"], r["batch_id"]) for r in wider["compounds"]] == [
@@ -146,8 +141,12 @@ def test_medchaimist_saves_reopens_and_exports_a_rectangle(tmp_path, monkeypatch
         ("r04", "=", "0.05", "µM"),
     ]
 
-    export = native_tool(
-        writer, "explorer_export_selection", {"selection_ref": saved["selection_ref"]}
+    export = run_host_tool(
+        tmp_path,
+        interpreter,
+        writer,
+        "explorer_export_selection",
+        {"selection_ref": saved["selection_ref"]},
     )
     assert export["membership_sha256"] == digest and export["map_ref"] == map_ref
     store = ExplorerStore(run)
@@ -739,6 +738,20 @@ def run_host_command(
     return json.loads(output.stdout)
 
 
+def run_host_tool(tmp_path, interpreter, environment, tool_name, arguments):
+    program = (
+        "import json, runpy, sys; "
+        "call = runpy.run_path(sys.argv[1])['_call_explorer']; "
+        "print(json.dumps(call(sys.argv[2], json.loads(sys.argv[3]))))"
+    )
+    return run_host_command(
+        tmp_path,
+        interpreter,
+        environment,
+        ["-c", program, str(EXAMPLE), tool_name, json.dumps(arguments)],
+    )
+
+
 def verify_native_readback(tmp_path, workspace, saved, *, environment, command_prefix=()):
     """Read through the real host loader and verify the original N7 source records."""
     interpreter, host_env = native_host(tmp_path, workspace, saved, environment)
@@ -862,6 +875,7 @@ def test_medchaimist_exports_a_local_handoff_and_opens_its_files(tmp_path, monke
         [str(EXAMPLE), "export-handoff", grant["handoff_ref"], "--output-dir", str(folder)],
     )
     assert result["run_id"] != saved["run_id"]
+    assert not {"dataset_ref", "continuation_ref", "narrowed_export"}.intersection(result)
     assert result["source"]["selection_ref"] == saved["selection_ref"]
     assert result["output_sha256"] == exported["output_sha256"]
     assert set(result["downloaded"].values()) == {
@@ -906,3 +920,144 @@ print(json.dumps(result))
     assert [
         (r["observation_id"], r["relation"], r["value"], r["unit"]) for r in observations["rows"]
     ] == [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM"), ("r03", "=", "20", "nM")]
+
+
+@pytest.mark.skipif(
+    not os.getenv("MEDCHAIMIST_PYTHON"),
+    reason="Set MEDCHAIMIST_PYTHON to the installed MedChAImist interpreter",
+)
+def test_medchaimist_continues_a_granted_selection_in_its_own_run(tmp_path, monkeypatch):
+    from rdkit import Chem
+
+    from cs_copilot.examples.explorer import reference_inputs
+    from cs_copilot.explorer.handoff import share_selection
+    from cs_copilot.explorer.service import import_dataset, open_map, save_selection
+    from cs_copilot.workflows import RunContext
+
+    workspace = tmp_path / "local workspace"
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    source = RunContext.create("mcp-session", session_id="publisher")
+    original = import_dataset(source, *reference_inputs())
+    source_map = open_map(source, original["dataset_ref"])
+    parent = save_selection(source, source_map["map_ref"], nodes=["N7"])
+    grant = share_selection(source, parent["selection_ref"], include_exports=True)
+    source_dir = workspace / "sessions" / source.layout.session_id
+
+    def source_bytes():
+        return {
+            p.relative_to(source_dir): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in source_dir.rglob("*")
+            if p.is_file()
+        }
+
+    before = source_bytes()
+    assert before
+    interpreter, host_env = native_host(tmp_path, workspace, parent, os.environ)
+    server = json.loads(host_env["MCP_SERVERS_JSON"])["chemspace-explorer"]["command"]
+    independent = config(workspace, None, None, server, "--profile", "explorer", "--local-handoffs")
+    host_env["MCP_SERVERS_JSON"] = json.dumps(independent)
+    for key in ("SESSION_ID", "CS_COPILOT_RUN_ID", "CHEMSPACE_WORKSPACE"):
+        host_env.pop(key, None)
+    directory = tmp_path / "compound A"
+    result = run_host_command(
+        tmp_path,
+        interpreter,
+        host_env,
+        [
+            str(EXAMPLE),
+            "export-handoff",
+            "--continue-analysis",
+            "--compound",
+            "A",
+            "--output-dir",
+            str(directory),
+        ],
+        input_text=grant["handoff_ref"] + "\n",
+    )
+    assert result["run_id"] != parent["run_id"]
+    assert result["source"]["selection_ref"] == parent["selection_ref"]
+    assert result["source"]["selection_sha256"] == grant["selection_sha256"]
+    assert (
+        result["source"]["membership_sha256"]
+        == parent["membership_sha256"]
+        == result["membership_sha256"]
+    )
+    assert result["counts"] == {
+        "source_compounds": 2,
+        "structure_records": 2,
+        "assay_observations": 3,
+    }
+    assert result["snapshot_sha256"] != original["snapshot_sha256"]
+    narrowed = result["narrowed_export"]
+    assert (narrowed["session_id"], narrowed["run_id"], narrowed["dataset_ref"]) == (
+        result["session_id"],
+        result["run_id"],
+        result["dataset_ref"],
+    )
+    assert narrowed["counts"] == {
+        "source_compounds": 1,
+        "structure_records": 1,
+        "assay_observations": 2,
+    }
+    assert narrowed["membership_sha256"] != result["membership_sha256"]
+
+    # Reconnect using only the recipient's IDs and the ordinary read-only profile.
+    reader = config(workspace, result["session_id"], result["run_id"], server)
+    reader_env = {**host_env, "MCP_SERVERS_JSON": json.dumps(reader)}
+    child = run_host_tool(
+        tmp_path, interpreter, reader_env, "explorer_inspect_view", {"map_ref": narrowed["map_ref"]}
+    )
+    assert child["counts"] == result["counts"]
+    assert [(r["compound_id"], r["batch_id"], r["smiles"]) for r in child["compounds"]] == [
+        ("A", "A1", "C[C@H](O)C(=O)O"),
+        ("B", "B1", "C[C@@H](O)C(=O)O"),
+    ]
+    assert [r["observation_id"] for r in child["observations"]] == ["r01", "r02", "r03"]
+    page = run_host_command(
+        tmp_path,
+        interpreter,
+        reader_env,
+        [str(EXAMPLE), "read", narrowed["selection_ref"], "--limit", "5"],
+    )
+    assert page["continuation_ref"] == result["continuation_ref"]
+    assert page["derived_from"]["selection_ref"] == parent["selection_ref"]
+    assert page["derived_from"]["membership_sha256"] == parent["membership_sha256"]
+    assert [(r["compound_id"], r["batch_id"], r["smiles"]) for r in page["compounds"]] == [
+        ("A", "A1", "C[C@H](O)C(=O)O")
+    ]
+    fields = ("observation_id", "compound_id", "relation", "value", "unit")
+    expected = [("r01", "A", "=", "10", "nM"), ("r02", "A", "<", "10", "nM")]
+    assert [tuple(r[k] for k in fields) for r in page["observations"]] == expected
+    csv_bytes = (directory / "observations.csv").read_bytes()
+    sdf_bytes = (directory / "structures.sdf").read_bytes()
+    assert [
+        tuple(r[k] for k in fields) for r in csv.DictReader(io.StringIO(csv_bytes.decode()))
+    ] == expected
+    [mol] = Chem.ForwardSDMolSupplier(io.BytesIO(sdf_bytes))
+    assert (
+        mol.GetProp("compound_id"),
+        mol.GetProp("batch_id"),
+        mol.GetProp("series_tag"),
+        Chem.MolToSmiles(mol),
+    ) == ("A", "A1", "pair-A", "C[C@H](O)C(=O)O")
+    assert narrowed["output_sha256"] == {
+        "csv": hashlib.sha256(csv_bytes).hexdigest(),
+        "sdf": hashlib.sha256(sdf_bytes).hexdigest(),
+    }
+    manifest = json.loads((directory / "manifest.json").read_bytes())
+    assert (
+        manifest["selection_ref"] == narrowed["selection_ref"]
+        and manifest["membership_sha256"] == page["membership_sha256"]
+    )
+    shown = run_host_command(
+        tmp_path,
+        interpreter,
+        reader_env,
+        [str(EXAMPLE), "show", narrowed["selection_ref"], "--include-depictions"],
+    )
+    assert shown["parent_selection_ref"] == parent["selection_ref"]
+    assert shown["parent_membership_sha256"] == parent["membership_sha256"]
+    assert shown["continuation_ref"] == result["continuation_ref"]
+    assert grant["handoff_ref"] not in json.dumps([result, page, manifest, shown])
+    assert source_bytes() == before

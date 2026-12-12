@@ -116,6 +116,21 @@ chemspace-explorer download --workspace /absolute/path/to/chemspace-workspace \
   --session-id RECEIVING_SESSION --manifest MANIFEST_REF --output-dir ./N7
 ```
 
+### Continue analysis inside the receiving chat
+
+Connect a separate writable `explorer` session with `--local-handoffs` to the same local workspace. Use an export-enabled link. The ordinary export returns the shared files. Adding `continue_analysis: true` to `explorer_export_handoff` also creates a dataset in the receiving run containing the selected compound/batch records and their original observations. The result includes the child `dataset_ref`, its `snapshot_sha256`, a `continuation_ref` for lineage, and the parent selection and membership checksums under `source`.
+
+For the bundled N7 stereo pair, run this command with the MedChAImist interpreter. Enter the link at the hidden prompt, or supply it as one line on standard input.
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py export-handoff \
+  --continue-analysis --compound A --output-dir ./compound-A
+```
+
+The helper reopens the **receiving** session and run using the returned IDs. It calls `explorer_open_map` on the child dataset, saves a new selection for A, then exports that selection. `narrowed_export` identifies the new map, saved selection, membership checksum and files; the outer receipt still describes the entire N7 grant. The SDF contains A/A1 with its original stereo assignment. The CSV contains `r01 = 10 nM` and `r02 < 10 nM`. B/B1 and its measurement remain in the original N7 selection and in the receiving child dataset.
+
+Omit `--compound` to accept the child before choosing a new analysis. To continue in an interactive MedChAImist chat, set the server entry’s `--session-id` and `--run-id` to the receiving IDs, then ask **“Map this dataset, save compound A, and export that selection.”** The host’s standard tool wrapper can start a new server process on each call. Pinning the receiving run keeps those calls on the same dataset. With that connection, `selection.py show CHILD_SELECTION_REF --include-depictions` displays the narrowed structure in the answer and the parent selection and membership checksums in the workbench provenance table.
+
 ## Save a selection from MedChAImist
 
 Add `--profile explorer` to the configuration command above to let the host import datasets, open maps, save selections and export source records. In MedChAImist, ask “On MAP_REF, save node N7 as Stereo pair and return its ChemSpace selection reference.” The resulting selection is available to the other clients that can access this ChemSpace run. Use `explorer-readonly` for a connection that only needs inspection.

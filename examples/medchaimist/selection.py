@@ -106,9 +106,8 @@ def _import_arguments(args):
     return result
 
 
-async def _read_depictions(tool, arguments):
-    """Read the typed MCP result before MedChAImist's agent wrapper converts it to text."""
-    from langchain_mcp_adapters.client import MultiServerMCPClient
+def _host_connection():
+    """Use the same named MCP connection and credentials as the MedChAImist workbench."""
     from medchaimist.tools.mcp import config
     from medchaimist.tools.mcp.client import _resolve_auth
 
@@ -118,7 +117,14 @@ async def _read_depictions(tool, arguments):
         raise ValueError(
             "Configure and authorize the ChemSpace Explorer connection in MedChAImist."
         )
-    client = MultiServerMCPClient({SERVER_NAME: config.connection(resolved[SERVER_NAME])})
+    return config.connection(resolved[SERVER_NAME])
+
+
+async def _read_depictions(tool, arguments):
+    """Read the typed MCP result before MedChAImist's agent wrapper converts it to text."""
+    from langchain_mcp_adapters.client import MultiServerMCPClient
+
+    client = MultiServerMCPClient({SERVER_NAME: _host_connection()})
     async with client.session(SERVER_NAME) as session:
         response = await session.call_tool(tool, {**arguments, "include_depictions": True})
     envelope = response.structuredContent or {}
@@ -195,14 +201,17 @@ def compare_selections(left_ref, right_ref):
     return result
 
 
+def _read_handoff(prompt):
+    if sys.stdin.isatty():
+        from getpass import getpass
+
+        return getpass(prompt)
+    return sys.stdin.readline().rstrip("\r\n")
+
+
 def compare_handoffs(left, right):
     if left is None and right is None:
-        if sys.stdin.isatty():
-            from getpass import getpass
-
-            left, right = getpass("Left handoff link: "), getpass("Right handoff link: ")
-        else:
-            left, right = (sys.stdin.readline().rstrip("\r\n") for _ in range(2))
+        left, right = _read_handoff("Left handoff link: "), _read_handoff("Right handoff link: ")
     if not all(
         isinstance(ref, str) and re.fullmatch(r"cscopilot://handoffs/[0-9a-f]{64}", ref)
         for ref in (left, right)
@@ -249,23 +258,69 @@ def _download_command():
     return [cli, "explorer", "download", "--workspace", workspace]
 
 
-def export_handoff(handoff_ref, output_dir):
-    # The native adapter starts a separate stdio server on each call. Its export
-    # receipt identifies the exact receiving run even after that server exits.
-    command = _download_command() if output_dir is not None else None
-    receipt = _call_explorer("explorer_export_handoff", {"handoff_ref": handoff_ref})
-    if command is None:
-        return receipt
-    command.extend(
-        [
+async def _export_compounds(receipt, compounds):
+    from langchain_mcp_adapters.client import MultiServerMCPClient
+
+    connection = _host_connection()
+    if connection.get("transport", "stdio") != "stdio":
+        raise ValueError("Local handoff continuation requires a stdio connection.")
+    scope = {key: receipt[key] for key in ("session_id", "run_id")}
+    # MedChAImist starts another server for a later call. Bind this local connection
+    # to the recipient's receipt without changing the user's saved MCP definition.
+    recipient = {
+        **connection,
+        "args": [
+            *connection.get("args", []),
             "--session-id",
-            receipt["session_id"],
-            "--manifest",
-            receipt["manifest_ref"],
-            "--output-dir",
-            str(output_dir),
-        ]
-    )
+            scope["session_id"],
+            "--run-id",
+            scope["run_id"],
+        ],
+    }
+    client = MultiServerMCPClient({SERVER_NAME: recipient})
+    async with client.session(SERVER_NAME) as session:
+
+        async def call(tool, **arguments):
+            answer = await session.call_tool(tool, arguments)
+            envelope = answer.structuredContent or {}
+            if answer.isError or envelope.get("status") != "success":
+                error = envelope.get("error") or {}
+                reason = error.get("message", "The server could not complete this operation.")
+                raise ValueError(
+                    f"{tool} failed for the accepted child dataset {receipt['dataset_ref']}: {reason}"
+                )
+            data = envelope["data"]
+            if (
+                any(data.get(key) != value for key, value in scope.items())
+                or data.get("dataset_ref") != receipt["dataset_ref"]
+            ):
+                raise ValueError("ChemSpace returned a different recipient run or child dataset.")
+            return data
+
+        mapped = await call("explorer_open_map", dataset_ref=receipt["dataset_ref"])
+        selected = await call(
+            "explorer_save_selection", map_ref=mapped["map_ref"], compounds=compounds
+        )
+        export = await call("explorer_export_selection", selection_ref=selected["selection_ref"])
+    if (
+        export["map_ref"] != mapped["map_ref"]
+        or export["selection_ref"] != selected["selection_ref"]
+        or export["membership_sha256"] != selected["membership_sha256"]
+    ):
+        raise ValueError("The recipient export differs from its new saved selection.")
+    return export
+
+
+def _download_export(command, receipt, output_dir):
+    command = [
+        *command,
+        "--session-id",
+        receipt["session_id"],
+        "--manifest",
+        receipt["manifest_ref"],
+        "--output-dir",
+        str(output_dir),
+    ]
     result = subprocess.run(
         command, env={**os.environ, "USE_S3": "false"}, capture_output=True, text=True
     )
@@ -280,7 +335,30 @@ def export_handoff(handoff_ref, output_dir):
         or download["output_sha256"] != receipt["output_sha256"]
     ):
         raise ValueError("The downloaded export differs from the MedChAImist receipt")
-    return {**receipt, "downloaded": download["downloaded"]}
+    return download["downloaded"]
+
+
+def export_handoff(handoff_ref, output_dir, *, continue_analysis=False, compounds=None):
+    if compounds and not continue_analysis:
+        raise ValueError("Add --continue-analysis to map the shared dataset and select compounds.")
+    command = _download_command() if output_dir is not None else None
+    if handoff_ref is None:
+        handoff_ref = _read_handoff("Export-enabled handoff link: ")
+    arguments = {"handoff_ref": handoff_ref}
+    if continue_analysis:
+        arguments["continue_analysis"] = True
+    receipt = _call_explorer("explorer_export_handoff", arguments)
+    if continue_analysis and not all(
+        receipt.get(k) for k in ("dataset_ref", "continuation_ref", "snapshot_sha256")
+    ):
+        raise ValueError("Update the ChemSpace server to continue from a shared selection.")
+    target = receipt
+    if compounds:
+        target = asyncio.run(_export_compounds(receipt, compounds))
+        receipt["narrowed_export"] = target
+    if command is not None:
+        target["downloaded"] = _download_export(command, target, output_dir)
+    return receipt
 
 
 def _region_plot(summary):
@@ -666,6 +744,20 @@ def show_selection(selection_ref, *, include_depictions=False):
         "view_ref": data.get("view_ref"),
         "map_method": (data.get("map_summary") or {}).get("method") or "Unavailable",
     }
+    if data.get("continuation_ref"):
+        receipt["continuation_ref"] = data["continuation_ref"]
+        receipt.update(
+            {
+                f"parent_{key}": data["derived_from"][key]
+                for key in (
+                    "session_id",
+                    "run_id",
+                    "selection_ref",
+                    "selection_sha256",
+                    "membership_sha256",
+                )
+            }
+        )
     artifacts.append(
         table(
             [{"field": key, "value": value} for key, value in receipt.items() if value is not None],
@@ -751,9 +843,23 @@ def main():
     export = commands.add_parser(
         "export-handoff", help="Export files from a permitted local handoff"
     )
-    export.add_argument("handoff_ref")
     export.add_argument(
-        "--output-dir", type=Path, help="Save verified SDF, CSV and manifest files."
+        "handoff_ref", nargs="?", help="Export-enabled link; omit for private input."
+    )
+    export.add_argument(
+        "--continue-analysis",
+        action="store_true",
+        help="Accept the export as a new dataset in this writable recipient run.",
+    )
+    export.add_argument(
+        "--compound",
+        action="append",
+        help="With --continue-analysis, remap the child, select this compound ID (repeatable), and export the selection.",
+    )
+    export.add_argument(
+        "--output-dir",
+        type=Path,
+        help="Save verified SDF, CSV and manifest files for the export; --compound selects the narrowed export.",
     )
     reader = commands.add_parser("read", help="Reopen a selection through the native host adapter")
     reader.add_argument("selection_ref")
@@ -823,7 +929,12 @@ def main():
                 arguments["include_exports"] = True
             result = _call_explorer("explorer_share_selection", arguments)
         elif args.action == "export-handoff":
-            result = export_handoff(args.handoff_ref, args.output_dir)
+            result = export_handoff(
+                args.handoff_ref,
+                args.output_dir,
+                continue_analysis=args.continue_analysis,
+                compounds=args.compound,
+            )
         else:
             result = read_selection(
                 args.selection_ref,
