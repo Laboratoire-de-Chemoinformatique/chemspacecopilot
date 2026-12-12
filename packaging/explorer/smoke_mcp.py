@@ -269,6 +269,9 @@ async def roundtrip(command, root):
             nodes=["N7"],
             idempotency_key="reference",
         )
+        other = await call(
+            writer, "explorer_save_selection", map_ref=mapped["map_ref"], compounds=["B", "C"]
+        )
         exported = await call(
             writer, "explorer_export_selection", selection_ref=saved["selection_ref"]
         )
@@ -295,6 +298,15 @@ async def roundtrip(command, root):
         assert [r["observation_id"] for r in answer["observations"]] == ["r01", "r02", "r03"]
         assert (await reader.call_tool("explorer_import_dataset", {})).isError
         ui = inventory["explorer_get_selection"].meta["ui"]["resourceUri"]
+        assert inventory["explorer_compare_selections"].meta["ui"]["resourceUri"] == ui
+        comparison = await call(
+            reader, "explorer_compare_selections", left_ref=ref, right_ref=other["selection_ref"]
+        )
+        assert comparison["left_membership_sha256"] == saved["membership_sha256"]
+        assert comparison["right_membership_sha256"] == other["membership_sha256"]
+        assert comparison["source_compounds"]["both"]["preview"] == ["B"]
+        n7 = next(c for c in comparison["comparison_map"]["cells"] if c["node"] == "N7")
+        assert (n7["left_compounds"], n7["right_compounds"], n7["both_compounds"]) == (2, 1, 1)
         [html] = (await reader.read_resource(ui)).contents
         assert html.mimeType == MIME and "<!doctype html" in html.text.lower()
         search = await reader.call_tool("search", {"query": "selection"})
@@ -362,7 +374,7 @@ def main():
         assert remote.returncode and "Set USE_S3=false" in remote.stderr, remote.stderr
         asyncio.run(roundtrip(args.command, root))
         print(
-            "Verified installed Explorer MCP profiles, mapped CSV preview and import, saved selection, export, Apps resource "
+            "Verified installed Explorer MCP profiles, mapped CSV preview and import, saved selection comparison, export, Apps resource "
             "and recipient-owned handoff export between independent client sessions."
         )
 

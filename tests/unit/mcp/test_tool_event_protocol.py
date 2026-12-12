@@ -187,6 +187,46 @@ def test_success_protocol(tmp_path, monkeypatch):
     _assert_one_span(ctx, envelope)
 
 
+def test_audit_masks_handoff_bearers_in_nested_arguments_and_error_summaries(tmp_path, monkeypatch):
+    from cs_copilot.execution.events import record_tool_call, record_tool_progress
+
+    ctx = _bound_ctx(tmp_path, monkeypatch, "protocol-private")
+    handle = "cscopilot://handoffs/" + "a" * 64
+    masked = "cscopilot://handoffs/<redacted>"
+    artifact = "cscopilot://runs/run-1/artifacts/" + "b" * 64
+    details = {"items": [artifact, {"ref": handle}]}
+    text = f"Cannot compare {handle} with {artifact}"
+    record_tool_call(
+        ctx=ctx,
+        tool_name="explorer_compare_selections",
+        public_args=details,
+        forced_args={},
+        status="error",
+        duration_ms=0,
+        error=text,
+        result={"error": {"message": text}},
+    )
+    record_tool_progress(
+        ctx=ctx,
+        tool_name="explorer_compare_selections",
+        trace={},
+        stage="failed",
+        attempt=1,
+        max_attempts=1,
+        message=text,
+    )
+    [call] = _payloads(ctx, "tool_call_recorded")
+    [progress] = _payloads(ctx, "tool_progress")
+    assert call["public_args"] == {"items": [artifact, {"ref": masked}]}
+    expected = text.replace(handle, masked)
+    assert (
+        call["error"]
+        == call["output_summary"]["error"]["message"]
+        == progress["message"]
+        == expected
+    )
+
+
 def test_result_artifact_protocol(tmp_path, monkeypatch):
     ctx = _bound_ctx(tmp_path, monkeypatch, "protocol-artifact")
     tool = build_tool(

@@ -18,6 +18,7 @@ from .context import resolve_runtime
 
 logger = logging.getLogger(__name__)
 _SECRET_RE = re.compile(r"(token|secret|password|api[_-]?key|authorization)", re.I)
+_HANDOFF_URI_RE = re.compile(r"cscopilot://handoffs/[a-f0-9]{64}")
 _ACTIVE_TOOL_SPANS: set[str] = set()
 _ACTIVE_TOOL_SPANS_LOCK = threading.Lock()
 TERMINAL_PROGRESS_STAGES = frozenset(
@@ -97,7 +98,7 @@ def record_tool_call(
     }
     idempotency_fingerprint = public_args.get("idempotency_key")
     if idempotency_fingerprint:
-        payload["idempotency_fingerprint"] = str(idempotency_fingerprint)
+        payload["idempotency_fingerprint"] = _audit_text(idempotency_fingerprint)
     if error:
         payload["error"] = _short_text(error, max_chars=1000)
     _merge_extra(payload, extra)
@@ -321,7 +322,7 @@ def _summarize(value: Any) -> dict[str, Any]:
     if isinstance(value, Mapping):
         summary: dict[str, Any] = {
             "type": "dict",
-            "keys": [str(key) for key in list(value)[:20]],
+            "keys": [_audit_text(key) for key in list(value)[:20]],
         }
         for key in (
             "status",
@@ -335,7 +336,7 @@ def _summarize(value: Any) -> dict[str, Any]:
                 summary[key] = _json_safe(value[key])
         data = value.get("data")
         if isinstance(data, Mapping):
-            summary["data_keys"] = [str(key) for key in list(data)[:20]]
+            summary["data_keys"] = [_audit_text(key) for key in list(data)[:20]]
         return summary
     if isinstance(value, (list, tuple, set)):
         return {"type": type(value).__name__, "length": len(value)}
@@ -349,7 +350,9 @@ def _json_safe(value: Any, *, redact: bool = False, key: str | None = None, dept
         return "<redacted>"
     if depth > 4:
         return _short_text(value)
-    if value is None or isinstance(value, (str, int, bool)):
+    if isinstance(value, str):
+        return _audit_text(value)
+    if value is None or isinstance(value, (int, bool)):
         return value
     if isinstance(value, float):
         return value if value == value and value not in (float("inf"), float("-inf")) else None
@@ -359,7 +362,7 @@ def _json_safe(value: Any, *, redact: bool = False, key: str | None = None, dept
             if index >= 50:
                 out["_truncated"] = True
                 break
-            str_key = str(item_key)
+            str_key = _audit_text(item_key)
             out[str_key] = _json_safe(
                 item_value,
                 redact=redact,
@@ -375,14 +378,20 @@ def _json_safe(value: Any, *, redact: bool = False, key: str | None = None, dept
         return out
     if hasattr(value, "item"):
         try:
-            return value.item()
+            return _json_safe(value.item(), redact=redact, depth=depth + 1)
         except Exception:
             pass
     return _short_text(value)
 
 
 def _short_text(value: Any, *, max_chars: int = 240) -> str:
-    text = str(value)
+    text = _audit_text(value)
     if len(text) <= max_chars:
         return text
     return f"{text[: max_chars - 3]}..."
+
+
+def _audit_text(value: Any) -> str:
+    # A handoff remains a bearer credential when pasted into an ordinary
+    # argument or quoted by a tool error. Run/artifact URIs are provenance.
+    return _HANDOFF_URI_RE.sub("cscopilot://handoffs/<redacted>", str(value))

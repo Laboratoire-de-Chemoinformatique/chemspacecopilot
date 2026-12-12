@@ -44,7 +44,13 @@ _OPERATIONS = (
         False,
     ),
     ("get_selection", "Reopen a saved selection_ref and page through its source records.", True),
-    ("compare_selections", "Compare two saved selections from the current run.", True),
+    (
+        "compare_selections",
+        "Compare two saved selections on the same map in the active run. Returns membership "
+        "checksums, shared and distinct compounds, structure records and observations, and "
+        "distinct source-compound counts by map node.",
+        True,
+    ),
     (
         "export_selection",
         "Export a saved selection into verified, downloadable run artifacts.",

@@ -22,6 +22,7 @@ _LOCAL_ALLOWED_ORIGINS = ("http://127.0.0.1:*", "http://localhost:*", "http://[:
 _EXPLORER_UI_URI = "ui://chemspace/explorer/v1"
 _EXPLORER_UI_MIME = "text/html;profile=mcp-app"
 _EXPLORER_UI_TOOLS = {
+    "explorer_compare_selections",
     "explorer_inspect_view",
     "explorer_get_selection",
     "explorer_open_handoff",
@@ -50,8 +51,9 @@ EXPLORER_INSTRUCTIONS = {
     ),
     "explorer-readonly": (
         "Inspect the active run with explorer_inspect_view, explorer_get_selection and "
-        "explorer_compare_selections. Use the current run's canonical map or selection "
-        "references. Page through original records with cursor and limit."
+        "explorer_compare_selections. Compare two saved selections on the same map to see "
+        "their shared and distinct members and counts by node. Page through original records "
+        "with cursor and limit using the current run's canonical references."
     ),
 }
 
