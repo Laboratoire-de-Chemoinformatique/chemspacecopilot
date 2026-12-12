@@ -192,6 +192,39 @@ def _check_client_templates(archive_name: str, archived: dict[str, bytes]) -> No
         )
 
 
+def audit_standalone(dist_dir: Path) -> None:
+    """Verify the CPU runtime files and client templates in both standalone archives."""
+    version = _project_version()
+    wheel = _one_archive(dist_dir, f"cs_copilot_explorer-{version}-*.whl")
+    sdist = _one_archive(dist_dir, f"cs_copilot_explorer-{version}.tar.gz")
+    runtime = "chemspace_explorer/_runtime/"
+    required = {
+        "chemspace_explorer/__init__.py",
+        runtime + "launch.py",
+        runtime + "cs_copilot/explorer/service.py",
+        runtime + "cs_copilot/explorer/comparison.py",
+        runtime + "cs_copilot/explorer/figure.py",
+        runtime + "cs_copilot/mcp/explorer_app.html",
+    }
+    for archive, entries, prefix in (
+        (wheel, _zip_entries(wheel), ""),
+        (sdist, _tar_entries(sdist), "src/"),
+    ):
+        _validate_entries(
+            entries, archive_name=archive.name, required={prefix + path for path in required}
+        )
+        template_prefix = prefix + runtime + "client-setup/"
+        _check_client_templates(
+            archive.name,
+            {
+                entry.path.removeprefix(template_prefix): entry.content
+                for entry in entries
+                if entry.path.startswith(template_prefix)
+            },
+        )
+        print(f"Standalone release archive audit passed: {archive.name} ({len(entries)} files)")
+
+
 def audit(dist_dir: Path) -> None:
     """Audit the one wheel and sdist for the current project version."""
 
@@ -213,6 +246,8 @@ def audit(dist_dir: Path) -> None:
         {
             "cs_copilot/client_setup.py",
             "cs_copilot/explorer/viewer.py",
+            "cs_copilot/explorer/comparison.py",
+            "cs_copilot/mcp/explorer_app.html",
             "cs_copilot/mcp/facades/explorer.py",
         }
     )
@@ -282,6 +317,7 @@ def audit(dist_dir: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--standalone", action="store_true", help="Audit the CPU Explorer package.")
     parser.add_argument(
         "dist_dir",
         nargs="?",
@@ -290,7 +326,10 @@ def main() -> None:
         help="Directory containing exactly one current-version wheel and sdist.",
     )
     args = parser.parse_args()
-    audit(args.dist_dir.resolve())
+    if args.standalone:
+        audit_standalone(args.dist_dir.resolve())
+    else:
+        audit(args.dist_dir.resolve())
 
 
 if __name__ == "__main__":

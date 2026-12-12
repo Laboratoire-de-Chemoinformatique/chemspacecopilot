@@ -19,6 +19,8 @@ jobs:
       - uses: astral-sh/setup-uv@v8.0.0
       - name: Build the standalone wheel from its source archive
         run: uv build packaging/explorer --out-dir "$RUNNER_TEMP/explorer-dist"
+      - name: Check the standalone archives and installed client templates
+        run: python scripts/audit_release_artifacts.py --standalone "$RUNNER_TEMP/explorer-dist"
       - name: Install and exercise the wheel outside the checkout
         working-directory: ${{ runner.temp }}
         run: |
