@@ -30,6 +30,12 @@ class _Registration:
 _REGISTRATION: ContextVar[_Registration | None] = ContextVar("explorer_registration", default=None)
 
 
+def explorer_artifact_id(kind: str, mime_type: str, digest: str, parents: tuple[str, ...]) -> str:
+    """Identify immutable Explorer bytes with their registered type and ordered parent links."""
+    identity = json.dumps([1, kind, mime_type, digest, parents], separators=(",", ":"))
+    return "explorer-" + hashlib.sha256(identity.encode()).hexdigest()
+
+
 @contextmanager
 def explorer_registration(
     *, tool_name: str, task_id: str | None, span_id: str | None
@@ -97,8 +103,7 @@ class ExplorerStore:
             raise TypeError("Artifact data must be bytes")
         digest = hashlib.sha256(data).hexdigest()
         parents = tuple(parents)
-        identity = json.dumps([1, kind, mime_type, digest, parents], separators=(",", ":"))
-        artifact_id = "explorer-" + hashlib.sha256(identity.encode()).hexdigest()
+        artifact_id = explorer_artifact_id(kind, mime_type, digest, parents)
         relative = f"explorer/objects/{artifact_id}"
         ref = self._uri_prefix + artifact_id
         parent_refs = list(parents)

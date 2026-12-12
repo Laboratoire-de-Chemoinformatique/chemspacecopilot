@@ -1,6 +1,7 @@
 """Command-line client for durable Explorer runs and verified artifact downloads."""
 
 import argparse
+import json
 import os
 import sys
 import tempfile
@@ -100,7 +101,14 @@ def add_commands(commands):
         type=Path,
         help="Also write the verified manifest, SDF and CSV to this directory.",
     )
-    for command in (import_cmd, mapper, inspector, saver, getter, compare, exporter):
+    download = actions.add_parser(
+        "download", help="Save the files from an existing export manifest."
+    )
+    download.add_argument("--manifest", required=True, help="Export manifest in its owning run.")
+    download.add_argument(
+        "--output-dir", required=True, type=Path, help="Directory for the three new files."
+    )
+    for command in (import_cmd, mapper, inspector, saver, getter, compare, exporter, download):
         _scope_options(command)
 
     doctor = commands.add_parser(
@@ -131,7 +139,7 @@ def _run_from_refs(args):
     from cs_copilot.storage import validate_identifier
 
     identifiers = set()
-    for name in ("map", "dataset", "projection_ref", "selection", "left", "right"):
+    for name in ("map", "dataset", "projection_ref", "selection", "left", "right", "manifest"):
         ref = getattr(args, name, None)
         if ref is None:
             continue
@@ -202,6 +210,93 @@ def _with_downloads(run, result, paths: dict[str, Path | None]) -> dict:
     return result
 
 
+def _export_paths(directory):
+    return {
+        "manifest_ref": directory / "manifest.json",
+        "sdf_ref": directory / "structures.sdf",
+        "csv_ref": directory / "observations.csv",
+    }
+
+
+def _download_export(run, manifest_ref, directory):
+    from cs_copilot.explorer.artifacts import ExplorerStore, explorer_artifact_id
+
+    store = ExplorerStore(run)
+
+    def metadata(ref, kinds, mime):
+        info = store.describe(ref)
+        expected_id = explorer_artifact_id(
+            info["kind"], info["mime_type"], info["sha256"], tuple(info["parents"])
+        )
+        if ref != f"cscopilot://runs/{run.layout.run_id}/artifacts/{expected_id}":
+            raise ValueError("Export artifact identity differs from its registered metadata")
+        if info["kind"] not in kinds or info["mime_type"] != mime:
+            raise ValueError(f"Expected a registered {' or '.join(kinds)} artifact")
+        return info
+
+    def document(ref):
+        data = json.loads(store.read(ref))
+        if (
+            not isinstance(data, dict)
+            or type(data.get("schema_version")) is not int
+            or data["schema_version"] != 1
+        ):
+            raise ValueError("Unsupported export document schema")
+        return data
+
+    info = metadata(
+        manifest_ref, ("explorer_export", "explorer_handoff_export"), "application/json"
+    )
+    handoff = info["kind"] == "explorer_handoff_export"
+    if handoff:
+        from cs_copilot.explorer.handoff import _workspace as checked_handoff_workspace
+
+        checked_handoff_workspace()
+    manifest = document(manifest_ref)
+    digests = manifest.get("output_sha256")
+    if not isinstance(digests, dict) or not {"csv", "sdf"} <= digests.keys():
+        raise ValueError("Missing CSV or SDF checksum in export manifest")
+    if handoff:
+        if (
+            manifest.get("session_id") != run.layout.session_id
+            or manifest.get("run_id") != run.layout.run_id
+        ):
+            raise ValueError("Handoff export does not belong to this recipient session and run")
+        anchor = manifest["provenance_ref"]
+        provenance = metadata(anchor, ("explorer_handoff_provenance",), "application/json")
+        source = document(anchor).get("source")
+        if (
+            provenance["parents"]
+            or not isinstance(source, dict)
+            or source != manifest.get("source")
+            or source.get("membership_sha256") != manifest.get("membership_sha256")
+        ):
+            raise ValueError("Handoff export disagrees with its registered source provenance")
+    else:
+        anchor = manifest["selection_ref"]
+        metadata(anchor, ("explorer_selection",), "application/json")
+        if document(anchor)["membership_sha256"] != manifest["membership_sha256"]:
+            raise ValueError("Export disagrees with its registered selection")
+    if info["parents"] != [anchor, manifest["csv_ref"], manifest["sdf_ref"]]:
+        raise ValueError("Export file references differ from the registered manifest parents")
+    for key, kind, mime in (
+        ("csv", "explorer_assay_export", "text/csv"),
+        ("sdf", "explorer_structure_export", "chemical/x-mdl-sdfile"),
+    ):
+        child = metadata(manifest[f"{key}_ref"], (kind,), mime)
+        if child["parents"] != [anchor] or child["sha256"] != digests[key]:
+            raise ValueError(
+                f"Registered {key.upper()} parent or checksum differs from the manifest"
+            )
+    result = {
+        **manifest,
+        "manifest_ref": manifest_ref,
+        "session_id": run.layout.session_id,
+        "run_id": run.layout.run_id,
+    }
+    return _with_downloads(run, result, _export_paths(directory))
+
+
 def _doctor(root: Path, distribution: str) -> dict:
     from cs_copilot.storage import get_s3_config
 
@@ -244,7 +339,10 @@ def execute(args, *, distribution="cs-copilot") -> dict:
         configured = Path(os.getenv("CHEMSPACE_WORKSPACE") or DEFAULT_LOCAL_WORKSPACE).expanduser()
         if not configured.is_absolute():
             raise ValueError("CHEMSPACE_WORKSPACE must be an absolute data directory")
-    root = configured.expanduser().resolve()
+    downloading = getattr(args, "action", None) == "download"
+    # Preserve linked or untrusted ancestors for the descriptor-based download checks.
+    configured = configured.expanduser()
+    root = configured.absolute() if downloading else configured.resolve()
     if project:
         return execute_project(args, root)
     demo = args.command == "demo"
@@ -255,7 +353,7 @@ def execute(args, *, distribution="cs-copilot") -> dict:
             raise FileExistsError(f"Output already exists: {args.html}")
         node = args.node if args.node is not None else "N7"
         inspect_reference(node)
-    with _workspace_scope(root, local=demo):
+    with _workspace_scope(root, local=demo or downloading):
         if args.command == "doctor":
             return _doctor(root, distribution)
 
@@ -270,6 +368,10 @@ def execute(args, *, distribution="cs-copilot") -> dict:
         run_id = _run_from_refs(args)
         inputs = _inputs(args) if args.action == "import" else None
         with S3.scoped_session_prefix(f"sessions/{session}"):
+            if downloading:
+                with S3.secure_local_reads():
+                    run = RunContext.load(run_id, session_id=session)
+                    return _download_export(run, args.manifest, args.output_dir)
             run = (
                 RunContext.load(run_id, session_id=session)
                 if run_id
@@ -323,12 +425,5 @@ def execute(args, *, distribution="cs-copilot") -> dict:
                 return service.compare_selections(run, args.left, args.right)
             result = service.export_selection(run, args.selection)
             if args.output_dir:
-                names = {
-                    "manifest_ref": "manifest.json",
-                    "sdf_ref": "structures.sdf",
-                    "csv_ref": "observations.csv",
-                }
-                return _with_downloads(
-                    run, result, {key: args.output_dir / name for key, name in names.items()}
-                )
+                return _with_downloads(run, result, _export_paths(args.output_dir))
             return result
