@@ -39,7 +39,7 @@ For a manually managed MCP installation, sample client configurations are in `ex
 
 ## Open a saved selection in another client
 
-Set up both clients under the same operating-system account with the same local Explorer workspace.
+Set up both clients under the same operating-system account with the same private local Explorer workspace. Use a directory the account controls, such as the default installed by setup.
 
 1. In Claude Code, ask **“Save N7 from the open map as Stereo pair and give me a local handoff link for Codex.”**
 2. Start a fresh Codex chat, paste the `cscopilot://handoffs/…` link and ask **“Open this selection in ChemSpace. Show the original structures and assay measurements, including qualifiers.”**

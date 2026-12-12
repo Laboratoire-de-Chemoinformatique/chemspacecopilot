@@ -19,7 +19,7 @@ For the N7 example, verify two original stereoisomers A/A1 and B/B1, and three o
 
 The installed plugins enable `explorer_share_selection` on a writable Explorer connection and `explorer_open_handoff` on either Explorer profile. For a manually configured local stdio server, add `--local-handoffs` for this capability. The read returns selected source rows, selected compound counts by map node where available, and the original selection and membership checksums. Paging rechecks the source. Ordinary resource reads, search and fetch remain scoped to the receiving run.
 
-The link is local to the account and workspace path where it was created. Linux tests cover separate chats, client restarts and working directories. The host filesystem must support opening local files relative to a directory descriptor without following symbolic links. Native Windows Python lacks that capability. Remote HTTP clients use their configured access to the source run. To compare with the rest of a map or export the original SDF and CSV, open the source run with its session and run IDs.
+The link is local to the account and workspace path where it was created. Use a private user-controlled workspace. A group-writable lab directory requires a separate access model. Linux tests cover separate chats, client restarts and working directories. The host filesystem must support opening local files relative to a directory descriptor without following symbolic links. Native Windows Python lacks that capability. Remote HTTP clients use their configured access to the source run. To compare with the rest of a map or export the original SDF and CSV, open the source run with its session and run IDs.
 
 ## Local restore drill
 
