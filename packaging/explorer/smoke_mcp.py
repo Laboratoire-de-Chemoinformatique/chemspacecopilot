@@ -22,6 +22,7 @@ WRITES = {
     "explorer_export_selection",
 }
 COMPATIBILITY = {"search", "fetch"}
+LOCAL_READS = {"explorer_open_handoff", "explorer_compare_handoffs"}
 MIME = "text/html;profile=mcp-app"
 
 
@@ -140,7 +141,7 @@ async def check_mapped_import(writer):
 
 
 async def check_local_handoff(
-    command, writer_dir, reader_dir, home, workspace, saved, expected_files
+    command, writer_dir, reader_dir, home, workspace, saved, other, expected_files
 ):
     async with connect(
         command,
@@ -151,8 +152,17 @@ async def check_local_handoff(
         saved["run_id"],
         workspace_env=workspace,
     ) as writer:
+        inventory = {tool.name for tool in (await writer.list_tools()).tools}
+        assert inventory == READS | WRITES | COMPATIBILITY | LOCAL_READS | {
+            "explorer_preview_import",
+            "explorer_share_selection",
+            "explorer_export_handoff",
+        }
         shared = await call(
             writer, "explorer_share_selection", selection_ref=saved["selection_ref"]
+        )
+        other_grant = await call(
+            writer, "explorer_share_selection", selection_ref=other["selection_ref"]
         )
         handoff = shared["handoff_ref"]
         assert re.fullmatch(r"cscopilot://handoffs/[0-9a-f]{64}", handoff)
@@ -181,8 +191,22 @@ async def check_local_handoff(
         session="handoff-recipient",
     ) as reader:
         inventory = {t.name: t for t in (await reader.list_tools()).tools}
-        assert set(inventory) == READS | COMPATIBILITY | {"explorer_open_handoff"}
-        assert inventory["explorer_open_handoff"].annotations.readOnlyHint
+        assert set(inventory) == READS | COMPATIBILITY | LOCAL_READS
+        assert all(tool.annotations.readOnlyHint for tool in inventory.values())
+        compared = await call(
+            reader,
+            "explorer_compare_handoffs",
+            left_handoff_ref=handoff,
+            right_handoff_ref=other_grant["handoff_ref"],
+        )
+        for side, grant in (("left", shared), ("right", other_grant)):
+            assert compared[f"{side}_membership_sha256"] == grant["membership_sha256"]
+            assert compared[f"{side}_selection_sha256"] == grant["selection_sha256"]
+        assert compared["source_compounds"]["both"] == {"count": 1, "preview": ["B"]}
+        assert compared["observations"]["right_only"] == {"count": 1, "preview": ["r04"]}
+        assert compared["selection_nodes"]["complete"] and "comparison_map" not in compared
+        assert {node["node"] for node in compared["selection_nodes"]["nodes"]} == {"N3", "N7"}
+        assert "cscopilot://handoffs/" not in json.dumps(compared)
         page = await call(reader, "explorer_open_handoff", handoff_ref=handoff, limit=2)
         assert page["handoff_ref"] == handoff and page["selection_ref"] == saved["selection_ref"]
         assert page["membership_sha256"] == saved["membership_sha256"]
@@ -320,7 +344,7 @@ async def roundtrip(command, root):
             assert not doc.isError and doc.structuredContent["text"], doc.content
         assert not (await reader.list_prompts()).prompts
     await check_local_handoff(
-        command, writer_dir, reader_dir, home, workspace, saved, expected_files
+        command, writer_dir, reader_dir, home, workspace, saved, other, expected_files
     )
 
 
@@ -375,7 +399,7 @@ def main():
         asyncio.run(roundtrip(args.command, root))
         print(
             "Verified installed Explorer MCP profiles, mapped CSV preview and import, saved selection comparison, export, Apps resource "
-            "and recipient-owned handoff export between independent client sessions."
+            "and cross-session comparison and export of explicitly shared selections."
         )
 
 

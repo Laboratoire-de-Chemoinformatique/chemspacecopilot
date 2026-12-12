@@ -62,6 +62,26 @@ chemspace-explorer download --manifest "MANIFEST_REF" --session-id "RECIPIENT_SE
 
 In the full installation use `cscopilot explorer download` with the same arguments. Add `--workspace "/path/to/lab data"` if you used a custom workspace.
 
+### Compare two selections in a fresh client
+
+Use two local clients under the same OS account and point them at the same private ChemSpace workspace. Each link must grant access to a saved selection on the same source map and run. The installed Codex and Claude Code plugins already enable local handoffs.
+
+1. **In Claude Code**, ask “Import the bundled explorer-v1 dataset and open its map. Save N7 as Stereo pair. On the same map, save compounds B and C together as B and C. Give me a separate inspection handoff link for each selection, labeled left (Stereo pair) and right (B and C).”
+2. **In a fresh Codex or MedChAImist chat**, paste both links and ask “Compare these two shared ChemSpace selections. Use Stereo pair as left and B and C as right. Which compounds, batches and assay observations overlap? Show the counts at the selected nodes.”
+3. **Check the result.** Compound B, batch B1 and observation r03 are in both selections. A/A1 and r01/r02 are left-only. C/C1 and r04 are right-only. At N7, the left selection has two compounds and the right has one. At N3, the right selection has one. Node counts cover the union of the two selections. For assay qualifiers and units, open the left link and check r02 `< 10 nM`.
+
+The receiving client uses `explorer_compare_handoffs` with the two local links. It can start its own session and run. Read-only links are sufficient. For a whole-map comparison or to select additional records, reopen the source run.
+
+For **MedChAImist**, install the same CPU server on the machine running the MedChAImist backend. From the extracted local setup kit or source checkout, generate a server entry using the absolute executable and the same workspace.
+
+```sh
+python3 examples/medchaimist/selection.py config --local-handoffs \
+  --command "$(uv tool dir --bin)/chemspace-explorer-mcp" \
+  --workspace "$HOME/.local/share/chemspace-copilot"
+```
+
+Add the printed entry in **Settings → MCP servers** and start a fresh chat. Use your own workspace path if you chose one during setup. MedChAImist uses its configured chat model. [MedChAImist connection options](#open-a-chemspace-selection-from-medchaimist)
+
 ## Run the standalone Explorer with Docker
 
 From the repository root, build the CPU image and import the example. Docker downloads the Python base image and package wheels during the build. The commands run offline afterward. A named volume keeps the workspace when each container exits.
