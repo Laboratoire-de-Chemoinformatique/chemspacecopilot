@@ -37,6 +37,7 @@ async def explore(
     compare_with: str | None = None,
     lab_example: bool = False,
     region: list[str] | None = None,
+    structures_dir: Path | None = None,
 ) -> dict:
     if (run_id is None) != (selection_ref is None):
         raise ValueError("Resume requires both a run ID and a selection reference")
@@ -46,6 +47,8 @@ async def explore(
         raise ValueError("Use --region when saving a selection in a new run")
     if compare_with and not selection_ref:
         raise ValueError("Comparison requires --run-id, --selection-ref and --compare-with")
+    if structures_dir is not None and compare_with is not None:
+        raise ValueError("Use --structures-dir with one selection")
     workspace = workspace.expanduser().resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     profile = "explorer-readonly" if run_id else "explorer"
@@ -82,21 +85,41 @@ async def explore(
         async def call(name: str, **arguments) -> dict:
             result = await toolkit.functions[name].entrypoint(agent=agent, **arguments)
             try:
-                envelope = json.loads(result.content)
+                # Agno appends an acknowledgement to the JSON text for each native MCP image.
+                if result.images:
+                    envelope, _ = json.JSONDecoder().raw_decode(result.content.lstrip())
+                else:
+                    envelope = json.loads(result.content)
             except (ValueError, TypeError) as exc:
                 raise RuntimeError(
                     f"{name} did not return an Explorer result: {result.content}"
                 ) from exc
             if envelope["status"] != "success":
                 raise RuntimeError(f"{name} failed: {envelope['error']}")
+            if arguments.get("include_depictions"):
+                from cs_copilot.explorer.structure_downloads import save_structure_page
+
+                images = result.images or []
+                if any(
+                    im.mime_type != "image/png" or not isinstance(im.content, bytes)
+                    for im in images
+                ):
+                    raise ValueError("Expected original structure drawings as native PNG images")
+                return save_structure_page(
+                    envelope["data"], structures_dir, images=[im.content for im in images]
+                )
             return envelope["data"]
+
+        async def read_selection(ref):
+            options = {"include_depictions": True} if structures_dir is not None else {}
+            return await call("explorer_get_selection", selection_ref=ref, **options)
 
         if compare_with is not None:
             return await call(
                 "explorer_compare_selections", left_ref=selection_ref, right_ref=compare_with
             )
         if selection_ref is not None:
-            return await call("explorer_get_selection", selection_ref=selection_ref)
+            return await read_selection(selection_ref)
         if lab_example:
             folder = Path(__file__).resolve().parents[1] / "lab-import"
             sources = {
@@ -116,7 +139,8 @@ async def explore(
             selector = {"region": region}
         dataset = await call("explorer_import_dataset", **sources)
         mapped = await call("explorer_open_map", dataset_ref=dataset["dataset_ref"])
-        return await call("explorer_save_selection", map_ref=mapped["map_ref"], **selector)
+        saved = await call("explorer_save_selection", map_ref=mapped["map_ref"], **selector)
+        return await read_selection(saved["selection_ref"]) if structures_dir is not None else saved
 
 
 def main() -> None:
@@ -128,6 +152,11 @@ def main() -> None:
         "--lab-example", action="store_true", help="Preview and import the mapped lab CSV example"
     )
     parser.add_argument("--selection-ref")
+    parser.add_argument(
+        "--structures-dir",
+        type=Path,
+        help="Save this selection's native PNG drawings, offline HTML and checksum index",
+    )
     parser.add_argument(
         "--region",
         nargs=2,
@@ -147,6 +176,7 @@ def main() -> None:
             compare_with=args.compare_with,
             lab_example=args.lab_example,
             region=args.region,
+            structures_dir=args.structures_dir,
         )
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))

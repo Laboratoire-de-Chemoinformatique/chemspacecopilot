@@ -29,6 +29,14 @@ Open the resulting dataset with `explorer_open_map` and inspect a region with
 `explorer_inspect_view`. Show the map reference, selection rule, compound and
 observation counts, and exclusions. Use the cursor for further pages.
 
+When the user asks to see a chemical structure, call `explorer_get_selection`,
+`explorer_inspect_view` or an authorized `explorer_open_handoff` with
+`include_depictions: true` and the same reference, filters and cursor.
+Display the returned PNG images with their compound and batch IDs. The
+first four structure records on the page are eligible for drawings. Use a
+page limit of four to browse further structures. If a drawing is unavailable,
+show its original SMILES and the reported reason.
+
 For a rectangle on the map, pass the two named opposite corners together as
 `region` on `explorer_inspect_view`. For example, `{"region": ["N3", "N7"]}`
 on the bundled map includes N3, N4, N6 and N7. Use the same `map_ref` and

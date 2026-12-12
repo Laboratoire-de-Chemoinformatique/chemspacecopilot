@@ -16,6 +16,12 @@ opens the same run using the read-only Explorer profile. A lab that already
 operates an Agno model can pass the connected `MCPTools` to its own agent. The
 example drives those calls deterministically and requires no model key.
 
+To inspect the stereochemical drawings, add `--structures-dir ./drawings` to either command.
+The example requests the original selection through Agno's `MCPTools`, checks its native PNG images
+against the source records and saves an offline `index.html`, individual PNGs and `index.json`.
+On the bundled N7 selection the two drawings show opposite stereochemistry. The original assay
+table distinguishes the exact 10 nM measurement from the observation below 10 nM.
+
 To save a rectangular area through Agno, supply two opposite corners from the map.
 On the bundled grid, the rectangle from N3 to N7 covers N3, N4, N6 and N7.
 It returns compounds A, B and C, including the original observation `r02 < 10 nM`.

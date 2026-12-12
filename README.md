@@ -78,7 +78,7 @@ chemspace-explorer setup codex claude
 
 Choose one or both client names. From an existing full ChemSpace installation, use `cscopilot setup codex claude`. Both packages register the client's local plugin.
 
-Start Codex or Claude Code normally with your subscription. Ask “Use ChemSpace to show the original assay observations in N7 of the example map.” The plugin starts a local ChemSpace server. [Install and use the plugins](plugins/chemspace-copilot/README.md)
+Start Codex or Claude Code normally with your subscription. Ask “Use ChemSpace to draw both stereoisomers in N7 of the example map and show their original assay measurements.” The plugin starts a local ChemSpace server. Image-capable clients receive PNG drawings with the original compound and batch IDs. [Install and use the plugins](plugins/chemspace-copilot/README.md)
 
 For your own registry and assay CSVs, preview the exact column mapping, sample records and exclusions before importing. After review, import with the preview checksum to confirm the files and mapping still match. You can do both in one writable Explorer chat or with the CLI. [Preview and import your records](docs/getting-started/explorer.md#import-your-records)
 

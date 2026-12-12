@@ -1,6 +1,7 @@
 """Native Agno MCPTools and direct scientific execution must agree across restarts."""
 
 import asyncio
+import hashlib
 import runpy
 from pathlib import Path
 
@@ -15,11 +16,30 @@ def test_agno_reopens_the_saved_region(tmp_path):
     saved = asyncio.run(explore(tmp_path, "region-study", region=["N7", "N3"]))
     reopened = asyncio.run(
         explore(
-            tmp_path, "region-study", run_id=saved["run_id"], selection_ref=saved["selection_ref"]
+            tmp_path,
+            "region-study",
+            run_id=saved["run_id"],
+            selection_ref=saved["selection_ref"],
+            structures_dir=tmp_path / "drawings",
         )
     )
     assert reopened["region"] == saved["region"] == ["N3", "N7"]
     assert reopened["membership_sha256"] == saved["membership_sha256"]
+    records = reopened["depictions"]["records"]
+    assert [(rec["compound_id"], rec["batch_id"]) for rec in records] == [
+        ("A", "A1"),
+        ("B", "B1"),
+        ("C", "C1"),
+    ]
+    assert records[0]["sha256"] != records[1]["sha256"]
+    for rec in records:
+        data = (tmp_path / "drawings" / rec["filename"]).read_bytes()
+        assert (
+            data.startswith(b"\x89PNG\r\n\x1a\n")
+            and hashlib.sha256(data).hexdigest() == rec["sha256"]
+        )
+        assert "data" not in rec
+    assert "&lt; 10 nM" in (tmp_path / "drawings" / "index.html").read_text()
     assert [(row["compound_id"], row["batch_id"]) for row in reopened["compounds"]] == [
         ("A", "A1"),
         ("B", "B1"),
