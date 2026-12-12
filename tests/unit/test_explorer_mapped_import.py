@@ -12,7 +12,7 @@ from cs_copilot.explorer.cli import _reference_inputs
 from cs_copilot.explorer.handoff import export_handoff, share_selection
 from cs_copilot.explorer.registry import preview_import
 from cs_copilot.storage import S3
-from cs_copilot.workflows import RunContext
+from cs_copilot.workflows import ArtifactIntegrityError, RunContext
 
 
 @pytest.fixture
@@ -182,3 +182,68 @@ def test_fitted_reconciliation_rejects_an_unbound_review_digest(run, lab_files):
     )
     with pytest.raises(ValueError, match="preview digest differs"):
         projection.verified_dataset(run, altered)
+
+
+def test_mapped_public_operations_reject_corrupted_source_registry_before_writes(run, lab_files):
+    files, mapping, _ = lab_files
+    imported = service.import_dataset(run, *files, column_mapping=mapping)
+    dataset = imported["dataset_ref"]
+    mapped = service.open_map(run, dataset)["map_ref"]
+    selection = service.save_selection(run, mapped, compounds=["A"])["selection_ref"]
+    other = service.save_selection(run, mapped, compounds=["B"])["selection_ref"]
+    doc = json.loads(ExplorerStore(run).read(dataset))
+    registry_id = doc["source_refs"]["registry.csv"].rsplit("/", 1)[-1]
+    registry = run.run.artifacts[registry_id]
+    with S3.scoped_session_prefix("sessions/legacy-mapping"):
+        with S3.open(run.layout.artifact_rel_path(registry.relative_path), "wb") as handle:
+            handle.write(files[0].replace(b"CCO", b"CCC"))
+        reopened = RunContext.load(run.layout.run_id, session_id=run.layout.session_id)
+    event_ids = [e.event_id for e in reopened.events]
+    for invoke in (
+        lambda: service.open_map(reopened, dataset),
+        lambda: service.inspect_view(reopened, mapped),
+        lambda: service.save_selection(reopened, mapped, compounds=["C"]),
+        lambda: service.get_selection(reopened, selection),
+        lambda: service.compare_selections(reopened, selection, other),
+        lambda: service.read_selection_export(reopened, selection),
+        lambda: service.export_selection(reopened, selection),
+    ):
+        with pytest.raises(ArtifactIntegrityError, match="checksum"):
+            invoke()
+    assert [e.event_id for e in reopened.events] == event_ids
+
+
+def test_mapped_export_reuses_each_verified_original_once(run, lab_files, monkeypatch):
+    files, mapping, original_csv = lab_files
+    imported = service.import_dataset(run, *files, column_mapping=mapping)
+    sources = json.loads(ExplorerStore(run).read(imported["dataset_ref"]))["source_refs"]
+    mapped = service.open_map(run, imported["dataset_ref"])
+    selected = service.save_selection(run, mapped["map_ref"], compounds=["A"])
+    calls = []
+    read = ExplorerStore.read
+
+    def counted(store, ref):
+        calls.append(ref)
+        return read(store, ref)
+
+    monkeypatch.setattr(ExplorerStore, "read", counted)
+    assert service.read_selection_export(run, selected["selection_ref"])["csv"] == original_csv
+    assert all(calls.count(ref) == 1 for ref in sources.values())
+
+
+def test_oversized_display_alias_remains_exact_in_reviewed_dataset_and_export(run, lab_files):
+    files, mapping, original = lab_files
+    alias = "Measurement " + "x" * 540
+    inputs = (files[0], files[1].replace(b",Amount,", b"," + alias.encode() + b","), files[2])
+    mapping["assays"]["value"] = alias
+    review = preview_import(*inputs, column_mapping=mapping)
+    imported = service.import_dataset(
+        run, *inputs, column_mapping=mapping, expected_preview_sha256=review["preview_sha256"]
+    )
+    doc = projection.verified_dataset(run, imported["dataset_ref"])
+    assert doc["column_mapping"]["assays"]["value"] == alias
+    mp = service.open_map(run, imported["dataset_ref"])
+    selected = service.save_selection(run, mp["map_ref"], compounds=["A"])
+    assert service.read_selection_export(run, selected["selection_ref"])["csv"] == original.replace(
+        b",Amount,", b"," + alias.encode() + b","
+    )

@@ -161,6 +161,47 @@ def _key(row):
     return row["compound_id"], row["batch_id"]
 
 
+def _load_dataset(store, dataset_ref, *, verify_sources=False):
+    """Reconcile mapped and fitted interpretations; return the exact source bytes checked."""
+    dataset = _document(store, dataset_ref, "explorer_dataset")
+    if not verify_sources and "column_mapping" not in dataset:
+        return dataset, None
+    refs = dataset.get("source_refs")
+    names = ["registry.csv", "assays.csv"]
+    if isinstance(refs, dict) and "structures.sdf" in refs:
+        names.append("structures.sdf")
+    if not isinstance(refs, dict) or set(refs) != set(names):
+        raise ValueError("Unexpected original dataset source files")
+    if store.describe(dataset_ref)["parents"] != [refs[name] for name in names]:
+        raise ValueError("Original dataset files differ from the registered parents")
+    originals = {}
+    hashes = {}
+    for name in names:
+        info = store.describe(refs[name])
+        if info["kind"] != "explorer_source":
+            raise ValueError("Expected an original Explorer source file")
+        originals[name] = store.read(refs[name])  # Verifies bytes against the registered digest.
+        hashes[name] = info["sha256"]
+    mapping = dataset.get("column_mapping")
+    snapshot = _dataset_snapshot(hashes, mapping)
+    if dataset.get("source_sha256") != hashes or dataset.get("snapshot_sha256") != snapshot:
+        raise ValueError("Original dataset checksums disagree with the snapshot")
+    records, preview = prepare_import(
+        originals["registry.csv"],
+        originals["assays.csv"],
+        originals.get("structures.sdf"),
+        column_mapping=mapping,
+    )
+    provenance = _mapping_provenance(preview)
+    if any(dataset.get(key) != provenance.get(key) for key in ("column_mapping", "preview_sha256")):
+        raise ValueError(
+            "The stored column mapping or preview digest differs from the source interpretation"
+        )
+    if any(dataset.get(name) != rows for name, rows in records.items()):
+        raise ValueError("Dataset rows disagree with the original source records")
+    return dataset, originals
+
+
 def _make_projection(dataset):
     from rdkit import Chem, rdBase
     from rdkit.Chem import Crippen, Descriptors
@@ -221,13 +262,12 @@ def open_map(run: RunContext, dataset_ref: str, projection_ref: str | None = Non
     store = ExplorerStore(run)
     parents = (dataset_ref,)
     evidence = {}
+    dataset, _ = _load_dataset(store, dataset_ref, verify_sources=projection_ref is not None)
     if projection_ref is None:
-        dataset = _document(store, dataset_ref, "explorer_dataset")
         grid, method, points = _make_projection(dataset)
     else:
-        from .projection import map_geometry, read_projection, verified_dataset
+        from .projection import map_geometry, read_projection
 
-        dataset = verified_dataset(run, dataset_ref)
         projection = read_projection(run, projection_ref, dataset_ref, dataset)
         grid, method, points, evidence = map_geometry(projection, projection_ref)
         parents += (projection_ref,)
@@ -277,11 +317,13 @@ def _load_population(store, map_ref, *, nodes=None, compounds=None):
     if nodes is not None and compounds is not None:
         raise ValueError("Choose nodes or compound IDs for one selector")
     map_doc = _document(store, map_ref, "explorer_map")
+    dataset_ref = map_doc["dataset_ref"]
+    dataset, originals = _load_dataset(
+        store, dataset_ref, verify_sources=bool(map_doc.get("projection_ref"))
+    )
     if map_doc.get("projection_ref"):
-        from .projection import map_geometry, read_projection, verified_dataset
+        from .projection import map_geometry, read_projection
 
-        dataset_ref = map_doc["dataset_ref"]
-        dataset = verified_dataset(store.run, dataset_ref)
         if store.describe(map_ref)["parents"] != [
             dataset_ref,
             map_doc["projection_ref"],
@@ -300,8 +342,6 @@ def _load_population(store, map_ref, *, nodes=None, compounds=None):
         )
         if any(map_doc.get(key) != value for key, value in expected.items()):
             raise ValueError("Fitted map geometry differs from the verified projection")
-    else:
-        dataset = _document(store, map_doc["dataset_ref"], "explorer_dataset")
     points = map_doc["points"]
     if nodes is not None:
         wanted = set(nodes)
@@ -316,7 +356,7 @@ def _load_population(store, map_ref, *, nodes=None, compounds=None):
     keys = {_key(p) for p in points}
     rows = [r for r in dataset["compounds"] if _key(r) in keys]
     assays = [r for r in dataset["observations"] if _key(r) in keys]
-    return map_doc, dataset, rows, assays
+    return map_doc, dataset, rows, assays, originals
 
 
 def _map_summary(map_doc, rows):
@@ -425,7 +465,7 @@ def inspect_view(
     cursor: int = 0,
     limit: int = 100,
 ) -> dict:
-    map_doc, dataset, rows, assays = _load_population(
+    map_doc, dataset, rows, assays, _ = _load_population(
         ExplorerStore(run), map_ref, nodes=nodes, compounds=compounds
     )
     return _page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset)
@@ -452,7 +492,7 @@ def save_selection(
     if name is not None:
         name = name.strip()
     store = ExplorerStore(run)
-    map_doc, dataset, rows, assays = _load_population(
+    map_doc, dataset, rows, assays, _ = _load_population(
         store, map_ref, nodes=nodes, compounds=compounds
     )
     membership = _membership(dataset["snapshot_sha256"], rows, assays)
@@ -508,7 +548,7 @@ def save_selection(
 
 def _saved(store, ref):
     selection = _document(store, ref, "explorer_selection")
-    map_doc, dataset, rows, assays = _load_population(
+    map_doc, dataset, rows, assays, originals = _load_population(
         store, selection["map_ref"], **selection["selector"]
     )
     membership = _membership(dataset["snapshot_sha256"], rows, assays)
@@ -517,7 +557,7 @@ def _saved(store, ref):
         or hashlib.sha256(_json(membership)).hexdigest() != selection["membership_sha256"]
     ):
         raise ValueError("Saved membership differs from the versioned source records")
-    return selection, map_doc, dataset, rows, assays
+    return (selection, map_doc, dataset, rows, assays), originals
 
 
 def get_selection(
@@ -527,7 +567,7 @@ def get_selection(
     cursor: int = 0,
     limit: int = 100,
 ) -> dict:
-    selection, map_doc, dataset, rows, assays = _saved(ExplorerStore(run), selection_ref)
+    (selection, map_doc, dataset, rows, assays), _ = _saved(ExplorerStore(run), selection_ref)
     return {
         **_page(run, selection["map_ref"], map_doc, rows, assays, cursor, limit, dataset),
         "view_ref": selection.get("view_ref"),
@@ -541,6 +581,15 @@ def compare_selections(run: RunContext, left_ref: str, right_ref: str) -> dict:
     left, right = (_document(store, r, "explorer_selection") for r in (left_ref, right_ref))
     if left["map_ref"] != right["map_ref"]:
         raise ValueError("Select a common reference map before comparing memberships")
+    map_doc = _document(store, left["map_ref"], "explorer_map")
+    dataset, _ = _load_dataset(
+        store, map_doc["dataset_ref"], verify_sources=bool(map_doc.get("projection_ref"))
+    )
+    if any(
+        item["membership"]["source_snapshot"] != dataset["snapshot_sha256"]
+        for item in (left, right)
+    ):
+        raise ValueError("A saved membership differs from the common dataset snapshot")
     result = {}
 
     def members(doc, kind):
@@ -604,14 +653,20 @@ def _encode_selection_files(rows, assays, assays_csv, structures_sdf, assay_mapp
 
 
 def _load_selection_export(store, selection_ref):
-    records = _saved(store, selection_ref)
+    records, originals = _saved(store, selection_ref)
     _, _, dataset, rows, assays = records
-    sources = dataset["source_refs"]
+    if originals is None:
+        sources = dataset["source_refs"]
+        originals = {
+            name: store.read(sources[name])
+            for name in ("assays.csv", "structures.sdf")
+            if name in sources
+        }
     encoded = _encode_selection_files(
         rows,
         assays,
-        store.read(sources["assays.csv"]),
-        store.read(sources["structures.sdf"]) if "structures.sdf" in sources else None,
+        originals["assays.csv"],
+        originals.get("structures.sdf"),
         dataset.get("column_mapping", {}).get("assays"),
     )
     return records, encoded
