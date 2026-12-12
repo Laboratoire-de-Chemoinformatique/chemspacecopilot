@@ -16,6 +16,13 @@ opens the same run using the read-only Explorer profile. A lab that already
 operates an Agno model can pass the connected `MCPTools` to its own agent. The
 example drives those calls deterministically and requires no model key.
 
+To compare two saved selections on the same map, give Agno both references and their original run. The result includes the shared and exclusive compound, structure and observation IDs. The per-node counts place both selections on one scale.
+
+```sh
+python examples/agno/explorer.py --workspace ./lab --session-id study \
+  --run-id RUN_ID --selection-ref LEFT_SELECTION_REF --compare-with RIGHT_SELECTION_REF
+```
+
 To try lab-specific CSV headers through Agno, run the synthetic example below. It calls `explorer_preview_import` with the [explicit column mapping](../lab-import/columns.json), passes the returned checksum to `explorer_import_dataset`, and saves both original sample IDs. This automated example uses a known mapping. In a live agent, present the field assignments, measurement samples and exclusions to the chemist before using the preview checksum to import.
 
 ```sh

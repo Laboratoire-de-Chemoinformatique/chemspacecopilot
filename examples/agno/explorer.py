@@ -34,12 +34,15 @@ async def explore(
     *,
     run_id: str | None = None,
     selection_ref: str | None = None,
+    compare_with: str | None = None,
     lab_example: bool = False,
 ) -> dict:
     if (run_id is None) != (selection_ref is None):
         raise ValueError("Resume requires both a run ID and a selection reference")
     if lab_example and run_id:
         raise ValueError("Use --lab-example when starting a new run")
+    if compare_with and not selection_ref:
+        raise ValueError("Comparison requires --run-id, --selection-ref and --compare-with")
     workspace = workspace.expanduser().resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     profile = "explorer-readonly" if run_id else "explorer"
@@ -85,6 +88,10 @@ async def explore(
                 raise RuntimeError(f"{name} failed: {envelope['error']}")
             return envelope["data"]
 
+        if compare_with is not None:
+            return await call(
+                "explorer_compare_selections", left_ref=selection_ref, right_ref=compare_with
+            )
         if selection_ref is not None:
             return await call("explorer_get_selection", selection_ref=selection_ref)
         if lab_example:
@@ -116,6 +123,9 @@ def main() -> None:
         "--lab-example", action="store_true", help="Preview and import the mapped lab CSV example"
     )
     parser.add_argument("--selection-ref")
+    parser.add_argument(
+        "--compare-with", help="Compare with a second saved selection on the same map"
+    )
     args = parser.parse_args()
     result = asyncio.run(
         explore(
@@ -123,6 +133,7 @@ def main() -> None:
             args.session_id,
             run_id=args.run_id,
             selection_ref=args.selection_ref,
+            compare_with=args.compare_with,
             lab_example=args.lab_example,
         )
     )

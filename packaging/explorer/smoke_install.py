@@ -48,6 +48,9 @@ def smoke(command: str, full_cli: str | None = None):
         assert (first / "reference.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         assert "N7" in (first / "reference.html").read_text(encoding="utf-8")
         saved = run("save", "--map", mapped["map_ref"], "--node", "N7", "--name", "Stereo pair")
+        second_selection = run(
+            "save", "--map", mapped["map_ref"], "--compound", "B", "--compound", "C"
+        )
         ref = saved["selection_ref"]
         # All writers have exited. Restore to a new root with the original path absent.
         # This catches stored absolute filenames that a same-workspace restart would miss.
@@ -67,6 +70,22 @@ def smoke(command: str, full_cli: str | None = None):
         if full_cli:
             full = run("explorer", "get", "--selection", ref, cwd=second, executable=full_cli)
             assert full["membership_sha256"] == saved["membership_sha256"]
+        comparison = run(
+            "compare",
+            "--left",
+            ref,
+            "--right",
+            second_selection["selection_ref"],
+            "--figure",
+            "comparison.png",
+            cwd=second,
+        )
+        assert comparison["left_membership_sha256"] == saved["membership_sha256"]
+        assert comparison["right_membership_sha256"] == second_selection["membership_sha256"]
+        assert comparison["source_compounds"]["both"] == {"count": 1, "preview": ["B"]}
+        assert comparison["observations"]["right_only"]["preview"] == ["r04"]
+        assert comparison["comparison_map"]["scale_max"] == 2
+        assert (second / "comparison.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         exported = run("export", "--selection", ref, "--output-dir", "result", cwd=second)
         output = second / "result"
         sdf, assays = output / "structures.sdf", output / "observations.csv"
@@ -84,7 +103,7 @@ def smoke(command: str, full_cli: str | None = None):
         assert [mol.GetProp("series_tag") for mol in mols] == ["pair-A", "pair-B"]
         assert len({Chem.MolToSmiles(mol) for mol in mols}) == 2
         print(
-            "Verified installed Explorer import, PNG, named selection, cold restore and CSV/SDF export."
+            "Verified installed Explorer import, map, cold restore, selection comparison PNG and CSV/SDF export."
         )
 
 

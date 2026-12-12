@@ -4,7 +4,7 @@ import asyncio
 import runpy
 from pathlib import Path
 
-from cs_copilot.explorer.service import get_selection
+from cs_copilot.explorer.service import get_selection, save_selection
 from cs_copilot.storage import S3
 from cs_copilot.workflows import RunContext
 
@@ -38,6 +38,7 @@ def test_agno_mcp_reopens_exact_scientific_membership(tmp_path, monkeypatch):
     with S3.scoped_session_prefix("sessions/agno-interop"):
         run = RunContext.resume(saved["run_id"], session_id="agno-interop")
         direct = get_selection(run, saved["selection_ref"])
+        second = save_selection(run, saved["map_ref"], compounds=["B", "C"])
     for result in (saved, resumed, direct):
         assert result["membership_sha256"] == saved["membership_sha256"]
         assert [(r["compound_id"], r["batch_id"]) for r in result["compounds"]] == [
@@ -48,3 +49,18 @@ def test_agno_mcp_reopens_exact_scientific_membership(tmp_path, monkeypatch):
             (r["observation_id"], r["relation"], r["value"], r["unit"])
             for r in result["observations"]
         ] == [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM"), ("r03", "=", "20", "nM")]
+    compared = asyncio.run(
+        explore(
+            tmp_path,
+            "agno-interop",
+            run_id=saved["run_id"],
+            selection_ref=saved["selection_ref"],
+            compare_with=second["selection_ref"],
+        )
+    )
+    assert compared["source_compounds"]["both"] == {"count": 1, "preview": ["B"]}
+    assert compared["observations"]["left_only"]["preview"] == ["r01", "r02"]
+    assert compared["left_membership_sha256"] == saved["membership_sha256"]
+    assert compared["right_membership_sha256"] == second["membership_sha256"]
+    node = next(cell for cell in compared["comparison_map"]["cells"] if cell["node"] == "N7")
+    assert (node["left_compounds"], node["right_compounds"], node["both_compounds"]) == (2, 1, 1)

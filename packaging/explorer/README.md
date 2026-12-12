@@ -6,6 +6,8 @@ From the repository root, run `python -m pip install ./packaging/explorer` in a 
 
 The standalone command stores the same artifacts and run ledger as the full ChemSpace Copilot application. Use a common local `CHEMSPACE_WORKSPACE` and session ID to share a run.
 
+To compare two saved selections in their source run, use `chemspace-explorer compare --left LEFT_REF --right RIGHT_REF --figure comparison.png`. Both panels use the same map coordinates and scale. The JSON result includes the original compound, batch and observation IDs in each group, with counts for the full group and a bounded sample of IDs.
+
 For your own CSVs, run `chemspace-explorer preview --registry registry.csv --assays assays.csv`. The preview shows original headers and which fields Explorer needs. If the names differ, supply a JSON file with the exact column names, for example `{"assays":{"value":"Reported result","unit":"Units"}}`, using `--column-mapping columns.json`. Check the displayed records and qualifiers. Run `chemspace-explorer import` with the same files and mapping and add `--expected-preview-sha256` followed by the checksum from the preview.
 
 ## Connect an MCP client
