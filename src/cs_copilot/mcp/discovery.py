@@ -83,6 +83,16 @@ def _inspect(client, resource, issuer, scopes):
         raise ValueError(
             "The issuer in the authorization server metadata must match --issuer exactly."
         )
+    # RFC 8414 §2 defaults an omitted grant list to authorization_code and implicit.
+    grants = metadata.get("grant_types_supported", ["authorization_code", "implicit"])
+    if (
+        not isinstance(grants, list)
+        or not all(isinstance(grant, str) for grant in grants)
+        or "authorization_code" not in grants
+    ):
+        raise ValueError(
+            "The issuer must include authorization_code in grant_types_supported when provided."
+        )
     for key, required in (
         ("response_types_supported", "code"),
         ("code_challenge_methods_supported", "S256"),

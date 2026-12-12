@@ -52,7 +52,13 @@ def inspect(endpoints):
         return _inspect(client, RESOURCE, ISSUER, ["explorer.read"])
 
 
-def test_discovery_checks_the_issuer_and_scopes_without_credentials(endpoints):
+@pytest.mark.parametrize("grant_types", [None, ["refresh_token", "authorization_code"]])
+def test_discovery_checks_the_issuer_and_scopes_without_credentials(endpoints, grant_types):
+    if grant_types is not None:
+        metadata = endpoints[ISSUER_METADATA].json()
+        endpoints[ISSUER_METADATA] = httpx.Response(
+            200, json={**metadata, "grant_types_supported": grant_types}
+        )
     result = inspect(endpoints)
     assert result == {
         "ready": True,
@@ -73,6 +79,16 @@ def test_discovery_checks_the_issuer_and_scopes_without_credentials(endpoints):
         (RESOURCE_METADATA, "authorization_servers", ["https://wrong.example"], "expected issuer"),
         (RESOURCE_METADATA, "scopes_supported", ["offline_access"], "requested scopes"),
         (ISSUER_METADATA, "issuer", ISSUER + "/", "match --issuer"),
+        (ISSUER_METADATA, "grant_types_supported", ["client_credentials"], "authorization_code"),
+        (ISSUER_METADATA, "grant_types_supported", [], "authorization_code"),
+        (ISSUER_METADATA, "grant_types_supported", None, "authorization_code"),
+        (ISSUER_METADATA, "grant_types_supported", "authorization_code", "grant_types_supported"),
+        (
+            ISSUER_METADATA,
+            "grant_types_supported",
+            ["authorization_code", 1],
+            "grant_types_supported",
+        ),
         (ISSUER_METADATA, "code_challenge_methods_supported", ["plain"], "advertise S256"),
         (ISSUER_METADATA, "authorization_endpoint", "http://login.example/code", "HTTPS URL"),
     ],
