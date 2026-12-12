@@ -32,6 +32,13 @@ def _scope_options(parser):
     )
 
 
+class _Rectangle(argparse.Action):
+    def __call__(self, parser, namespace, corners, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            raise argparse.ArgumentError(self, "supply one rectangle per selection")
+        setattr(namespace, self.dest, corners)
+
+
 def add_commands(commands):
     explorer = commands.add_parser(
         "explorer", help="Import, map, select and export original registry records."
@@ -96,6 +103,13 @@ def add_commands(commands):
         selector = command.add_mutually_exclusive_group()
         selector.add_argument(
             "--node", dest="nodes", action="append", help="Node to include. Repeatable."
+        )
+        selector.add_argument(
+            "--region",
+            nargs=2,
+            metavar=("CORNER", "OPPOSITE"),
+            action=_Rectangle,
+            help="Include every node in the rectangle between two map node IDs, including both corners.",
         )
         selector.add_argument(
             "--compound",
@@ -473,12 +487,18 @@ def execute(args, *, distribution="cs-copilot") -> dict:
                     args.map,
                     nodes=args.nodes,
                     compounds=args.compounds,
+                    region=args.region,
                     cursor=args.cursor,
                     limit=args.limit,
                 )
             if args.action == "save":
                 result = service.save_selection(
-                    run, args.map, nodes=args.nodes, compounds=args.compounds, name=args.name
+                    run,
+                    args.map,
+                    nodes=args.nodes,
+                    compounds=args.compounds,
+                    region=args.region,
+                    name=args.name,
                 )
                 return _with_downloads(run, result, {"view_ref": args.html})
             if args.action == "get":

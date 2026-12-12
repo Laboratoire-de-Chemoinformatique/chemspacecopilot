@@ -43,6 +43,10 @@ Use `codex plugin remove chemspace-copilot@chemspace-local` or `claude plugin un
 
 For a manually managed MCP installation, sample client configurations are in `examples/mcp/claude_code.json` and `examples/mcp/codex.toml`. A developer who already registered the source checkout directly can continue using `chemspace-copilot@personal` in Codex or `chemspace-copilot@chemspace` in Claude Code. Choose one installation method per client to keep the tool list clear.
 
+## Select a rectangular region
+
+In a fresh Codex or Claude Code chat, ask **“Import the bundled explorer-v1 example, open its map, then inspect the rectangle from N3 to N7. Show the original assay values with their units and qualifiers, and save that rectangle as Upper left.”** These opposite corners include N3, N4, N6 and N7. Expect three compound/batch records and four observations, including `r02 < 10 nM`. You can also use `chemspace-explorer inspect --map "$map_ref" --region N3 N7` in the source session. [Save and verify the same region from the CLI](../../docs/getting-started/explorer.md#inspect-and-save-a-rectangle)
+
 ## Compare selections in a CLI chat
 
 In the source chat, ask **“Import the bundled explorer-v1 example and open its map. Save node N7 as Stereo pair and save compounds B and C together as a second selection. Compare Stereo pair on the left with B and C on the right, and save the figure as comparison.png in this folder.”** The PNG shows both selections on the same grid and count scale. The shared compound is B, with assay observation r03. A appears only on the left and C only on the right. For an existing pair, give the client both selection references, the source session, and the desired filename. [Comparison command and output](../../docs/getting-started/explorer.md#compare-two-saved-selections)

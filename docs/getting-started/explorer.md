@@ -122,6 +122,27 @@ cscopilot explorer export --selection "$selection_ref" --output-dir selected-rec
 
 The bundled N7 selection contains two original stereoisomers and three assay observations. Its grid uses illustrative, precomputed coordinates. The export writes `structures.sdf`, `observations.csv` and `manifest.json`. The manifest identifies the saved selection and records the checksums for the SDF and CSV. Choose a new output directory if a previous export already contains those files. In new manifests, `population_accounting` distinguishes invalid source structures from mapped structures outside the selection and includes their linked observation counts. [Review the exported structures and measurements in KNIME](knime.md)
 
+### Inspect and save a rectangle
+
+On the bundled map above, use two opposite corner node IDs to select every grid cell inside the rectangle, including its edges. For example, N3 and N7 enclose N3, N4, N6 and N7. You can give the corners in either order. Supplying the same node twice selects one cell.
+
+```sh
+cscopilot explorer inspect --map "$map_ref" --region N3 N7
+cscopilot explorer save --map "$map_ref" --region N3 N7 --name "Upper left" > region.json
+cscopilot explorer save --map "$map_ref" --node N3 --node N4 --node N6 --node N7 > four-nodes.json
+python - <<'PY'
+import json
+from pathlib import Path
+
+region = json.loads(Path("region.json").read_text())
+nodes = json.loads(Path("four-nodes.json").read_text())
+assert region["membership_sha256"] == nodes["membership_sha256"]
+print(region["region"], region["membership_sha256"])
+PY
+```
+
+The rectangle contains A/A1, B/B1 and C/C1. Its four assay observations include r02 `< 10 nM` and r04 `= 0.05 µM`. The equal membership checksums verify that saving the four nodes explicitly preserves the same records. The JSON reports canonical corners as `["N3", "N7"]`. Use the `selection_ref` from `region.json` to reopen the rectangle. The standalone commands are `chemspace-explorer inspect` and `chemspace-explorer save`, with the same flags.
+
 ### Compare two saved selections
 
 From the same session and workspace used above, save compounds B and C together as the second selection. Compare it with node N7 and write the figure to a new PNG file.
