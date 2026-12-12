@@ -1,9 +1,12 @@
 """Read original registry records and exchange selected structures as an SDfile."""
 
 import csv
+import hashlib
 import io
+import json
+from collections import Counter
 
-from rdkit import Chem
+from rdkit import Chem, rdBase
 
 _REGISTRY_COLUMNS = ("compound_id", "batch_id", "smiles")
 _OBSERVATION_COLUMNS = (
@@ -16,23 +19,92 @@ _OBSERVATION_COLUMNS = (
     "value",
     "unit",
 )
+REQUIRED_FIELDS = {"registry": _REGISTRY_COLUMNS, "assays": _OBSERVATION_COLUMNS}
+_SAMPLE_ROWS = 5
+_SAMPLE_CELL_CHARS = 512
 
 
-def _read_csv(data: bytes, columns: tuple[str, ...], label: str) -> list[dict[str, str]]:
-    stream = io.StringIO(data.decode("utf-8-sig"), newline="")
+class ImportValidationError(ValueError):
+    """The original source files or their proposed field mapping failed validation."""
+
+
+def _effective_mapping(column_mapping, issues):
+    effective = {
+        section: {key: key for key in fields} for section, fields in REQUIRED_FIELDS.items()
+    }
+    if column_mapping is None:
+        return effective
+    if not isinstance(column_mapping, dict):
+        issues.append("column_mapping must be an object with registry and/or assays sections")
+        return effective
+    for section, overrides in column_mapping.items():
+        if section not in effective:
+            issues.append(f"Unknown column_mapping section {section!r}; use registry or assays")
+            continue
+        if not isinstance(overrides, dict):
+            issues.append(
+                f"column_mapping.{section} must map required fields to source header names"
+            )
+            continue
+        for field, source in overrides.items():
+            if field not in effective[section]:
+                issues.append(f"Unknown canonical field {field!r} in column_mapping.{section}")
+            elif not isinstance(source, str) or not source.strip():
+                issues.append(
+                    f"column_mapping.{section}.{field} requires a nonempty source header name"
+                )
+            else:
+                effective[section][field] = source
+    for section, fields in effective.items():
+        repeated = [source for source, count in Counter(fields.values()).items() if count > 1]
+        if repeated:
+            issues.append(
+                f"{section} maps multiple required fields to the same source column: {repeated!r}"
+            )
+    return effective
+
+
+def _open_csv(data: bytes, mapping: dict[str, str], label: str, headers: dict) -> csv.DictReader:
+    if not isinstance(data, bytes):
+        raise ValueError(f"{label} CSV must be supplied as bytes")
+    stream = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", newline="")
     reader = csv.DictReader(stream, strict=True)
     try:
         header = reader.fieldnames or []
-        missing = set(columns).difference(header)
-        if missing:
-            raise ValueError(f"{label} is missing columns: {', '.join(sorted(missing))}")
+        headers[label] = header
         if any(not field.strip() for field in header) or len(set(header)) != len(header):
             raise ValueError(f"{label} contains empty or duplicate column names")
-        rows = []
+        inverse = {source: field for field, source in mapping.items()}
+        missing = [
+            f"{field} ({source!r})" for field, source in mapping.items() if source not in header
+        ]
+        if missing:
+            raise ValueError(
+                f"{label} is missing columns for {', '.join(missing)}. Set column_mapping.{label} "
+                "to the exact source header for each missing field."
+            )
+        collisions = set(header).difference(inverse).intersection(mapping)
+        if collisions:
+            raise ValueError(
+                f"{label} column mapping would overwrite extra source columns: {sorted(collisions)!r}"
+            )
+        reader.fieldnames = [inverse.get(source, source) for source in header]
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{label} CSV must be encoded as UTF-8") from exc
+    except csv.Error as exc:
+        raise ValueError(f"Invalid {label} CSV header: {exc}") from exc
+    return reader
+
+
+def _read_rows(reader: csv.DictReader, label: str) -> list[dict[str, str]]:
+    rows = []
+    try:
         for row in reader:
             if None in row or None in row.values():
                 raise ValueError(f"{label} line {reader.line_num} has the wrong number of fields")
             rows.append(row)
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{label} CSV must be encoded as UTF-8") from exc
     except csv.Error as exc:
         raise ValueError(f"Invalid {label} CSV on line {reader.line_num}: {exc}") from exc
     return rows
@@ -49,7 +121,8 @@ def _identity(record: dict[str, str]) -> tuple[str, str]:
 def _read_smiles(text: str) -> Chem.Mol | None:
     options = Chem.SmilesParserParams()
     options.parseName = False
-    return Chem.MolFromSmiles(text, options) if text.strip() else None
+    with rdBase.BlockLogs():
+        return Chem.MolFromSmiles(text, options) if text.strip() else None
 
 
 def _sdf_records(data: bytes) -> dict[tuple[str, str], tuple[bytes, str]]:
@@ -62,7 +135,8 @@ def _sdf_records(data: bytes) -> dict[tuple[str, str], tuple[bytes, str]]:
             continue
         original = bytes(block)
         block.clear()
-        molecule = next(Chem.ForwardSDMolSupplier(io.BytesIO(original)), None)
+        with rdBase.BlockLogs():
+            molecule = next(Chem.ForwardSDMolSupplier(io.BytesIO(original)), None)
         if molecule is None or not all(molecule.HasProp(k) for k in ("compound_id", "batch_id")):
             raise ValueError("Invalid SDF record or missing compound_id/batch_id properties")
         key = _identity({k: molecule.GetProp(k) for k in ("compound_id", "batch_id")})
@@ -85,12 +159,7 @@ def _matching_block(
     return original
 
 
-def parse_registry(
-    registry_csv: bytes, assays_csv: bytes, structures_sdf: bytes | None = None
-) -> dict:
-    """Preserve source rows verbatim as strings; list mapping exclusions by compound and batch."""
-    compounds = _read_csv(registry_csv, _REGISTRY_COLUMNS, "registry")
-    observations = _read_csv(assays_csv, _OBSERVATION_COLUMNS, "assays")
+def _validate_records(compounds, observations, structures_sdf):
     records = _sdf_records(structures_sdf) if structures_sdf is not None else None
     compounds_seen = set()
     exclusions = []
@@ -120,6 +189,173 @@ def parse_registry(
         if key not in compounds_seen:
             raise ValueError(f"Unknown registry compound and batch {key!r} for {observation!r}")
     return {"compounds": compounds, "observations": observations, "exclusions": exclusions}
+
+
+def _binding_digest(registry_csv, assays_csv, structures_sdf, effective):
+    sources = {"registry.csv": registry_csv, "assays.csv": assays_csv}
+    if structures_sdf is not None:
+        sources["structures.sdf"] = structures_sdf
+    if any(not isinstance(data, bytes) for data in sources.values()):
+        raise ValueError("Original source files must be supplied as bytes")
+    binding = {
+        "schema_version": 1,
+        "source_sha256": {name: hashlib.sha256(data).hexdigest() for name, data in sources.items()},
+        "effective_mapping": effective,
+    }
+    encoded = json.dumps(binding, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def preview_digest(
+    registry_csv: bytes,
+    assays_csv: bytes,
+    structures_sdf: bytes | None = None,
+    *,
+    column_mapping: dict | None = None,
+) -> str:
+    """Bind exact files and field choices; callers still validate the records before import."""
+    issues = []
+    effective = _effective_mapping(column_mapping, issues)
+    if issues:
+        raise ImportValidationError(" ".join(_bounded_issues(issues)))
+    return _binding_digest(registry_csv, assays_csv, structures_sdf, effective)
+
+
+def _bounded_issues(issues):
+    messages = [message if len(message) <= 512 else message[:511] + "…" for message in issues[:10]]
+    if len(issues) > 10:
+        messages.append(f"{len(issues) - 10} more validation issues omitted")
+    return messages
+
+
+def _sample(table, rows, fields, oversized):
+    sample = []
+    for number, row in enumerate(rows[:_SAMPLE_ROWS], start=1):
+        displayed = {}
+        for field in fields:
+            value = row[field]
+            if len(value) <= _SAMPLE_CELL_CHARS:
+                displayed[field] = value
+            else:
+                oversized.append(
+                    {"table": table, "row": number, "field": field, "characters": len(value)}
+                )
+        sample.append(displayed)
+    return sample
+
+
+def _prepare(registry_csv, assays_csv, structures_sdf, column_mapping):
+    issues = []
+    headers = {section: [] for section in REQUIRED_FIELDS}
+    effective = _effective_mapping(column_mapping, issues)
+    preview = {
+        "ready": False,
+        "issues": issues,
+        "headers": headers,
+        "required_fields": {section: list(fields) for section, fields in REQUIRED_FIELDS.items()},
+        "effective_mapping": effective,
+        "sample": {"compounds": [], "observations": []},
+        "sample_limits": {
+            "rows_per_table": _SAMPLE_ROWS,
+            "characters_per_cell": _SAMPLE_CELL_CHARS,
+        },
+        "sample_omissions": {"extra_columns": {}, "oversized_cells": []},
+        "counts": None,
+        "excluded_records": None,
+        "exclusions": [],
+        "exclusion_counts": {},
+        "preview_sha256": None,
+    }
+    readers = {}
+    for section, data in (("registry", registry_csv), ("assays", assays_csv)):
+        try:
+            readers[section] = _open_csv(data, effective[section], section, headers)
+        except ValueError as exc:
+            issues.append(str(exc))
+    if structures_sdf is not None and not isinstance(structures_sdf, bytes):
+        issues.append("structures SDF must be supplied as bytes")
+    preview["sample_omissions"]["extra_columns"] = {
+        section: len(set(fields).difference(effective[section].values()))
+        for section, fields in headers.items()
+    }
+    if issues:
+        preview["issues"] = _bounded_issues(issues)
+        return None, preview
+    try:
+        records = _validate_records(
+            _read_rows(readers["registry"], "registry"),
+            _read_rows(readers["assays"], "assays"),
+            structures_sdf,
+        )
+    except ValueError as exc:
+        preview["issues"] = _bounded_issues([str(exc)])
+        return None, preview
+
+    exclusions = records["exclusions"]
+    oversized = preview["sample_omissions"]["oversized_cells"]
+    preview.update(
+        ready=True,
+        sample={
+            "compounds": _sample("compounds", records["compounds"], _REGISTRY_COLUMNS, oversized),
+            "observations": _sample(
+                "observations", records["observations"], _OBSERVATION_COLUMNS, oversized
+            ),
+        },
+        counts={
+            "source_compounds": len({r["compound_id"] for r in records["compounds"]}),
+            "structure_records": len(records["compounds"]),
+            "assay_observations": len(records["observations"]),
+        },
+        excluded_records=len(exclusions),
+        exclusions=_sample(
+            "exclusions", exclusions, ("compound_id", "batch_id", "reason"), oversized
+        ),
+        exclusion_counts=dict(Counter(row["reason"] for row in exclusions)),
+        preview_sha256=_binding_digest(registry_csv, assays_csv, structures_sdf, effective),
+    )
+    return records, preview
+
+
+def preview_import(
+    registry_csv: bytes,
+    assays_csv: bytes,
+    structures_sdf: bytes | None = None,
+    *,
+    column_mapping: dict | None = None,
+) -> dict:
+    """Validate the original files and describe their selected headers, values and full population."""
+    _, preview = _prepare(registry_csv, assays_csv, structures_sdf, column_mapping)
+    return preview
+
+
+def prepare_import(
+    registry_csv: bytes,
+    assays_csv: bytes,
+    structures_sdf: bytes | None = None,
+    *,
+    column_mapping: dict | None = None,
+) -> tuple[dict, dict]:
+    """Return the canonical records and their exact preview, or raise before publication."""
+    records, preview = _prepare(registry_csv, assays_csv, structures_sdf, column_mapping)
+    if records is None:
+        raise ImportValidationError(" ".join(preview["issues"]))
+    return records, preview
+
+
+def parse_registry(
+    registry_csv: bytes,
+    assays_csv: bytes,
+    structures_sdf: bytes | None = None,
+    *,
+    column_mapping: dict | None = None,
+) -> dict:
+    """Preserve source values and extra fields; list excluded structures by compound and batch."""
+    records, _ = prepare_import(
+        registry_csv, assays_csv, structures_sdf, column_mapping=column_mapping
+    )
+    return records
 
 
 def export_structures(

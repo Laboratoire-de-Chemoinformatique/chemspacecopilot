@@ -88,6 +88,57 @@ def source_snapshot(directory):
     }
 
 
+async def check_mapped_import(writer):
+    registry = "Lab ID,batch_id,smiles\n0001,01,CCO\n"
+    assays = (
+        "note,Read ID,Lab ID,batch_id,assay_id,endpoint,Bound,Result,Unit\n"
+        '"source, note",0002,0001,01,demo,custom,<,001.20,mystery\n'
+    )
+    inputs = {"registry_csv": {"text": registry}, "assays_csv": {"text": assays}}
+    mapping = {
+        "registry": {"compound_id": "Lab ID"},
+        "assays": {
+            "observation_id": "Read ID",
+            "compound_id": "Lab ID",
+            "relation": "Bound",
+            "value": "Result",
+            "unit": "Unit",
+        },
+    }
+    missing = await call(writer, "explorer_preview_import", **inputs)
+    assert not missing["ready"] and "Lab ID" in missing["headers"]["registry"]
+    preview = await call(writer, "explorer_preview_import", **inputs, column_mapping=mapping)
+    assert preview["ready"] and preview["issues"] == []
+    [row] = preview["sample"]["observations"]
+    assert [row[key] for key in ("observation_id", "relation", "value", "unit")] == [
+        "0002",
+        "<",
+        "001.20",
+        "mystery",
+    ]
+    assert "note" not in row
+    accepted = {
+        **inputs,
+        "column_mapping": mapping,
+        "expected_preview_sha256": preview["preview_sha256"],
+    }
+    changed = {**accepted, "assays_csv": {"text": assays + "\n"}}
+    stale = await writer.call_tool("explorer_import_dataset", changed)
+    assert not stale.isError and stale.structuredContent["status"] == "error"
+    assert all(
+        "/artifacts/" not in str(item.uri) for item in (await writer.list_resources()).resources
+    )
+    dataset = await call(writer, "explorer_import_dataset", **accepted)
+    mapped = await call(writer, "explorer_open_map", dataset_ref=dataset["dataset_ref"])
+    selected = await call(
+        writer, "explorer_save_selection", map_ref=mapped["map_ref"], compounds=["0001"]
+    )
+    exported = await call(
+        writer, "explorer_export_selection", selection_ref=selected["selection_ref"]
+    )
+    assert await read_bytes(writer, exported["csv_ref"]) == assays.encode("utf-8")
+
+
 async def check_local_handoff(
     command, writer_dir, reader_dir, home, workspace, saved, expected_files
 ):
@@ -205,7 +256,10 @@ async def roundtrip(command, root):
         for name in ("registry.csv", "assays.csv", "structures.sdf")
     }
     async with connect(command, writer_dir, home) as writer:
-        assert {t.name for t in (await writer.list_tools()).tools} == READS | WRITES | COMPATIBILITY
+        inventory = {t.name: t for t in (await writer.list_tools()).tools}
+        assert set(inventory) == READS | WRITES | COMPATIBILITY | {"explorer_preview_import"}
+        assert inventory["explorer_preview_import"].annotations.readOnlyHint
+        await check_mapped_import(writer)
         dataset = await call(writer, "explorer_import_dataset", **sources)
         mapped = await call(writer, "explorer_open_map", dataset_ref=dataset["dataset_ref"])
         saved = await call(
@@ -308,7 +362,7 @@ def main():
         assert remote.returncode and "Set USE_S3=false" in remote.stderr, remote.stderr
         asyncio.run(roundtrip(args.command, root))
         print(
-            "Verified installed Explorer MCP profiles, saved selection, export, Apps resource "
+            "Verified installed Explorer MCP profiles, mapped CSV preview and import, saved selection, export, Apps resource "
             "and recipient-owned handoff export between independent client sessions."
         )
 
