@@ -30,14 +30,23 @@ The 123,168-byte candidate wheel came from source revision `c837739` (wheel SHA-
 
 ## Use Explorer from Codex or Claude Code
 
-In the Python 3.12 environment above, install the optional MCP support and run setup once for the signed-in clients you use. Either client name can be omitted.
+With uv installed, open a terminal in the directory containing the CPU wheel. These two commands install a persistent Python 3.12 tool and register it with your local clients. Use either client name or both.
+
+```sh
+uv tool install --python 3.12 './cs_copilot_explorer-0.4.1rc5-py3-none-any.whl[mcp]'
+"$(uv tool dir --bin)/chemspace-explorer" setup codex claude
+```
+
+Restart Codex or Claude Code and launch it as usual with your existing sign-in. The client starts the installed Explorer server from any project. Explorer needs no additional provider API key. To check the installation, run `"$(uv tool dir --bin)/chemspace-explorer" doctor`.
+
+If you use pip, install the MCP extra in the Python 3.12 environment above and run setup there.
 
 ```sh
 python -m pip install './packaging/explorer[mcp]'
 chemspace-explorer setup codex claude
 ```
 
-If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.1rc5-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
+To use the same wheel with pip, replace the source package path with `'./cs_copilot_explorer-0.4.1rc5-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
 
 MedChAImist can use the same local `chemspace-explorer-mcp` executable in its existing MCP server settings. The CPU server supports the `explorer` and `explorer-readonly` profiles. Full ChemSpace also supports the broader Agno and scientific workflows. [Client compatibility](../testing/explorer-clients.md)
 
