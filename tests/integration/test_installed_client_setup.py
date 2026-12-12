@@ -9,12 +9,13 @@ import shutil
 import subprocess
 import threading
 import tomllib
+from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from .claude_plugin_probe import _messages, _prompt, _SelectionTurn
+from .claude_plugin_probe import ComparisonTurn, _messages, _prompt, _SelectionTurn
 from .mapped_lab_probe import ASSAY_HEADER, ASSAY_ROWS, MEASUREMENTS, MappedLabTurn, measurements
 from .test_claude_codex_handoff import verify_n7_export, verify_pair_sdf
 from .test_codex_medchaimist import EXPLORER_TOOLS, codex_tools
@@ -174,7 +175,7 @@ def _check_installed_commands(root, cli):
     return server
 
 
-def _share_with_configured_claude(claude, project, env, turn):
+def _ask_configured_claude(claude, project, env, turn, expected_tools):
     with ThreadingHTTPServer(("127.0.0.1", 0), _messages(turn)) as host:
         thread = threading.Thread(target=host.serve_forever, daemon=True)
         thread.start()
@@ -189,17 +190,91 @@ def _share_with_configured_claude(claude, project, env, turn):
                     "ENABLE_TOOL_SEARCH": "false",
                 },
                 turn,
-                expected_tools=LOCAL_TOOLS,
+                expected_tools=expected_tools,
             )
         finally:
             host.shutdown()
             thread.join(timeout=5)
     assert not turn.error, turn.error
     assert list(turn.results) == turn.operations
+    return reply.strip()
+
+
+def _share_with_configured_claude(claude, project, env, turn):
+    reply = _ask_configured_claude(claude, project, env, turn, LOCAL_TOOLS)
     assert turn.results["share_selection"]["include_exports"] is True
     # Pass on the reference visible in the native Claude reply.
-    assert reply.strip() == turn.results["share_selection"]["handoff_ref"]
-    return turn.results["save_selection"], reply.strip()
+    assert reply == turn.results["share_selection"]["handoff_ref"]
+    return turn.results["save_selection"], reply
+
+
+@contextmanager
+def _only_comparison_audit_changes(workspace, selection):
+    run = workspace / "sessions" / selection["session_id"] / "workflows" / selection["run_id"]
+    manifest = run / "manifest.json"
+
+    def snapshot():
+        fingerprints = {}
+        for path in workspace.rglob("*"):
+            if path == manifest:
+                state = json.loads(path.read_bytes())
+                for counter in ("event_count", "last_event_id", "updated_at"):
+                    state.pop(counter)
+                fingerprints[path] = state
+            elif path.is_file():
+                fingerprints[path] = hashlib.sha256(path.read_bytes()).digest()
+            else:
+                fingerprints[path] = None
+        return fingerprints
+
+    before = snapshot()
+    yield
+    after = snapshot()
+    for path, fingerprint in before.items():
+        assert after[path] == fingerprint, path
+    appended = after.keys() - before.keys()
+    assert appended
+    for path in appended:
+        assert path.parent == run / "events" and path.suffix == ".jsonl"
+        event = json.loads(path.read_bytes())
+        assert event["event_type"] in {"tool_progress", "tool_call_recorded"}
+        assert event["payload"]["tool_name"] == "explorer_compare_selections"
+        assert "working_set_update" not in event["payload"]
+
+
+def _check_comparison(result, left, right):
+    for key in ("run_id", "session_id", "map_ref", "dataset_ref"):
+        assert result[key] == left[key] == right[key]
+    for side, selection in (("left", left), ("right", right)):
+        assert result[f"{side}_ref"] == selection["selection_ref"]
+        assert result[f"{side}_membership_sha256"] == selection["membership_sha256"]
+    members = {
+        "source_compounds": {"both": ["B"], "left_only": ["A"], "right_only": ["C"]},
+        "structure_records": {
+            "both": [["B", "B1"]],
+            "left_only": [["A", "A1"]],
+            "right_only": [["C", "C1"]],
+        },
+        "observations": {"both": ["r03"], "left_only": ["r01", "r02"], "right_only": ["r04"]},
+    }
+    for kind, partitions in members.items():
+        assert result[kind] == {
+            label: {"count": len(ids), "preview": ids} for label, ids in partitions.items()
+        }
+    chart = result["comparison_map"]
+    assert chart["method"] == "illustrative-reference/v1"
+    assert chart["count_unit"] == "distinct_source_compounds"
+    assert chart["origin"] == "lower-left" and chart["grid_shape"] == [3, 3]
+    assert chart["scale_max"] == 2
+    assert chart["cell_preview"]["complete"] is True
+    assert chart["cell_preview"]["returned_cells"] == chart["cell_preview"]["total_cells"] == 9
+    cells = {
+        c["node"]: (c["left_compounds"], c["right_compounds"], c["both_compounds"])
+        for c in chart["cells"]
+    }
+    expected = {f"N{index}": (0, 0, 0) for index in range(9)}
+    expected.update(N7=(2, 1, 1), N3=(0, 1, 0))
+    assert cells == expected
 
 
 async def _open_and_export_in_codex(codex, project, env, handoff, source_run_id):
@@ -268,7 +343,7 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
     assert (workspace / "sessions" / saved["session_id"]).is_dir()
     scoped = {**env, "SESSION_ID": saved["session_id"], "CS_COPILOT_RUN_ID": saved["run_id"]}
 
-    async def open_in_codex(profile_env, expected_tools):
+    async def open_in_codex(profile_env, expected_tools, right=None):
         async with codex_tools(
             [codex], project, profile_env, plugin_id=PLUGIN, expected_tools=expected_tools
         ) as (
@@ -280,17 +355,32 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
             assert [r["observation_id"] for r in row["observations"]] == ["r01", "r02", "r03"]
             artifact = json.loads(await read_resource(saved["selection_ref"]))
             assert artifact["membership_sha256"] == row["membership_sha256"]
+            if right is None:
+                return await invoke(
+                    "explorer_save_selection",
+                    map_ref=saved["map_ref"],
+                    compounds=["B", "C"],
+                    name="Counter-screen",
+                )
+            with _only_comparison_audit_changes(workspace, saved):
+                return await invoke(
+                    "explorer_compare_selections",
+                    expect_structured=True,
+                    left_ref=saved["selection_ref"],
+                    right_ref=right["selection_ref"],
+                )
 
-    asyncio.run(open_in_codex(scoped, LOCAL_TOOLS))
+    right = asyncio.run(open_in_codex(scoped, LOCAL_TOOLS))
     readonly = {**scoped, "CS_COPILOT_MCP_PROFILE": "explorer-readonly"}
-    _prompt(
-        claude,
-        project,
-        {**readonly, "ANTHROPIC_BASE_URL": "http://127.0.0.1:9"},
-        None,
-        expected_tools=READONLY_TOOLS,
-    )
-    asyncio.run(open_in_codex(readonly, READONLY_TOOLS))
+    difference = asyncio.run(open_in_codex(readonly, READONLY_TOOLS, right))
+    _check_comparison(difference, saved, right)
+    compare = ComparisonTurn(saved["selection_ref"], right["selection_ref"])
+    with _only_comparison_audit_changes(workspace, saved):
+        assert (
+            _ask_configured_claude(claude, project, readonly, compare, READONLY_TOOLS)
+            == "Both selections contain B."
+        )
+    assert compare.results["compare_selections"] == difference
     # This project has never been opened in either client. The plugin receives
     # just the handoff that Claude shared; discovery independently identifies its run.
     receiver = tmp_path / "fresh Codex project"

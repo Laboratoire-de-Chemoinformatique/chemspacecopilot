@@ -122,9 +122,33 @@ class _SelectionTurn:
             ], f"Claude did not offer {name}"
             args = self.arguments(op)
             return {"type": "tool_use", "id": call_id, "name": name, "input": args}
+        return {"type": "text", "text": self.completion()}
+
+    def completion(self):
         if "share_selection" in self.results:
-            return {"type": "text", "text": self.results["share_selection"]["handoff_ref"]}
-        return {"type": "text", "text": "Selection saved."}
+            return self.results["share_selection"]["handoff_ref"]
+        return "Selection saved."
+
+
+class ComparisonTurn(_SelectionTurn):
+    def __init__(self, left_ref, right_ref):
+        super().__init__(None)
+        self.operations = ["compare_selections"]
+        self.refs = {"left_ref": left_ref, "right_ref": right_ref}
+
+    def prompt(self):
+        return (
+            f"Compare {self.refs['left_ref']} against {self.refs['right_ref']}. "
+            "Which original compounds occur in both selections?"
+        )
+
+    def arguments(self, op):
+        assert op == "compare_selections"
+        return self.refs
+
+    def completion(self):
+        common = self.results["compare_selections"]["source_compounds"]["both"]
+        return "Both selections contain " + ", ".join(common["preview"]) + "."
 
 
 def _messages(turn):
