@@ -6,7 +6,7 @@ Install Codex CLI, Claude Code, or both, and sign in to the client with your usu
 
 ```sh
 python3.12 -m venv ~/.venvs/chemspace-explorer
-~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc3-py3-none-any.whl[mcp]'
+~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc4-py3-none-any.whl[mcp]'
 ~/.venvs/chemspace-explorer/bin/chemspace-explorer setup codex claude
 ```
 
@@ -42,6 +42,10 @@ Run `codex plugin list` or `claude plugin list` to see the registered ChemSpace 
 Use `codex plugin remove chemspace-copilot@chemspace-local` or `claude plugin uninstall chemspace-copilot@chemspace-local` to remove that client's plugin. The maps, selections and exports live in the ChemSpace workspace.
 
 For a manually managed MCP installation, sample client configurations are in `examples/mcp/claude_code.json` and `examples/mcp/codex.toml`. A developer who already registered the source checkout directly can continue using `chemspace-copilot@personal` in Codex or `chemspace-copilot@chemspace` in Claude Code. Choose one installation method per client to keep the tool list clear.
+
+## Compare selections in a CLI chat
+
+In the source chat, ask **“Import the bundled explorer-v1 example and open its map. Save node N7 as Stereo pair and save compound A as a second selection. Compare Stereo pair on the left with A on the right, and save the figure as comparison.png in this folder.”** The PNG shows both selections on the same grid and count scale. The reported overlap includes compound A and its two assay measurements. For an existing pair, give the client both selection references, the source session, and the desired filename. [Comparison command and output](../../docs/getting-started/explorer.md#compare-two-saved-selections)
 
 ## Open a saved selection in another client
 

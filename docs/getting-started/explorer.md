@@ -37,7 +37,7 @@ python -m pip install './packaging/explorer[mcp]'
 chemspace-explorer setup codex claude
 ```
 
-If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.1rc3-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
+If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.1rc4-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
 
 MedChAImist can use the same local `chemspace-explorer-mcp` executable in its existing MCP server settings. The CPU server supports the `explorer` and `explorer-readonly` profiles. Full ChemSpace also supports the broader Agno and scientific workflows. [Client compatibility](../testing/explorer-clients.md)
 
@@ -113,7 +113,19 @@ cscopilot explorer export --selection "$selection_ref" --output-dir selected-rec
 
 The bundled N7 selection contains two original stereoisomers and three assay observations. Its grid uses illustrative, precomputed coordinates. The export writes `structures.sdf`, `observations.csv` and `manifest.json`. The manifest identifies the saved selection and records the checksums for the SDF and CSV. Choose a new output directory if a previous export already contains those files. In new manifests, `population_accounting` distinguishes invalid source structures from mapped structures outside the selection and includes their linked observation counts. [Review the exported structures and measurements in KNIME](knime.md)
 
-To compare two saved selections from the same map, run `cscopilot explorer compare --left "$first_selection_ref" --right "$second_selection_ref"`. To read longer tables, supply `--limit` and the returned `next_cursor` as `--cursor` to `inspect` or `get`. You can repeat `--node` to select several nodes or use `--compound` to select original compound IDs.
+### Compare two saved selections
+
+From the same session and workspace used above, save compound A as the second selection. Compare it with node N7 and write the figure to a new PNG file.
+
+```sh
+cscopilot explorer save --map "$map_ref" --compound A --name "Compound A" > compound-a.json
+right_ref=$(python -c 'import json; print(json.load(open("compound-a.json"))["selection_ref"])')
+cscopilot explorer compare --left "$selection_ref" --right "$right_ref" --figure comparison.png
+```
+
+The standalone command is `chemspace-explorer compare --left "$selection_ref" --right "$right_ref" --figure comparison.png`. Both references must identify saved selections on the same source map and run. With the bundled example, the left panel contains two compounds in N7 and the right panel contains one. Compound A and its two measurements occur in both selections. The panels share one color scale for distinct compounds per node. The figure labels its map method and reports full membership totals for compounds, batch records and assay observations. On large maps, gray marks cells outside the returned preview. Omit `--figure` for JSON only. With the option, `downloaded.figure` gives the local path.
+
+To read longer tables, supply `--limit` and the returned `next_cursor` as `--cursor` to `inspect` or `get`. You can repeat `--node` to select several nodes or use `--compound` to select original compound IDs.
 
 ## Open a ChemSpace selection from MedChAImist
 

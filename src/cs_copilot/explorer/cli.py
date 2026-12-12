@@ -107,6 +107,11 @@ def add_commands(commands):
     compare = actions.add_parser("compare", help="Compare two selections on the same map.")
     compare.add_argument("--left", required=True)
     compare.add_argument("--right", required=True)
+    compare.add_argument(
+        "--figure",
+        type=Path,
+        help="Save a PNG comparison with a shared compound-count scale to a new file.",
+    )
     exporter = actions.add_parser(
         "export", help="Export a selection's structures and observations."
     )
@@ -473,7 +478,18 @@ def execute(args, *, distribution="cs-copilot") -> dict:
                 )
                 return _with_downloads(run, result, {"view_ref": args.html})
             if args.action == "compare":
-                return service.compare_selections(run, args.left, args.right)
+                result = service.compare_selections(run, args.left, args.right)
+                if args.figure is not None:
+                    from .figure import comparison_png
+
+                    destination = args.figure.expanduser().absolute()
+                    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+                        with tempfile.NamedTemporaryFile(dir=staging, delete=False) as output:
+                            output.write(comparison_png(result))
+                        os.link(output.name, destination)
+                    result["downloaded"] = {"figure": str(destination)}
+                return result
             result = service.export_selection(run, args.selection)
             if args.output_dir:
                 return _with_downloads(run, result, _export_paths(args.output_dir))

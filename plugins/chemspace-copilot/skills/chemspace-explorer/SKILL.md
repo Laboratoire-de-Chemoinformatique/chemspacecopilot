@@ -35,6 +35,15 @@ selections in their source run, use `explorer_compare_selections` or
 `explorer_export_selection`. Link the original-record CSV and SDF returned
 by the server.
 
+When the user wants a comparison image in Codex or Claude Code, use the
+installed `chemspace-explorer compare` or `cscopilot explorer compare` in
+the source session and workspace. Pass both scoped selection URIs from the
+same map as `--left` and `--right`, the source `--session-id`, and the
+user's new PNG path as `--figure`. Report the returned `downloaded.figure`,
+shared compound scale and overlap. Report the number of displayed cells
+when the preview is partial. Without a requested file, use
+`explorer_compare_selections` for the comparison.
+
 When the user asks to share a selection with another local client, call
 `explorer_share_selection` in the source client with its `selection_ref`.
 The default link permits inspection. Set `include_exports: true` only
