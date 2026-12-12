@@ -1,6 +1,7 @@
 """Exercise first-time and repeat setup from an installed ChemSpace wheel."""
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -14,7 +15,8 @@ from pathlib import Path
 import pytest
 
 from .claude_plugin_probe import _messages, _prompt, _SelectionTurn
-from .test_claude_codex_handoff import verify_n7_export
+from .mapped_lab_probe import ASSAY_HEADER, ASSAY_ROWS, MEASUREMENTS, MappedLabTurn, measurements
+from .test_claude_codex_handoff import verify_n7_export, verify_pair_sdf
 from .test_codex_medchaimist import EXPLORER_TOOLS, codex_tools
 from .test_medchaimist_handoff import EXAMPLE, config, run_host_command
 
@@ -172,8 +174,7 @@ def _check_installed_commands(root, cli):
     return server
 
 
-def _share_with_configured_claude(claude, project, env):
-    turn = _SelectionTurn(None, share=True, include_exports=True, example="explorer-v1")
+def _share_with_configured_claude(claude, project, env, turn):
     with ThreadingHTTPServer(("127.0.0.1", 0), _messages(turn)) as host:
         thread = threading.Thread(target=host.serve_forever, daemon=True)
         thread.start()
@@ -231,8 +232,7 @@ async def _open_and_export_in_codex(codex, project, env, handoff, source_run_id)
             assert manifest[key] == exported[key]
         sdf = await read_resource(exported["sdf_ref"])
         assays = await read_resource(exported["csv_ref"])
-        verify_n7_export(sdf, assays, manifest["output_sha256"], page["observations"])
-        return page
+        return page, sdf, assays, manifest["output_sha256"]
 
 
 def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_path):
@@ -262,7 +262,8 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
     )
 
     assert {"CHEMSPACE_WORKSPACE", "SESSION_ID", "CS_COPILOT_RUN_ID"}.isdisjoint(env)
-    saved, handoff = _share_with_configured_claude(claude, project, env)
+    example = _SelectionTurn(None, share=True, include_exports=True, example="explorer-v1")
+    saved, handoff = _share_with_configured_claude(claude, project, env, example)
     assert re.fullmatch(r"cscopilot://handoffs/[0-9a-f]{64}", handoff)
     assert (workspace / "sessions" / saved["session_id"]).is_dir()
     scoped = {**env, "SESSION_ID": saved["session_id"], "CS_COPILOT_RUN_ID": saved["run_id"]}
@@ -295,9 +296,10 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
     receiver = tmp_path / "fresh Codex project"
     receiver.mkdir()
 
-    reopened = asyncio.run(
+    reopened, sdf, assays, hashes = asyncio.run(
         _open_and_export_in_codex(codex, receiver, env, handoff, saved["run_id"])
     )
+    verify_n7_export(sdf, assays, hashes, reopened["observations"])
     assert reopened["handoff_ref"] == handoff
     assert reopened["selection_ref"] == saved["selection_ref"]
     assert reopened["membership_sha256"] == saved["membership_sha256"]
@@ -322,6 +324,10 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
     assert not (receiver / "data").exists()
     assert not (project / "data").exists()
 
+    _check_medchaimist_if_installed(tmp_path, workspace, server, env, handoff, reopened)
+
+
+def _check_medchaimist_if_installed(tmp_path, workspace, server, env, handoff, expected):
     if med_python := os.getenv("MEDCHAIMIST_PYTHON"):
         med_project = tmp_path / "fresh MedChAImist project"
         med_project.mkdir()
@@ -339,7 +345,57 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
             "observations",
             "selection_nodes",
         ):
-            assert opened[key] == reopened[key]
+            assert opened[key] == expected[key]
+
+
+def test_installed_clients_confirm_lab_headers_and_export_original_records(tmp_path):
+    cli, claude, codex, project, env = _test_environment(tmp_path)
+    workspace = tmp_path / "lab workspace"
+    _run([cli, "setup", "codex", "claude", "--workspace", str(workspace)], project, env)
+    assert {"CHEMSPACE_WORKSPACE", "SESSION_ID", "CS_COPILOT_RUN_ID"}.isdisjoint(env)
+    lab = MappedLabTurn()
+    saved, handoff = _share_with_configured_claude(claude, project, env, lab)
+    assert (
+        lab.results["import_dataset"]["run_id"]
+        == lab.results["open_map"]["run_id"]
+        == saved["run_id"]
+    )
+    receiver = tmp_path / "recipient project"
+    receiver.mkdir()
+    page, sdf, csv_bytes, hashes = asyncio.run(
+        _open_and_export_in_codex(codex, receiver, env, handoff, saved["run_id"])
+    )
+    assert page["selection_ref"] == saved["selection_ref"]
+    assert page["membership_sha256"] == saved["membership_sha256"]
+    assert page["counts"] == {
+        "source_compounds": 2,
+        "structure_records": 2,
+        "assay_observations": 3,
+    }
+    assert [(r["compound_id"], r["batch_id"], r["Registry note"]) for r in page["compounds"]] == [
+        ("A", "A1", "first stereoisomer"),
+        ("B", "B1", "second stereoisomer"),
+    ]
+    assert measurements(page["observations"]) == [MEASUREMENTS[i] for i in (0, 2, 3)]
+    assert [r["Operator note"] for r in page["observations"]] == [
+        "plate 1, repeat",
+        "below threshold",
+        "upper range",
+    ]
+    original_csv = ASSAY_HEADER + "".join(ASSAY_ROWS[i] for i in (0, 2, 3))
+    assert csv_bytes == original_csv.encode("utf-8")
+    original_sdf = lab.inputs["structures_sdf"]["text"]
+    selected_blocks = original_sdf.split("$$$$\n")[:2]
+    assert sdf == "".join(block + "$$$$\n" for block in selected_blocks).encode("utf-8")
+    assert hashes == {
+        "csv": hashlib.sha256(csv_bytes).hexdigest(),
+        "sdf": hashlib.sha256(sdf).hexdigest(),
+    }
+    verify_pair_sdf(sdf)
+    if os.getenv("MEDCHAIMIST_PYTHON"):
+        inventory = _native_inventory(claude, codex, project, env)
+        server = _check_installed_commands(inventory[0][0]["chemspace-local"], cli)
+        _check_medchaimist_if_installed(tmp_path, workspace, server, env, handoff, page)
 
 
 def test_setup_preserves_a_foreign_marketplace_with_the_same_name(tmp_path):

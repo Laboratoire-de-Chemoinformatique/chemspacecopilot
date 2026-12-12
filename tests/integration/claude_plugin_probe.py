@@ -53,6 +53,45 @@ class _SelectionTurn:
         self.results = {}
         self.error = None
 
+    def arguments(self, op):
+        if op == "import_dataset" and self.example is not None:
+            args = {"example": self.example}
+        elif op == "import_dataset":
+            folder = REPO / "src/cs_copilot/examples/explorer_v1"
+            args = {
+                f.replace(".", "_"): {"text": (folder / f).read_text(encoding="utf-8")}
+                for f in ("registry.csv", "assays.csv", "structures.sdf")
+            }
+        elif op == "open_map":
+            args = {"dataset_ref": self.results["import_dataset"]["dataset_ref"]}
+        elif op == "share_selection":
+            args = {"selection_ref": self.results["save_selection"]["selection_ref"]}
+            if self.include_exports:
+                args["include_exports"] = True
+        else:
+            args = {
+                "map_ref": self.map_ref or self.results["open_map"]["map_ref"],
+                "nodes": ["N7"],
+            }
+        return args
+
+    def prompt(self):
+        prompt = (
+            f"Save N7 from ChemSpace map {self.map_ref}."
+            if self.map_ref
+            else "Use ChemSpace Copilot to import the bundled registry, open its map and save node N7."
+        )
+        if "share_selection" in self.operations:
+            prompt += (
+                " Explicitly share the saved selection and give me its local handoff reference."
+            )
+            if self.include_exports:
+                prompt += " Allow the recipient to export the selected CSV and SDF."
+        return prompt
+
+    def follow_up(self, reply):
+        return None
+
     def next_block(self, body):
         # The second and later Messages requests contain the tools' actual returns.
         tool_results = {
@@ -81,25 +120,7 @@ class _SelectionTurn:
             assert name in [
                 t["name"] for t in body.get("tools", [])
             ], f"Claude did not offer {name}"
-            if op == "import_dataset" and self.example is not None:
-                args = {"example": self.example}
-            elif op == "import_dataset":
-                folder = REPO / "src/cs_copilot/examples/explorer_v1"
-                args = {
-                    f.replace(".", "_"): {"text": (folder / f).read_text(encoding="utf-8")}
-                    for f in ("registry.csv", "assays.csv", "structures.sdf")
-                }
-            elif op == "open_map":
-                args = {"dataset_ref": self.results["import_dataset"]["dataset_ref"]}
-            elif op == "share_selection":
-                args = {"selection_ref": self.results["save_selection"]["selection_ref"]}
-                if self.include_exports:
-                    args["include_exports"] = True
-            else:
-                args = {
-                    "map_ref": self.map_ref or self.results["open_map"]["map_ref"],
-                    "nodes": ["N7"],
-                }
+            args = self.arguments(op)
             return {"type": "tool_use", "id": call_id, "name": name, "input": args}
         if "share_selection" in self.results:
             return {"type": "text", "text": self.results["share_selection"]["handoff_ref"]}
@@ -235,30 +256,25 @@ def _prompt(binary, project, env, turn, *, expected_tools=None):
                 time.sleep(0.2)
             else:
                 raise RuntimeError(f"Installed plugin did not connect: {PLUGIN_SERVER}")
-            prompt = (
-                f"Save N7 from ChemSpace map {turn.map_ref}."
-                if turn.map_ref
-                else "Use ChemSpace Copilot to import the bundled registry, open its map and save node N7."
-            )
-            if "share_selection" in turn.operations:
-                prompt += (
-                    " Explicitly share the saved selection and give me its local handoff reference."
+
+            def user_turn(prompt):
+                send(
+                    {
+                        "type": "user",
+                        "message": {"role": "user", "content": prompt},
+                        "parent_tool_use_id": None,
+                        "session_id": "",
+                    }
                 )
-                if turn.include_exports:
-                    prompt += " Allow the recipient to export the selected CSV and SDF."
-            send(
-                {
-                    "type": "user",
-                    "message": {"role": "user", "content": prompt},
-                    "parent_tool_use_id": None,
-                    "session_id": "",
-                }
-            )
-            result = until(lambda p: p.get("type") == "result", 120)
-            assert result["subtype"] == "success" and not result.get("is_error"), result.get(
-                "result"
-            )
-            return result["result"]
+                result = until(lambda p: p.get("type") == "result", 120)
+                assert result["subtype"] == "success" and not result.get("is_error"), result.get(
+                    "result"
+                )
+                return result["result"]
+
+            reply = user_turn(turn.prompt())
+            confirmation = turn.follow_up(reply)
+            return user_turn(confirmation) if confirmation else reply
         finally:
             proc.terminate()
             try:

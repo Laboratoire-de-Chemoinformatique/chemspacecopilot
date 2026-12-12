@@ -16,19 +16,10 @@ from .test_codex_medchaimist import _offline_sandbox, codex_tools, install_codex
 from .test_medchaimist_handoff import verify_native_readback
 
 
-def verify_n7_export(sdf, assays_csv, hashes, expected_observations):
-    """Check downloaded bytes against the two original SDF records and three assay rows."""
+def verify_pair_sdf(sdf):
+    """Check the two selected structure records, stereochemistry, and source SD tags."""
     from rdkit import Chem
 
-    assert hashes == {
-        "sdf": hashlib.sha256(sdf).hexdigest(),
-        "csv": hashlib.sha256(assays_csv).hexdigest(),
-    }
-    # Digests of records A/A1, B/B1 and CSV rows r01–r03 in the shipped source files.
-    assert hashes == {
-        "sdf": "a8384429460f75894e33421d24e4cb9e453880f8b758c58210abd78915827c00",
-        "csv": "920d196def9c53381f39143e43dd1acfd759ccf937fb4e0e3927d717106060aa",
-    }
     structures = [
         (
             mol.GetProp("compound_id"),
@@ -42,6 +33,21 @@ def verify_n7_export(sdf, assays_csv, hashes, expected_observations):
         ("A", "A1", "pair-A", "C[C@H](O)C(=O)O"),
         ("B", "B1", "pair-B", "C[C@@H](O)C(=O)O"),
     ]
+    return structures
+
+
+def verify_n7_export(sdf, assays_csv, hashes, expected_observations):
+    """Check downloaded bytes against the two original SDF records and three assay rows."""
+    assert hashes == {
+        "sdf": hashlib.sha256(sdf).hexdigest(),
+        "csv": hashlib.sha256(assays_csv).hexdigest(),
+    }
+    # Digests of records A/A1, B/B1 and CSV rows r01–r03 in the shipped source files.
+    assert hashes == {
+        "sdf": "a8384429460f75894e33421d24e4cb9e453880f8b758c58210abd78915827c00",
+        "csv": "920d196def9c53381f39143e43dd1acfd759ccf937fb4e0e3927d717106060aa",
+    }
+    structures = verify_pair_sdf(sdf)
     assays = list(csv.DictReader(io.StringIO(assays_csv.decode("utf-8"), newline="")))
     assert assays == expected_observations
     assert [(r["observation_id"], r["relation"], r["value"], r["unit"]) for r in assays] == [

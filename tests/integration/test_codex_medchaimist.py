@@ -19,6 +19,7 @@ from .test_medchaimist_handoff import verify_native_readback
 REPO = Path(__file__).resolve().parents[2]
 PLUGIN = "chemspace-copilot@personal"
 EXPLORER_TOOLS = {
+    "explorer_preview_import",
     "explorer_import_dataset",
     "explorer_open_map",
     "explorer_inspect_view",
