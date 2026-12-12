@@ -41,8 +41,9 @@ def _stream(message, block, reason):
 
 
 class _SelectionTurn:
-    def __init__(self, map_ref, *, share=False):
+    def __init__(self, map_ref, *, share=False, example=None):
         self.map_ref = map_ref
+        self.example = example
         self.operations = (
             ["save_selection"] if map_ref else ["import_dataset", "open_map", "save_selection"]
         )
@@ -79,7 +80,9 @@ class _SelectionTurn:
             assert name in [
                 t["name"] for t in body.get("tools", [])
             ], f"Claude did not offer {name}"
-            if op == "import_dataset":
+            if op == "import_dataset" and self.example is not None:
+                args = {"example": self.example}
+            elif op == "import_dataset":
                 folder = REPO / "src/cs_copilot/examples/explorer_v1"
                 args = {
                     f.replace(".", "_"): {"text": (folder / f).read_text(encoding="utf-8")}

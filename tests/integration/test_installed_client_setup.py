@@ -166,7 +166,7 @@ def _check_installed_commands(root, cli):
 
 
 def _share_with_configured_claude(claude, project, env):
-    turn = _SelectionTurn(None, share=True)
+    turn = _SelectionTurn(None, share=True, example="explorer-v1")
     with ThreadingHTTPServer(("127.0.0.1", 0), _messages(turn)) as host:
         thread = threading.Thread(target=host.serve_forever, daemon=True)
         thread.start()
