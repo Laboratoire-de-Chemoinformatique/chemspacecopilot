@@ -3,7 +3,9 @@
 import argparse
 import asyncio
 import base64
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -264,6 +266,29 @@ async def check_local_handoff(
             data = await read_bytes(recipient, exported[f"{kind}_ref"])
             assert data == expected
             assert hashlib.sha256(data).hexdigest() == manifest["output_sha256"][kind]
+        args = {"handoff_ref": export_grant["handoff_ref"], "continue_analysis": True}
+        child = await call(recipient, "explorer_export_handoff", **args)
+        assert child["source"] == manifest["source"]
+        assert child["dataset_ref"].startswith(owner) and child["continuation_ref"].startswith(
+            owner
+        )
+        grid = await call(recipient, "explorer_open_map", dataset_ref=child["dataset_ref"])
+        assert grid["method"]["name"] == "rdkit-descriptor-grid/v1"
+        narrowed = await call(
+            recipient, "explorer_save_selection", map_ref=grid["map_ref"], compounds=["A"]
+        )
+        assert narrowed["derived_from"] == {**child["source"], "counts": saved["counts"]}
+        output = await call(
+            recipient, "explorer_export_selection", selection_ref=narrowed["selection_ref"]
+        )
+        raw = await read_bytes(recipient, output["csv_ref"])
+        rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8"), newline="")))
+        assert [(r["observation_id"], r["relation"], r["value"], r["unit"]) for r in rows] == [
+            ("r01", "=", "10", "nM"),
+            ("r02", "<", "10", "nM"),
+        ]
+        replay = await call(recipient, "explorer_export_handoff", **args)
+        assert replay == child
     assert source_snapshot(source_dir) == before
 
 
@@ -399,7 +424,7 @@ def main():
         asyncio.run(roundtrip(args.command, root))
         print(
             "Verified installed Explorer MCP profiles, mapped CSV preview and import, saved selection comparison, export, Apps resource "
-            "and cross-session comparison and export of explicitly shared selections."
+            "and cross-session comparison, continuation and export of explicitly shared selections."
         )
 
 
