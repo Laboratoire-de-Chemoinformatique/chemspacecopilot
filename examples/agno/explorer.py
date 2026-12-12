@@ -19,7 +19,6 @@ import argparse
 import asyncio
 import json
 import sys
-from importlib.resources import files
 from pathlib import Path
 
 from agno.agent import Agent
@@ -35,9 +34,12 @@ async def explore(
     *,
     run_id: str | None = None,
     selection_ref: str | None = None,
+    lab_example: bool = False,
 ) -> dict:
     if (run_id is None) != (selection_ref is None):
         raise ValueError("Resume requires both a run ID and a selection reference")
+    if lab_example and run_id:
+        raise ValueError("Use --lab-example when starting a new run")
     workspace = workspace.expanduser().resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     profile = "explorer-readonly" if run_id else "explorer"
@@ -83,19 +85,26 @@ async def explore(
                 raise RuntimeError(f"{name} failed: {envelope['error']}")
             return envelope["data"]
 
-        if selection_ref is None:
-            folder = files("cs_copilot.examples").joinpath("explorer_v1")
-            dataset = await call(
-                "explorer_import_dataset",
-                registry_csv={"text": folder.joinpath("registry.csv").read_text(encoding="utf-8")},
-                assays_csv={"text": folder.joinpath("assays.csv").read_text(encoding="utf-8")},
-                structures_sdf={
-                    "text": folder.joinpath("structures.sdf").read_text(encoding="utf-8")
-                },
-            )
-            mapped = await call("explorer_open_map", dataset_ref=dataset["dataset_ref"])
-            return await call("explorer_save_selection", map_ref=mapped["map_ref"], nodes=["N7"])
-        return await call("explorer_get_selection", selection_ref=selection_ref)
+        if selection_ref is not None:
+            return await call("explorer_get_selection", selection_ref=selection_ref)
+        if lab_example:
+            folder = Path(__file__).resolve().parents[1] / "lab-import"
+            sources = {
+                "registry_csv": {"text": (folder / "registry.csv").read_bytes().decode("utf-8")},
+                "assays_csv": {"text": (folder / "assays.csv").read_bytes().decode("utf-8")},
+                "column_mapping": json.loads((folder / "columns.json").read_text(encoding="utf-8")),
+            }
+            preview = await call("explorer_preview_import", **sources)
+            if not preview["ready"]:
+                raise ValueError(f"Review the example mapping: {preview['issues']}")
+            sources["expected_preview_sha256"] = preview["preview_sha256"]
+            selector = {"compounds": ["LAB-001", "LAB-002"]}
+        else:
+            sources = {"example": "explorer-v1"}
+            selector = {"nodes": ["N7"]}
+        dataset = await call("explorer_import_dataset", **sources)
+        mapped = await call("explorer_open_map", dataset_ref=dataset["dataset_ref"])
+        return await call("explorer_save_selection", map_ref=mapped["map_ref"], **selector)
 
 
 def main() -> None:
@@ -103,6 +112,9 @@ def main() -> None:
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--session-id", default="study")
     parser.add_argument("--run-id")
+    parser.add_argument(
+        "--lab-example", action="store_true", help="Preview and import the mapped lab CSV example"
+    )
     parser.add_argument("--selection-ref")
     args = parser.parse_args()
     result = asyncio.run(
@@ -111,6 +123,7 @@ def main() -> None:
             args.session_id,
             run_id=args.run_id,
             selection_ref=args.selection_ref,
+            lab_example=args.lab_example,
         )
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -9,6 +9,21 @@ from cs_copilot.storage import S3
 from cs_copilot.workflows import RunContext
 
 
+def test_agno_imports_the_reviewed_lab_files(tmp_path):
+    example = Path(__file__).resolve().parents[3] / "examples" / "agno" / "explorer.py"
+    explore = runpy.run_path(str(example))["explore"]
+    selected = asyncio.run(explore(tmp_path, "agno-lab", lab_example=True))
+    assert [(r["compound_id"], r["batch_id"]) for r in selected["compounds"]] == [
+        ("LAB-001", "001"),
+        ("LAB-002", "002"),
+    ]
+    assert [(r["value"], r["relation"], r["unit"]) for r in selected["observations"]] == [
+        ("10", "=", "nM"),
+        ("10", "<", "nM"),
+        ("0.020", "=", "µM"),
+    ]
+
+
 def test_agno_mcp_reopens_exact_scientific_membership(tmp_path, monkeypatch):
     example = Path(__file__).resolve().parents[3] / "examples" / "agno" / "explorer.py"
     explore = runpy.run_path(str(example))["explore"]

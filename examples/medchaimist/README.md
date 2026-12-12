@@ -29,6 +29,28 @@ Add the printed `chemspace-explorer` entry to MedChAImist’s existing `mcp_serv
 
 Start MedChAImist with this configuration. In **Settings → MCP servers**, check that `chemspace-explorer` connects. In Plan-Execute, ask “Use explorer_get_selection on SELECTION_REF and list each compound’s original isomeric SMILES, batch ID and the reported qualifier for each observation.” The pinned host code also accepts `agents: ["chemist"]` for its chemist specialist. [Host tool assignment](https://github.com/AxelRolov/MedChAImist/blob/d0ac9eeeccd7e2cde1f98e24e36eb1d71664cdf3/backend/medchaimist/tools/registry.py#L642-L658)
 
+## Preview your lab's CSV files
+
+Use a writable `explorer` connection. In MedChAImist ask **“Preview these registry and assay files in ChemSpace. Show me how the columns map, including the measurement qualifier and unit, and wait for me to review the samples.”** If columns are missing, supply the exact source headers. For example, the Explorer field `batch_id` can read from a registry column called `Lot`. Blank cells, leading zeros, and the original unit and qualifier are meaningful.
+
+Try the synthetic [registry CSV](../lab-import/registry.csv), [assay CSV](../lab-import/assays.csv) and [column mapping](../lab-import/columns.json) from the ChemSpace checkout. The preview reads the two tables without registering a dataset.
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py preview \
+  --registry examples/lab-import/registry.csv --assays examples/lab-import/assays.csv \
+  --column-mapping examples/lab-import/columns.json
+```
+
+Check the preview. For this example it should show two compound batches and three observations, including `< 10 nM` and `= 0.020 µM`. Then ask **“Import exactly what I reviewed, using the preview checksum.”** With the helper, replace `REVIEWED_DIGEST` below with the returned `preview_sha256`. The receiving server rejects the import if the source files or mapping changed.
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py import \
+  --registry examples/lab-import/registry.csv --assays examples/lab-import/assays.csv \
+  --column-mapping examples/lab-import/columns.json --expected-preview-sha256 REVIEWED_DIGEST
+```
+
+The returned dataset reference, session and run identify the imported data. Pin those coordinates in the MedChAImist connection if a later tool starts a new server process. You can then ask for a map or select either compound by its original sample ID.
+
 ## Receive local handoff links from Codex or Claude Code
 
 If you want to open links across chats, generate a read-only server entry for the same ChemSpace workspace. Use the path of the server installed on the MedChAImist backend machine, under the same OS account as the sharing client.

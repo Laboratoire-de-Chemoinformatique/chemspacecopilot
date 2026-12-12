@@ -16,6 +16,12 @@ opens the same run using the read-only Explorer profile. A lab that already
 operates an Agno model can pass the connected `MCPTools` to its own agent. The
 example drives those calls deterministically and requires no model key.
 
+To try lab-specific CSV headers through Agno, run the synthetic example below. It calls `explorer_preview_import` with the [explicit column mapping](../lab-import/columns.json), passes the returned checksum to `explorer_import_dataset`, and saves both original sample IDs. This automated example uses a known mapping. In a live agent, present the field assignments, measurement samples and exclusions to the chemist before using the preview checksum to import.
+
+```sh
+python examples/agno/explorer.py --workspace ./lab --lab-example
+```
+
 For a native conversation, build a specialist or coordinated team with your
 configured Agno model. The team builder accepts `chembl_downloader`, `gtm_agent`,
 `chemoinformatician` and `report_generator` through `specialists` for data

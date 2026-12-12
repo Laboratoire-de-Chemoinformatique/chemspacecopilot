@@ -16,6 +16,7 @@ on:
       - 'src/cs_copilot/mcp/**'
       - 'src/cs_copilot/workflows/**'
       - 'tests/integration/claude_plugin_probe.py'
+      - 'tests/integration/mapped_lab_probe.py'
       - 'tests/integration/test_*handoff.py'
       - 'tests/integration/test_codex_medchaimist.py'
       - '.github/workflows/explorer-clients.yml'

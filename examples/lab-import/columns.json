@@ -1,0 +1,17 @@
+{
+  "registry": {
+    "compound_id": "Sample ID",
+    "batch_id": "Lot",
+    "smiles": "Isomeric SMILES"
+  },
+  "assays": {
+    "observation_id": "Observation",
+    "compound_id": "Sample ID",
+    "batch_id": "Lot",
+    "assay_id": "Assay",
+    "endpoint": "Readout",
+    "relation": "Qualifier",
+    "value": "Result",
+    "unit": "Units"
+  }
+}

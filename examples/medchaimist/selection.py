@@ -70,6 +70,34 @@ def _selection_tool(reference):
     return "explorer_get_selection", "selection_ref"
 
 
+def _import_arguments(args):
+    def attachment(path):
+        # A normal text-mode read would change CRLF and invalidate the source digest.
+        return {"text": path.read_bytes().decode("utf-8")}
+
+    def unique_fields(pairs):
+        fields = {}
+        for name, value in pairs:
+            if name in fields:
+                raise ValueError(f"Duplicate field {name!r} in --column-mapping")
+            fields[name] = value
+        return fields
+
+    result = {"registry_csv": attachment(args.registry), "assays_csv": attachment(args.assays)}
+    if args.sdf is not None:
+        result["structures_sdf"] = attachment(args.sdf)
+    if args.column_mapping is not None:
+        mapping = json.loads(
+            args.column_mapping.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields
+        )
+        if not isinstance(mapping, dict):
+            raise ValueError("--column-mapping must contain a JSON object")
+        result["column_mapping"] = mapping
+    if getattr(args, "expected_preview_sha256", None) is not None:
+        result["expected_preview_sha256"] = args.expected_preview_sha256
+    return result
+
+
 def read_selection(selection_ref, cursor, limit):
     tool, key = _selection_tool(selection_ref)
     result = _call_explorer(tool, {key: selection_ref, "cursor": cursor, "limit": limit})
@@ -313,6 +341,24 @@ def main():
         default="explorer-readonly",
         help="Use explorer to import datasets, save selections and export from MedChAImist.",
     )
+    preview = commands.add_parser(
+        "preview", help="Review lab CSV columns and rows before importing"
+    )
+    importer = commands.add_parser(
+        "import", help="Import registry and assay CSVs using the chosen mapping"
+    )
+    for action in (preview, importer):
+        action.add_argument("--registry", required=True, type=Path)
+        action.add_argument("--assays", required=True, type=Path)
+        action.add_argument("--sdf", type=Path)
+        action.add_argument(
+            "--column-mapping",
+            type=Path,
+            help="JSON file mapping Explorer fields to lab column names",
+        )
+    importer.add_argument(
+        "--expected-preview-sha256", help="Require the source files and mapping from this preview"
+    )
     save = commands.add_parser(
         "save", help="Call ChemSpace to save selected map nodes from MedChAImist"
     )
@@ -354,6 +400,11 @@ def main():
                 args.profile,
                 local_handoffs=args.local_handoffs,
             )
+        elif args.action in {"preview", "import"}:
+            tool = (
+                "explorer_preview_import" if args.action == "preview" else "explorer_import_dataset"
+            )
+            result = _call_explorer(tool, _import_arguments(args))
         elif args.action == "save":
             result = _call_explorer(
                 "explorer_save_selection",

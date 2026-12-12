@@ -1,5 +1,6 @@
 """Exercise the example connection shape and optionally the native MedChAImist loader."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -56,6 +57,91 @@ def test_connection_pins_the_local_readonly_profile(tmp_path):
 def test_local_handoff_config_only_needs_a_workspace(tmp_path):
     spec = config(tmp_path, None, None, sys.executable, "--local-handoffs")["chemspace-explorer"]
     assert spec["args"] == ["--profile", "explorer-readonly", "--local-handoffs"]
+
+
+@pytest.mark.skipif(
+    not os.getenv("MEDCHAIMIST_PYTHON"),
+    reason="Set MEDCHAIMIST_PYTHON to the MedChAImist[mcp] interpreter",
+)
+def test_medchaimist_previews_then_imports_reviewed_lab_columns(tmp_path, monkeypatch):
+    from cs_copilot.explorer.artifacts import ExplorerStore
+    from cs_copilot.explorer.service import export_selection, open_map, save_selection
+    from cs_copilot.workflows import RunContext
+
+    workspace = tmp_path / "reviewed workspace"
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    run = RunContext.create("mcp-session", session_id="lab")
+    interpreter, host_env = native_host(
+        tmp_path,
+        workspace,
+        {"session_id": "lab", "run_id": run.layout.run_id},
+        os.environ,
+        profile="explorer",
+    )
+    sample = EXAMPLE.parents[1] / "lab-import"
+    registry = tmp_path / "registry.csv"
+    registry.write_bytes(
+        b"\xef\xbb\xbf" + (sample / "registry.csv").read_bytes().replace(b"\n", b"\r\n")
+    )
+    assays = tmp_path / "assays.csv"
+    original = (sample / "assays.csv").read_bytes()
+    assays.write_bytes(original)
+    args = ["--registry", str(registry), "--assays", str(assays)]
+    ambiguous = tmp_path / "ambiguous.json"
+    ambiguous.write_text('{"assays":{"value":"First","value":"Second"}}', encoding="utf-8")
+    invalid = subprocess.run(
+        [interpreter, str(EXAMPLE), "preview", *args, "--column-mapping", str(ambiguous)],
+        cwd=tmp_path,
+        env=host_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert invalid.returncode != 0 and "Duplicate field 'value'" in invalid.stderr
+
+    def invoke(action, *options):
+        return run_host_command(
+            tmp_path, interpreter, host_env, [str(EXAMPLE), action, *args, *options]
+        )
+
+    unresolved = invoke("preview")
+    assert unresolved["ready"] is False and unresolved["issues"]
+    assert "Sample ID" in unresolved["headers"]["registry"]
+    args.extend(["--column-mapping", str(sample / "columns.json")])
+    reviewed = invoke("preview")
+    assert reviewed["ready"] is True and reviewed["issues"] == []
+    assert [(r["value"], r["relation"], r["unit"]) for r in reviewed["sample"]["observations"]] == [
+        ("10", "=", "nM"),
+        ("10", "<", "nM"),
+        ("0.020", "=", "µM"),
+    ]
+    digest = ["--expected-preview-sha256", reviewed["preview_sha256"]]
+    assays.write_bytes(original.replace(b",<,10,", b",=,10,"))
+    changed = subprocess.run(
+        [interpreter, str(EXAMPLE), "import", *args, *digest],
+        cwd=tmp_path,
+        env=host_env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert changed.returncode != 0 and "preview" in changed.stderr.lower()
+    assert not run.refresh().artifacts
+    assays.write_bytes(original)
+    accepted = invoke("import", *digest)
+    assert accepted["preview_sha256"] == reviewed["preview_sha256"]
+    store = ExplorerStore(run)
+    dataset = json.loads(store.read(accepted["dataset_ref"]))
+    assert (
+        dataset["source_sha256"]["registry.csv"]
+        == hashlib.sha256(registry.read_bytes()).hexdigest()
+    )
+    assert store.read(dataset["source_refs"]["assays.csv"]) == original
+    mapped = open_map(run, accepted["dataset_ref"])
+    selection = save_selection(run, mapped["map_ref"], compounds=["LAB-001", "LAB-002"])
+    exported = export_selection(run, selection["selection_ref"])
+    assert store.read(exported["csv_ref"]) == original
 
 
 @pytest.mark.skipif(
