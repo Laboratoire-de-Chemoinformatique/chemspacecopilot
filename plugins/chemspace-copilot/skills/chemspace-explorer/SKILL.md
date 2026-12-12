@@ -42,12 +42,23 @@ pages. This opens the selection for inspection within the current session.
 When the user asks to export a shared selection, use `explorer_export_handoff`
 with its `handoff_ref` in a writable receiving client. Return the resulting
 `sdf_ref`, `csv_ref`, `manifest_ref` and receiving session and run IDs.
-For a download after the chat, use the receiving session ID and manifest
-with the installed `chemspace-explorer download` command.
 Use `provenance_ref` to trace the files to the source selection. If the
 link only permits inspection, ask the user to obtain a new link with
 exports enabled from the source chat. For whole-map comparisons, connect
 to the original run using its scoped selection URI.
+
+When the user asks to save the files to a folder, use the receiving
+`manifest_ref` and `session_id` with `chemspace-explorer download` or
+`cscopilot explorer download`. Pass `--manifest`, `--session-id`,
+`--workspace` and the user's requested `--output-dir` as separate arguments.
+If the client cannot read the resources and the CLI is missing from PATH,
+read `../../.mcp.json` relative to this skill directory. In a plugin installed
+by setup, `mcpServers["chemspace-copilot"]` gives the absolute server command
+and its `--default-workspace`. Use the CLI beside that server in the same
+Python environment. Use the client's effective workspace if it overrides
+the default. A source-checkout manifest can give a bare command and omit
+the workspace. In that case use the project's installed CLI and configured
+workspace. Report the saved paths after the download succeeds.
 
 When the optional handoff tools are unavailable, give the user the complete
 saved selection URI, session ID and run ID. Open a client on the same
