@@ -254,8 +254,8 @@ print(json.dumps([event["data"] for event in session.turns[0].events if event["t
     not os.getenv("MEDCHAIMIST_PYTHON"),
     reason="Set MEDCHAIMIST_PYTHON to a MedChAImist interpreter with RDKit",
 )
-def test_medchaimist_upload_reader_preserves_exported_source_data(tmp_path, monkeypatch):
-    from cs_copilot.explorer.artifacts import ExplorerStore
+def test_medchaimist_exports_a_local_handoff_and_opens_its_files(tmp_path, monkeypatch):
+    from cs_copilot.examples.explorer import reference_inputs
     from cs_copilot.explorer.service import (
         export_selection,
         import_dataset,
@@ -265,25 +265,52 @@ def test_medchaimist_upload_reader_preserves_exported_source_data(tmp_path, monk
     from cs_copilot.workflows import RunContext
 
     monkeypatch.setenv("USE_S3", "false")
-    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(tmp_path / "chemspace"))
+    workspace = tmp_path / "private workspace"
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
     run = RunContext.create("mcp-session", session_id="lab")
-    fixture = files("cs_copilot.examples").joinpath("explorer_v1")
-    dataset = import_dataset(
-        run,
-        *(
-            fixture.joinpath(n).read_bytes()
-            for n in ("registry.csv", "assays.csv", "structures.sdf")
-        ),
-    )
+    dataset = import_dataset(run, *reference_inputs())
     mapped = open_map(run, dataset["dataset_ref"])
     saved = save_selection(run, mapped["map_ref"], nodes=["N7"])
     exported = export_selection(run, saved["selection_ref"])
-    store = ExplorerStore(run)
-    for name, ref in (
-        ("structures.sdf", exported["sdf_ref"]),
-        ("observations.csv", exported["csv_ref"]),
-    ):
-        (tmp_path / name).write_bytes(store.read(ref))
+    interpreter, host_env = native_host(tmp_path, workspace, saved, os.environ)
+    server = json.loads(host_env["MCP_SERVERS_JSON"])["chemspace-explorer"]["command"]
+    source = config(
+        workspace,
+        saved["session_id"],
+        saved["run_id"],
+        server,
+        "--profile",
+        "explorer",
+        "--local-handoffs",
+    )
+    grant = run_host_command(
+        tmp_path,
+        interpreter,
+        {**host_env, "MCP_SERVERS_JSON": json.dumps(source)},
+        [str(EXAMPLE), "share", saved["selection_ref"], "--include-exports"],
+    )
+    assert grant["include_exports"] is True
+    receiver = config(workspace, None, None, server, "--profile", "explorer", "--local-handoffs")
+    receiver_env = {**host_env, "MCP_SERVERS_JSON": json.dumps(receiver)}
+    for key in ("SESSION_ID", "CS_COPILOT_RUN_ID", "CHEMSPACE_WORKSPACE"):
+        receiver_env.pop(key, None)
+    folder = tmp_path / "selected files"
+    result = run_host_command(
+        tmp_path,
+        interpreter,
+        receiver_env,
+        [str(EXAMPLE), "export-handoff", grant["handoff_ref"], "--output-dir", str(folder)],
+    )
+    assert result["run_id"] != saved["run_id"]
+    assert result["source"]["selection_ref"] == saved["selection_ref"]
+    assert result["output_sha256"] == exported["output_sha256"]
+    assert set(result["downloaded"].values()) == {
+        str(folder / name) for name in ("structures.sdf", "observations.csv", "manifest.json")
+    }
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert manifest["membership_sha256"] == saved["membership_sha256"]
+    assert manifest["csv_ref"] == result["csv_ref"] and manifest["sdf_ref"] == result["sdf_ref"]
+    assert grant["handoff_ref"] not in json.dumps(manifest)
     program = """
 import json
 from pathlib import Path
@@ -299,9 +326,9 @@ with session_scope('chemspace-exchange'):
 print(json.dumps(result))
 """
     output = subprocess.run(
-        [os.environ["MEDCHAIMIST_PYTHON"], "-c", program],
-        env={**os.environ, "XDG_DATA_HOME": str(tmp_path / "host-data")},
-        cwd=tmp_path,
+        [interpreter, "-c", program],
+        env=receiver_env,
+        cwd=folder,
         capture_output=True,
         text=True,
         check=True,

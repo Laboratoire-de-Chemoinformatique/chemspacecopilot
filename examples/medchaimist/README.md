@@ -57,6 +57,31 @@ Use that entry in MedChAImist's native MCP settings. In Codex or Claude Code ask
 
 MedChAImist can also create a link. Add `--local-handoffs` to a writable server entry attached to the source run. Ask the chemist agent to share the saved selection, or run `selection.py share SELECTION_REF` with the MedChAImist interpreter.
 
+## Export the original SDF and assay CSV from a link
+
+In Claude Code, Codex or the source MedChAImist chat, ask **“Share this selection and include permission to export its original SDF and CSV.”** The tool issues a separate link with `include_exports=true`. An earlier inspection link keeps its original permissions. With the example helper on a writable connection to the source run, the equivalent command is:
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py share SELECTION_REF --include-exports
+```
+
+In the receiving MedChAImist instance, use the local handoff configuration above with `--profile explorer`. The receiving account and private workspace must match the publisher. Ask **“Use explorer_export_handoff on this link and give me the export receipt.”** The receipt identifies the selected records, the source checksums and the files in the receiving run.
+
+To save and open the files locally, run the helper from the ChemSpace checkout in the MedChAImist environment:
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py export-handoff HANDOFF_LINK --output-dir ./N7
+```
+
+MedChAImist's native tool makes the export. Its server process can then exit. The helper uses the matching installed ChemSpace CLI and the returned receiving-run manifest to write `N7/structures.sdf`, `N7/observations.csv`, and `N7/manifest.json`. Use the installed server's executable and an absolute `CHEMSPACE_WORKSPACE` in the MedChAImist entry for this shortcut. The command verifies both file digests and preserves existing files. Upload the SDF and CSV to the MedChAImist workbench to inspect them there.
+
+If you already exported in a chat, use its receipt to download the same files after it closes. In the ChemSpace environment, run the following with the receiving session and manifest printed by the tool:
+
+```sh
+chemspace-explorer download --workspace /absolute/path/to/chemspace-workspace \
+  --session-id RECEIVING_SESSION --manifest MANIFEST_REF --output-dir ./N7
+```
+
 ## Save a selection from MedChAImist
 
 Add `--profile explorer` to the configuration command above to let the host import datasets, open maps, save selections and export source records. In MedChAImist, ask “On MAP_REF, save node N7 as Stereo pair and return its ChemSpace selection reference.” The resulting selection is available to the other clients that can access this ChemSpace run. Use `explorer-readonly` for a connection that only needs inspection.

@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 from uuid import uuid4
 
@@ -75,6 +76,63 @@ def read_selection(selection_ref, cursor, limit):
     if result.get(key) != selection_ref:
         raise ValueError("ChemSpace returned a different selection reference")
     return result
+
+
+def _download_command():
+    """Locate the matching ChemSpace CLI from the host's configured local server."""
+    from medchaimist.tools.mcp import config
+
+    spec = config.servers().get(SERVER_NAME, {})
+    server = shutil.which(spec.get("command") or "")
+    workspace = (spec.get("env") or {}).get("CHEMSPACE_WORKSPACE")
+    if spec.get("transport", "stdio") != "stdio" or not server or not workspace:
+        raise ValueError(
+            "To save files, use a local ChemSpace server entry with an explicit CHEMSPACE_WORKSPACE."
+        )
+    cli_names = {"chemspace-explorer-mcp": "chemspace-explorer", "cscopilot-mcp": "cscopilot"}
+    server = Path(server).absolute()
+    cli_name = cli_names.get(server.name)
+    cli = shutil.which(cli_name, path=str(server.parent)) if cli_name else None
+    if not cli or not Path(workspace).is_absolute():
+        raise ValueError(
+            "To save files, configure the installed ChemSpace server executable and an "
+            "absolute local workspace, or use export-handoff without --output-dir for a receipt."
+        )
+    return [cli, "explorer", "download", "--workspace", workspace]
+
+
+def export_handoff(handoff_ref, output_dir):
+    # The native adapter starts a separate stdio server on each call. Its export
+    # receipt identifies the exact receiving run even after that server exits.
+    command = _download_command() if output_dir is not None else None
+    receipt = _call_explorer("explorer_export_handoff", {"handoff_ref": handoff_ref})
+    if command is None:
+        return receipt
+    command.extend(
+        [
+            "--session-id",
+            receipt["session_id"],
+            "--manifest",
+            receipt["manifest_ref"],
+            "--output-dir",
+            str(output_dir),
+        ]
+    )
+    result = subprocess.run(
+        command, env={**os.environ, "USE_S3": "false"}, capture_output=True, text=True
+    )
+    if result.returncode:
+        raise RuntimeError(
+            f"Export saved in session {receipt['session_id']} as {receipt['manifest_ref']}. "
+            f"Download failed: {result.stderr.strip() or result.stdout.strip()}"
+        )
+    download = json.loads(result.stdout)
+    if (
+        download["manifest_ref"] != receipt["manifest_ref"]
+        or download["output_sha256"] != receipt["output_sha256"]
+    ):
+        raise ValueError("The downloaded export differs from the MedChAImist receipt")
+    return {**receipt, "downloaded": download["downloaded"]}
 
 
 def _region_plot(summary):
@@ -265,6 +323,18 @@ def main():
     save.add_argument("--name", required=True, help="Name for the saved selection")
     share = commands.add_parser("share", help="Create a local handoff for a saved selection")
     share.add_argument("selection_ref")
+    share.add_argument(
+        "--include-exports",
+        action="store_true",
+        help="Also authorize export of the selected original SDF and CSV.",
+    )
+    export = commands.add_parser(
+        "export-handoff", help="Export files from a permitted local handoff"
+    )
+    export.add_argument("handoff_ref")
+    export.add_argument(
+        "--output-dir", type=Path, help="Save verified SDF, CSV and manifest files."
+    )
     reader = commands.add_parser("read", help="Reopen a selection through the native host adapter")
     reader.add_argument("selection_ref")
     reader.add_argument("--cursor", type=int, default=0)
@@ -296,9 +366,12 @@ def main():
         elif args.action == "show":
             result = show_selection(args.selection_ref)
         elif args.action == "share":
-            result = _call_explorer(
-                "explorer_share_selection", {"selection_ref": args.selection_ref}
-            )
+            arguments = {"selection_ref": args.selection_ref}
+            if args.include_exports:
+                arguments["include_exports"] = True
+            result = _call_explorer("explorer_share_selection", arguments)
+        elif args.action == "export-handoff":
+            result = export_handoff(args.handoff_ref, args.output_dir)
         else:
             result = read_selection(args.selection_ref, args.cursor, args.limit)
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
