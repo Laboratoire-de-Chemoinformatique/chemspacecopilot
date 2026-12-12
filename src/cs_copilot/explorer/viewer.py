@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from html import escape
 
@@ -48,6 +49,63 @@ def _table(caption: str, headings: tuple[str, ...], records: list[tuple]) -> str
 
 def _quantity(value: int, noun: str) -> str:
     return f"{value} {noun}" if value == 1 else f"{value} {noun}s"
+
+
+def _parent_evidence(map_doc: dict) -> list[tuple[str, str]]:
+    if "derived_from" not in map_doc and "continuation_ref" not in map_doc:
+        return []
+    parent = map_doc.get("derived_from")
+    unavailable = [("Parent selection evidence", "Unavailable")]
+    if not isinstance(parent, dict):
+        return unavailable
+
+    identifiers = (parent.get("session_id"), parent.get("run_id"), map_doc.get("run_id"))
+    if not all(
+        isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", v)
+        for v in identifiers
+    ):
+        return unavailable
+    refs = (
+        (parent.get("selection_ref"), parent["run_id"]),
+        (map_doc.get("continuation_ref"), map_doc["run_id"]),
+    )
+    for ref, run_id in refs:
+        prefix = f"cscopilot://runs/{run_id}/artifacts/"
+        if (
+            not isinstance(ref, str)
+            or not ref.startswith(prefix)
+            or not re.fullmatch(r"explorer-[a-f0-9]{64}", ref[len(prefix) :])
+        ):
+            return unavailable
+    if not all(
+        isinstance(v, str) and re.fullmatch(r"[a-f0-9]{64}", v)
+        for v in (parent.get("selection_sha256"), parent.get("membership_sha256"))
+    ):
+        return unavailable
+    counts = parent.get("counts")
+    units = (
+        ("source_compounds", "distinct compound"),
+        ("structure_records", "structure record"),
+        ("assay_observations", "assay observation"),
+    )
+    if (
+        not isinstance(counts, dict)
+        or not all(type(counts.get(k)) is int and counts[k] >= 0 for k, _ in units)
+        or counts["source_compounds"] > counts["structure_records"]
+    ):
+        return unavailable
+    return [
+        (
+            "Copied from parent selection",
+            " · ".join(_quantity(counts[k], label) for k, label in units),
+        ),
+        ("Parent session", parent["session_id"]),
+        ("Parent run", parent["run_id"]),
+        ("Parent selection", parent["selection_ref"]),
+        ("Parent selection SHA-256", parent["selection_sha256"]),
+        ("Parent membership SHA-256", parent["membership_sha256"]),
+        ("Child dataset provenance", map_doc["continuation_ref"]),
+    ]
 
 
 def _panel(target: str, title: str, preview: _Preview, derived: dict) -> str:
@@ -278,6 +336,8 @@ def render_view(
         )
     if method.get("rdkit_version"):
         evidence.append(("RDKit", method["rdkit_version"]))
+    parent_evidence = _parent_evidence(map_doc)
+    evidence.extend(parent_evidence)
     evidence_rows = "".join(f"<dt>{_text(k)}</dt><dd>{_text(v)}</dd>" for k, v in evidence)
     description = method.get("description") or method.get("boundary") or ""
     if fitted:
@@ -295,6 +355,8 @@ def render_view(
     )
     if fitted:
         caption += " Counts use hard assignments. Weighted GTM density is a separate measure."
+    if parent_evidence:
+        caption += " Node labels and coordinates belong to this child map."
     style = _STYLE
     if region is not None:
         caption += " The purple outline marks the saved region, including its empty cells."

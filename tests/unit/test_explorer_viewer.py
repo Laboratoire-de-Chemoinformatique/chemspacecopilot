@@ -59,6 +59,46 @@ def test_scriptless_tables_preserve_source_assays_and_stereo(reference):
     assert not doc.xpath("//script[@src]|//link[@href]|//img[@src]")
 
 
+def test_offline_child_evidence_distinguishes_the_copied_population(reference):
+    map_doc, rows, assays = reference
+    assert b"Parent selection" not in render_view(map_doc, rows, assays)
+    parent = {
+        "session_id": "source-session",
+        "run_id": "source-run",
+        "selection_ref": "cscopilot://runs/source-run/artifacts/explorer-" + "1" * 64,
+        "selection_sha256": "2" * 64,
+        "membership_sha256": "3" * 64,
+        "counts": {"source_compounds": 2, "structure_records": 2, "assay_observations": 3},
+    }
+    child = dict(
+        map_doc,
+        run_id="child-run",
+        continuation_ref="cscopilot://runs/child-run/artifacts/explorer-" + "4" * 64,
+        derived_from=parent,
+    )
+    doc = html.fromstring(render_view(child, rows, assays, selected_keys={("B", "B1")}).decode())
+    labels = doc.xpath("//aside/dl/dt/text()")
+    evidence = dict(zip(labels, doc.xpath("//aside/dl/dd/text()"), strict=True))
+    assert (
+        evidence["Copied from parent selection"]
+        == "2 distinct compounds · 2 structure records · 3 assay observations"
+    )
+    assert evidence["Parent selection"] == parent["selection_ref"]
+    assert evidence["Parent membership SHA-256"] == parent["membership_sha256"]
+    assert evidence["Child dataset provenance"] == child["continuation_ref"]
+    assert (
+        "1 distinct compound · 1 structure record · 1 assay observation"
+        in doc.get_element_by_id("overview").text_content()
+    )
+    assert "coordinates belong to this child map" in doc.text_content()
+    assert not doc.xpath("//aside//a")
+    # An invalid reference is never embedded, even inside markup or script content.
+    bearer = "cscopilot://handoffs/" + "5" * 64
+    child["derived_from"] = {**parent, "selection_ref": bearer}
+    invalid = render_view(child, rows, assays)
+    assert b"Parent selection evidence" in invalid and bearer.encode() not in invalid
+
+
 def test_offline_region_marks_empty_cells_and_keeps_source_rows_scoped(reference):
     doc = html.fromstring(
         render_view(

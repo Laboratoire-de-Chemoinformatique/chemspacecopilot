@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6dwImJnsYx6qBovHcrz2Eix2J2pdsOT90zT8A+5vRPU='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-T08980sZJ63St/xJtrTLivfbsbobf6moRtBB+Oe2h58='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ChemSpace Explorer</title>
 <style>
 :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
@@ -59,7 +59,12 @@ table { border-collapse: collapse; font-size: .9rem; }
 #drawing-status { font-size: .84rem; margin-top: .3rem; }
 details { margin-top: .8rem; }
 summary { cursor: pointer; }
-#references dd, #comparison-refs dd { font: .82rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+#lineage { margin: .65rem 0; padding: .3rem .8rem; border-left: 3px solid color-mix(in srgb, #33826e 70%, Canvas); }
+#lineage h2 { margin: 0; font-size: .94rem; }
+#lineage details { margin-top: .28rem; font-size: .85rem; }
+#lineage dl { margin-top: .35rem; }
+#lineage summary code { overflow-wrap: anywhere; font-size: .8rem; }
+#lineage dd, #references dd, #comparison-refs dd { font: .82rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
 .overlap-chart { max-height: 22rem; margin-top: .35rem; }
 .overlap-chart .source { table-layout: fixed; }
 .overlap-chart .source thead th { position: sticky; top: 0; background: Canvas; white-space: normal; }
@@ -130,6 +135,11 @@ button:disabled { opacity: .48; cursor: default; }
 </section>
 <section id="records" aria-label="Explorer result" hidden>
   <dl id="counts"></dl>
+  <aside id="lineage" aria-labelledby="lineage-title" hidden>
+    <h2 id="lineage-title">Dataset from a saved selection</h2>
+    <p id="parent-counts" class="note"></p>
+    <details><summary>Parent selection references · <code></code></summary><dl></dl></details>
+  </aside>
   <section aria-labelledby="map-title"><h2 id="map-title">Compound map</h2>
     <div id="map-layout"><div id="map"></div>
       <fieldset id="region-controls" hidden><legend>Rectangular region</legend>
@@ -811,6 +821,38 @@ function updateNavigation() {
   refreshRegionControls();
   drawingControl();
 }
+function parentEvidence(data) {
+  if ((tool && tool !== inspectTool && tool !== "explorer_get_selection") || input?.handoff_ref || data.handoff_ref ||
+      (data.derived_from === undefined && data.continuation_ref === undefined)) return null;
+  const parent = data.derived_from, ids = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/, hash = /^[a-f0-9]{64}$/;
+  const artifact = (ref, run) => {
+    const prefix = "cscopilot://runs/" + run + "/artifacts/";
+    return typeof ref === "string" && ref.startsWith(prefix) && /^explorer-[a-f0-9]{64}$/.test(ref.slice(prefix.length));
+  };
+  if (!object(parent) || ![parent.session_id, parent.run_id, data.run_id].every(v => typeof v === "string" && ids.test(v)) ||
+      !artifact(parent.selection_ref, parent.run_id) || !artifact(data.continuation_ref, data.run_id) ||
+      ![parent.selection_sha256, parent.membership_sha256].every(v => typeof v === "string" && hash.test(v))) return {available:false};
+  const {source_compounds:compounds, structure_records:structures, assay_observations:assays} = parent.counts || {};
+  if (![compounds, structures, assays].every(count) || compounds > structures) return {available:false};
+  return {available:true, compounds, structures, assays, session:parent.session_id, run:parent.run_id,
+    selection:parent.selection_ref, selectionHash:parent.selection_sha256, membershipHash:parent.membership_sha256,
+    continuation:data.continuation_ref};
+}
+function showParentEvidence(parent) {
+  const aside = $("lineage"), details = aside.querySelector("details"), refs = aside.querySelector("dl");
+  refs.replaceChildren(); aside.querySelector("code").textContent = ""; aside.hidden = !parent;
+  if (!parent) return;
+  details.hidden = !parent.available;
+  if (!parent.available) { $("parent-counts").textContent = "Parent selection evidence is unavailable."; return; }
+  aside.querySelector("code").textContent = parent.session + " / " + parent.selection.slice(-64, -52) + "…";
+  const qty = (n, unit) => n + " " + unit + (n === 1 ? "" : "s");
+  $("parent-counts").textContent = "Copied population · " + [qty(parent.compounds, "distinct compound"),
+    qty(parent.structures, "structure record"), qty(parent.assays, "assay observation")].join(" · ") +
+    ". Node labels and coordinates belong to this child map.";
+  for (const [label, value] of [["Parent session", parent.session], ["Parent run", parent.run], ["Parent selection", parent.selection],
+    ["Parent selection SHA-256", parent.selectionHash], ["Parent membership SHA-256", parent.membershipHash],
+    ["Child dataset provenance", parent.continuation]]) refs.append(element("dt", label), element("dd", value));
+}
 function showPage(result, offset, expectedRegion) {
   const data = resultData(result);
   if (tool === sharedCompareTool || (!tool && data.left_ref && data.right_ref &&
@@ -831,6 +873,12 @@ function showPage(result, offset, expectedRegion) {
   }
   if (drawingsWanted && page && readTools.has(tool) && sourceIdentity.some(key => data[key] !== page[key])) {
     throw new Error("This page belongs to a different source.");
+  }
+  const parent = parentEvidence(data);
+  const previousParent = page && parentEvidence(page);
+  if (page && (parent || previousParent) && (JSON.stringify(parent) !== JSON.stringify(previousParent) ||
+      ["session_id", "run_id", "dataset_ref", "map_ref", "selection_ref"].some(k => page[k] !== data[k]))) {
+    throw new Error("This page has different child or parent selection evidence.");
   }
   const nextGeometry = shared ? null : mapGrid(data.map_summary);
   if (tool === inspectTool) {
@@ -858,8 +906,8 @@ function showPage(result, offset, expectedRegion) {
   cursor = offset; page = data;
   geometry = nextGeometry;
   const values = object(data.counts) ? data.counts : {};
-  totals(values);
-  $("map-title").textContent = shared ? "Selected nodes" : "Compound map";
+  totals(values); showParentEvidence(parent);
+  $("map-title").textContent = shared ? "Selected nodes" : (parent?.available ? "Child compound map" : "Compound map");
   if (shared) selectedNodes(data.selection_nodes);
   else mapFigure(data.map_summary);
   regionControls(corners);
@@ -873,7 +921,7 @@ function showPage(result, offset, expectedRegion) {
   }
   references.parentElement.hidden = !references.childElementCount;
   $("records").hidden = false;
-  status(shared ? "Shared selection" : data.selection_ref ? "Saved selection" : data.region ? "Inspected region · " + data.region.join(" to ") : "Inspected map"); updateNavigation();
+  status(shared ? "Shared selection" : data.selection_ref ? (parent?.available ? "Saved child selection" : "Saved selection") : data.region ? "Inspected region · " + data.region.join(" to ") : "Inspected map"); updateNavigation();
 }
 function finishRequest() {
   if (pending) clearTimeout(pending.timer);

@@ -850,6 +850,157 @@ def test_negotiated_comparison_aligns_two_selections_on_a_common_scale(saved):
     )
 
 
+async def render_child_lineage(saved, browser_api, expect):
+    async def call(session, name, **args):
+        result = await session.call_tool(name, args)
+        assert result.structuredContent["status"] == "success", result.structuredContent.get(
+            "error"
+        )
+        return result
+
+    async with connection(saved, None, "--local-handoffs", profile="explorer") as writer:
+        grant = await call(
+            writer,
+            "explorer_share_selection",
+            selection_ref=saved["selection_ref"],
+            include_exports=True,
+        )
+        handle = grant.structuredContent["data"]["handoff_ref"]
+        original = await call(writer, TOOL, selection_ref=saved["selection_ref"])
+        assert "derived_from" not in original.structuredContent["data"]
+
+    async with connection(None, None, "--local-handoffs", profile="explorer") as recipient:
+        copied = (
+            await call(
+                recipient, "explorer_export_handoff", handoff_ref=handle, continue_analysis=True
+            )
+        ).structuredContent["data"]
+        mapped = (
+            await call(recipient, "explorer_open_map", dataset_ref=copied["dataset_ref"])
+        ).structuredContent["data"]
+        child = (
+            await call(
+                recipient, "explorer_save_selection", map_ref=mapped["map_ref"], compounds=["B"]
+            )
+        ).structuredContent["data"]
+        shared_child = (
+            await call(recipient, "explorer_share_selection", selection_ref=child["selection_ref"])
+        ).structuredContent["data"]["handoff_ref"]
+
+    inspect = "explorer_inspect_view"
+    async with connection(child, APP_CAPABILITY, "--local-handoffs") as reader:
+        tools = {t.name: t for t in (await reader.list_tools()).tools}
+        [asset] = (await reader.read_resource(tools[TOOL].meta["ui"]["resourceUri"])).contents
+        for view_ref in (mapped["view_ref"], child["view_ref"]):
+            [offline] = (await reader.read_resource(view_ref)).contents
+            assert offline.mimeType == "text/html"
+            assert (
+                saved["selection_ref"] in offline.text
+                and copied["continuation_ref"] in offline.text
+            )
+            assert (
+                "2 distinct compounds · 2 structure records · 3 assay observations" in offline.text
+            )
+            assert handle not in offline.text
+        args = {"map_ref": mapped["map_ref"], "limit": 2}
+        first = await call(reader, inspect, **args)
+        source = first.structuredContent["data"]["derived_from"]
+        assert (
+            source["selection_ref"] == saved["selection_ref"]
+            and source["membership_sha256"] == saved["membership_sha256"]
+        )
+        calls, replace_evidence = [], False
+
+        async def read_page(params):
+            assert params["name"] == inspect
+            assert params["arguments"] == {**args, "cursor": 2}
+            calls.append(params["arguments"])
+            result = await call(reader, inspect, **params["arguments"])
+            raw = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+            if replace_evidence:
+                raw["structuredContent"]["data"]["derived_from"]["membership_sha256"] = "0" * 64
+            return raw
+
+        async with browser_host(browser_api, tools[inspect], asset, read_page) as (
+            page,
+            mount,
+            external,
+        ):
+            frame = page.frame_locator("iframe")
+            await mount(first.model_dump(mode="json", by_alias=True, exclude_none=True), args)
+            await expect(frame.get_by_role("heading", name="Child compound map")).to_be_visible()
+            await expect(frame.locator("#map")).to_contain_text("RDKit descriptor grid")
+            await expect(frame.locator("#map")).not_to_contain_text("Illustrative reference map")
+            await expect(frame.locator("#parent-counts")).to_contain_text(
+                "2 distinct compounds · 2 structure records · 3 assay observations"
+            )
+            await expect(frame.locator("#assays")).to_contain_text("r02")
+            await expect(frame.locator("#assays")).to_contain_text("<")
+            await expect(frame.locator("#lineage summary")).to_contain_text(saved["session_id"])
+            await frame.locator("#lineage summary").focus()
+            await page.keyboard.press("Enter")
+            await expect(frame.locator("#lineage dl")).to_contain_text(saved["selection_ref"])
+            await expect(frame.locator("#lineage dl")).to_contain_text(copied["continuation_ref"])
+            assert handle not in await frame.locator("main").inner_html()
+            assert not await frame.locator("#lineage a").count()
+            replace_evidence = True
+            await frame.locator("#next").click()
+            await expect(frame.locator("#status")).to_contain_text(
+                "different child or parent selection evidence"
+            )
+            await expect(frame.locator("#assays")).to_contain_text("r02")
+            replace_evidence = False
+            await frame.locator("#next").click()
+            await expect(frame.locator("#assays")).to_contain_text("r03")
+            assert len(calls) == 2
+
+            # A saved child subset on this map has different counts from the original copy.
+            selection_args = {"selection_ref": child["selection_ref"]}
+            selected = await call(reader, TOOL, **selection_args)
+            raw = selected.model_dump(mode="json", by_alias=True, exclude_none=True)
+            await mount({"content": raw["content"]}, selection_args, tools[TOOL])
+            await expect(frame.locator("#counts dd")).to_have_text(["1", "1", "1"])
+            await expect(frame.locator("#assays")).to_contain_text("r03")
+            await expect(frame.locator("#assays")).not_to_contain_text("r02")
+            await expect(frame.locator("#parent-counts")).to_contain_text("3 assay observations")
+            if output := os.getenv("CHEMSPACE_MCP_CHILD_LINEAGE_SCREENSHOT"):
+                await frame.locator("main").screenshot(path=output, animations="disabled")
+
+            # An invalid parent reference must never display a bearer or turn into a link.
+            raw["structuredContent"]["data"]["derived_from"]["selection_ref"] = handle
+            await mount(raw, selection_args, tools[TOOL])
+            await expect(frame.locator("#parent-counts")).to_contain_text("unavailable")
+            assert handle not in await frame.locator("main").inner_html()
+            await expect(frame.locator("#assays")).to_contain_text("r03")
+
+            opened_args = {"handoff_ref": shared_child}
+            restricted = await call(reader, "explorer_open_handoff", **opened_args)
+            data = restricted.structuredContent["data"]
+            assert "derived_from" not in data and "continuation_ref" not in data
+            await mount(
+                restricted.model_dump(mode="json", by_alias=True, exclude_none=True),
+                opened_args,
+                tools["explorer_open_handoff"],
+            )
+            await expect(frame.locator("#assays")).to_contain_text("r03")
+            await expect(frame.locator("#lineage")).to_be_hidden()
+            assert saved["selection_ref"] not in await frame.locator("main").inner_html()
+            # A non-derived source selection remains recognizable to old hosts.
+            await mount(
+                original.model_dump(mode="json", by_alias=True, exclude_none=True),
+                {"selection_ref": saved["selection_ref"]},
+                tools[TOOL],
+            )
+            await expect(frame.locator("#lineage")).to_be_hidden()
+            await expect(frame.get_by_role("heading", name="Compound map")).to_be_visible()
+            assert not external
+
+
+def test_fresh_browser_distinguishes_parent_selection_and_child_map(saved):
+    playwright = pytest.importorskip("playwright.async_api")
+    asyncio.run(render_child_lineage(saved, playwright.async_playwright, playwright.expect))
+
+
 async def render_shared_comparison(saved, right, empty, browser_api, expect):
     async with connection(saved, None, "--local-handoffs", profile="explorer") as writer:
 
