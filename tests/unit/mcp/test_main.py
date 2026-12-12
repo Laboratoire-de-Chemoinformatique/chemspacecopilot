@@ -76,6 +76,80 @@ def test_profile_precedence_for_direct_and_plugin_launchers(monkeypatch):
     assert _parse_args([*plugin, "--profile", "reporting"]).profile == "reporting"
 
 
+@pytest.mark.parametrize("standalone", [True, False])
+def test_local_handoffs_validate_before_bootstrap(monkeypatch, tmp_path, standalone):
+    from cs_copilot.mcp import __main__ as entrypoint
+    from cs_copilot.mcp import profiles
+
+    monkeypatch.setattr(profiles, "_supports_local_handoffs", lambda: True)
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(tmp_path / "workspace"))
+    monkeypatch.setenv("CS_COPILOT_MCP_PROFILE", "explorer")
+    monkeypatch.setattr(entrypoint, "bootstrap", lambda config: pytest.fail("created a run"))
+    assert not entrypoint._parse_args([], explorer_only=standalone).local_handoffs
+    for option in ("--local-handoffs", "--local-handoffs-if-explorer"):
+        assert entrypoint._parse_args([option], explorer_only=standalone).local_handoffs
+        for transport in ("sse", "streamable-http"):
+            with pytest.raises(SystemExit) as failed:
+                entrypoint.main([option, "--transport", transport], explorer_only=standalone)
+            assert failed.value.code == 2
+        with monkeypatch.context() as s3:
+            s3.setenv("USE_S3", "true")
+            with pytest.raises(SystemExit):
+                entrypoint.main([option], explorer_only=standalone)
+    with pytest.raises(SystemExit):
+        entrypoint.main(["--local-handoffs", "--profile", "standard"], explorer_only=standalone)
+    assert not (tmp_path / "workspace").exists()
+
+
+def test_generated_handoff_flag_respects_full_standard_override(monkeypatch):
+    from cs_copilot.mcp.__main__ import _parse_args
+
+    monkeypatch.setenv("CS_COPILOT_MCP_PROFILE", "standard")
+    monkeypatch.setenv("USE_S3", "false")
+    args = _parse_args(["--default-profile", "explorer", "--local-handoffs-if-explorer"])
+    assert args.profile == "standard" and not args.local_handoffs
+
+
+@pytest.mark.parametrize("missing", ["supports_dir_fd", "O_NOFOLLOW", "O_NONBLOCK"])
+def test_generated_local_handoffs_degrade_when_filesystem_support_is_missing(
+    monkeypatch, missing, capsys
+):
+    from cs_copilot.mcp import __main__ as entrypoint
+    from cs_copilot.mcp import profiles
+
+    if missing == "supports_dir_fd":
+        monkeypatch.setattr(profiles.os, missing, set())
+    else:
+        monkeypatch.delattr(profiles.os, missing, raising=False)
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CS_COPILOT_MCP_PROFILE", "explorer")
+    assert not entrypoint._parse_args(["--local-handoffs-if-explorer"]).local_handoffs
+    with pytest.raises(SystemExit):
+        entrypoint._parse_args(["--local-handoffs"])
+    assert "Launch without --local-handoffs" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        entrypoint._parse_args(["--local-handoffs-if-explorer", "--transport=sse"])
+    monkeypatch.setenv("USE_S3", "true")
+    with pytest.raises(SystemExit):
+        entrypoint._parse_args(["--local-handoffs-if-explorer"])
+
+
+def test_local_handoffs_cannot_mount_as_http_app(monkeypatch):
+    from cs_copilot.mcp import profiles
+    from cs_copilot.mcp.context import MCPAgentContext
+    from cs_copilot.mcp.server import build_server
+
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setattr(profiles, "_supports_local_handoffs", lambda: True)
+    server = build_server(MCPAgentContext(), profile="explorer", local_handoffs=True)
+    for mount in (server.sse_app, server.streamable_http_app):
+        with pytest.raises(ValueError, match="stdio"):
+            mount()
+    with pytest.raises(ValueError, match="profile"):
+        build_server(MCPAgentContext(), profile="standard", local_handoffs=True)
+
+
 def test_workspace_fallback_requires_an_absolute_selected_directory(monkeypatch, tmp_path, capsys):
     from cs_copilot.mcp.__main__ import _parse_args
 
@@ -208,11 +282,12 @@ def test_lean_server_rejects_unsupported_modes_before_bootstrap(
     assert reason in capsys.readouterr().err
 
 
-def test_lean_resume_checks_run_type_and_preserves_compatibility_tools(monkeypatch):
+def test_lean_resume_checks_run_type_and_preserves_compatibility_tools(monkeypatch, tmp_path):
     from cs_copilot.mcp import __main__ as launcher
     from cs_copilot.mcp import server
 
     selections = {}
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(tmp_path))
     monkeypatch.delenv("CS_COPILOT_MCP_PROFILE", raising=False)
     monkeypatch.delenv("CS_COPILOT_MCP_LLM_POLICY", raising=False)
     monkeypatch.setattr(launcher, "load_dotenv", lambda: None)

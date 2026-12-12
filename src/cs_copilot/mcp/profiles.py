@@ -10,6 +10,7 @@ owned by ``workflow_catalog``.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Iterable, Mapping
 
 from cs_copilot.capabilities import (
@@ -27,6 +28,32 @@ if TYPE_CHECKING:
 
 class MCPProfileError(ValueError):
     """Raised when a profile or workflow/profile selection is invalid."""
+
+
+def validate_local_handoffs(profile: str, transport: str, *, if_explorer: bool = False) -> bool:
+    """Resolve an explicit local handoff request before creating a session."""
+    if transport != "stdio":
+        raise MCPProfileError("Local handoffs require the stdio transport.")
+    if os.getenv("USE_S3", "").strip().lower() in {"true", "1", "yes", "on"}:
+        raise MCPProfileError("Local handoffs require local storage. Set USE_S3=false.")
+    if profile not in {"explorer", "explorer-readonly"}:
+        if if_explorer:
+            return False
+        raise MCPProfileError("Local handoffs require the explorer or explorer-readonly profile.")
+    if not _supports_local_handoffs():
+        if if_explorer:
+            return False
+        raise MCPProfileError(
+            "Local handoffs require directory-relative no-follow file access on this platform. "
+            "Launch without --local-handoffs, or use a supported local Python installation."
+        )
+    return True
+
+
+def _supports_local_handoffs() -> bool:
+    return bool(
+        os.open in os.supports_dir_fd and getattr(os, "O_NOFOLLOW", 0) and hasattr(os, "O_NONBLOCK")
+    )
 
 
 # Profiles are declared once in the shared capability table; MCPProfile keeps

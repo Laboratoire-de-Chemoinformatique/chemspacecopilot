@@ -72,6 +72,8 @@ def build_tool(
     spec: ToolSpec,
     instance: Any,
     ctx: MCPAgentContext,
+    *,
+    allow_idempotency_key: bool = True,
 ) -> Callable[..., Any]:
     """Return an async FastMCP callable with a stable v2 result envelope."""
 
@@ -93,7 +95,8 @@ def build_tool(
             f"{spec.mcp_name}: read_artifact_fields reference unknown public "
             f"parameters: {', '.join(unknown_read_fields)}"
         )
-    public_params = _with_idempotency_parameter(public_params, spec)
+    if allow_idempotency_key:
+        public_params = _with_idempotency_parameter(public_params, spec)
     public_signature = inspect.Signature(
         parameters=public_params,
         return_annotation=dict[str, Any],
@@ -114,6 +117,8 @@ def build_tool(
         executor = in_process_async_executor(spec, bound_method)
 
     async def _invoke(**kwargs: Any) -> dict[str, Any]:
+        if not allow_idempotency_key:
+            kwargs.pop("idempotency_key", None)
         if spec.manages_run_artifacts and kwargs.get("idempotency_key") is not None:
             # Omitted optional arguments and their explicit defaults describe
             # the same scientific request across host SDKs.

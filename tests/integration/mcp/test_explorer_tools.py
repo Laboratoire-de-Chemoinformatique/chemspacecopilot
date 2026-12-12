@@ -19,15 +19,25 @@ pytestmark = pytest.mark.live
 
 
 @asynccontextmanager
-async def _client(directory, profile, run_id=None, *, compatibility=False):
+async def _client(
+    directory,
+    profile,
+    run_id=None,
+    *,
+    compatibility=False,
+    handoffs=False,
+    session_id="explorer-test",
+):
     args = [
         "-m",
         "cs_copilot.mcp",
         "--profile",
         profile,
         "--session-id",
-        "explorer-test",
+        session_id,
     ]
+    if handoffs:
+        args.append("--local-handoffs")
     if not compatibility:
         args.append("--no-chatgpt-compat")
     if run_id is not None:
@@ -161,3 +171,94 @@ async def _exercise(tmp_path):
 
 def test_import_select_export_and_resume_readonly_in_independent_clients(tmp_path):
     asyncio.run(_exercise(tmp_path))
+
+
+def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
+    tmp_path, monkeypatch
+):
+    from cs_copilot.explorer import service
+    from cs_copilot.mcp.profiles import _supports_local_handoffs
+    from cs_copilot.storage import S3
+    from cs_copilot.workflows import RunContext
+
+    if not _supports_local_handoffs():
+        pytest.skip("Local selection handoffs require directory-relative no-follow file access")
+    workspace = tmp_path / "shared"
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    monkeypatch.setenv("USE_S3", "false")
+    fixture = files("cs_copilot.examples").joinpath("explorer_v1")
+    secret_record = "selected-record-private-to-this-page"
+    with S3.scoped_session_prefix("sessions/author"):
+        source = RunContext.create("mcp-session", session_state={}, session_id="author")
+        dataset = service.import_dataset(
+            source,
+            fixture.joinpath("registry.csv").read_bytes(),
+            fixture.joinpath("assays.csv").read_bytes().replace(b"r01", secret_record.encode()),
+            fixture.joinpath("structures.sdf").read_bytes(),
+        )
+        mapped = service.open_map(source, dataset["dataset_ref"])
+        saved = service.save_selection(source, mapped["map_ref"], compounds=["A"])
+        source.complete()
+        source_artifacts = set(source.run.artifacts)
+        source_working_set = source.run.working_set
+
+    async def exercise():
+        ref = saved["selection_ref"]
+        async with _client(
+            tmp_path, "explorer", source.layout.run_id, session_id="author", handoffs=True
+        ) as writer:
+            tools = {t.name: t for t in (await writer.list_tools()).tools}
+            share_tool = tools["explorer_share_selection"]
+            assert share_tool.annotations.idempotentHint and not share_tool.annotations.readOnlyHint
+            assert set(share_tool.inputSchema["properties"]) == {"selection_ref"}
+            share = (await _call(writer, "share_selection", selection_ref=ref))["data"]
+            repeated = (await _call(writer, "share_selection", selection_ref=ref))["data"]
+            assert repeated == share
+        handle = share["handoff_ref"]
+        async with _client(
+            tmp_path, "explorer-readonly", session_id="recipient", handoffs=True, compatibility=True
+        ) as reader:
+            tools = {t.name: t for t in (await reader.list_tools()).tools}
+            assert "explorer_share_selection" not in tools
+            opened = tools["explorer_open_handoff"]
+            assert opened.annotations.readOnlyHint and not opened.annotations.openWorldHint
+            assert set(opened.inputSchema["properties"]) == {"handoff_ref", "cursor", "limit"}
+            page = (await _call(reader, "open_handoff", handoff_ref=handle))["data"]
+            assert (
+                page["selection_ref"] == ref
+                and page["membership_sha256"] == saved["membership_sha256"]
+            )
+            assert secret_record in {row["observation_id"] for row in page["observations"]}
+            assert {c["compound_id"] for c in page["compounds"]} == {"A"}
+            assert "map_summary" not in page
+            results = (await reader.call_tool("search", {"query": handle})).structuredContent[
+                "results"
+            ]
+            assert all(
+                handle not in str(item) and source.layout.run_id not in str(item)
+                for item in results
+            )
+            assert (await reader.call_tool("fetch", {"id": handle})).isError
+            with pytest.raises(McpError):
+                await reader.read_resource(ref)
+            with pytest.raises(McpError):
+                await reader.read_resource(handle)
+            await _call(reader, "get_selection", success=False, selection_ref=ref)
+            await _call(reader, "open_handoff", success=False, handoff_ref="missing")
+        return handle
+
+    handle = asyncio.run(exercise())
+    with S3.scoped_session_prefix("sessions/author"):
+        after = RunContext.load(source.layout.run_id, session_id="author").run
+    assert after.status.value == "completed" and set(after.artifacts) == source_artifacts
+    assert after.working_set == source_working_set
+    # Event resources (also available via search/fetch) may retain outcome and
+    # timing, but never the bearer or the covered source measurements.
+    recipient = workspace / "sessions" / "recipient"
+    events = list(recipient.rglob("*.jsonl"))
+    assert events
+    for path in recipient.rglob("*"):
+        if path.is_file():
+            body = path.read_bytes()
+            assert handle.removeprefix("cscopilot://handoffs/").encode() not in body
+            assert secret_record.encode() not in body

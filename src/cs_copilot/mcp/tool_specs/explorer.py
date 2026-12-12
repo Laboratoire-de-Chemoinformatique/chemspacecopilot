@@ -58,3 +58,33 @@ SPECS = [
     )
     for name, summary, read_only in _OPERATIONS
 ]
+
+
+def local_handoff_specs(profile: str) -> tuple[ToolSpec, ...]:
+    """Additional per-server tools. They are never part of a static profile."""
+    opened = ToolSpec(
+        mcp_name="explorer_open_handoff",
+        toolkit_factory=_EXPLORER,
+        method="open_handoff",
+        summary="Open a user-provided local handoff and page through the shared selection's verified source records.",
+        group="explorer",
+        read_only=True,
+        idempotent=True,
+        profiles=("explorer", "explorer-readonly"),
+    )
+    if profile == "explorer-readonly":
+        return (opened,)
+    if profile != "explorer":
+        raise ValueError("Local handoffs require an Explorer profile.")
+    shared = ToolSpec(
+        mcp_name="explorer_share_selection",
+        toolkit_factory=_EXPLORER,
+        method="share_selection",
+        summary="Create or reuse a private local handoff for one saved selection in the active run.",
+        group="explorer",
+        write_scope="external",
+        risk="medium",
+        idempotent=True,
+        profiles=("explorer",),
+    )
+    return shared, opened

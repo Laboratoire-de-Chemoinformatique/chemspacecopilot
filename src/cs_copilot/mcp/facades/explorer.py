@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from cs_copilot.execution.tracing import current_tool_span_id
 
@@ -62,6 +62,18 @@ def _write(agent: Any, operation: Any, *args: Any, **kwargs: Any) -> dict:
 
 
 class ExplorerFacade:
+    def share_selection(self, selection_ref: str, *, agent: Any = None) -> dict:
+        from cs_copilot.explorer.handoff import share_selection
+
+        return share_selection(_run(agent), selection_ref)
+
+    def open_handoff(self, handoff_ref: SecretStr, *, cursor: int = 0, limit: int = 100) -> dict:
+        from cs_copilot.explorer.handoff import open_handoff
+
+        # The local handle authorizes a single selection. Keep its value out of
+        # the generic tool event's argument summary.
+        return open_handoff(handoff_ref.get_secret_value(), cursor=cursor, limit=limit)
+
     def import_dataset(
         self,
         registry_csv: Attachment,

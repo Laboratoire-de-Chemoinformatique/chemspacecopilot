@@ -24,7 +24,7 @@ from cs_copilot.explorer import DEFAULT_LOCAL_WORKSPACE
 
 from .auth import DEFAULT_AUTH_CLIENT_ID, DEFAULT_AUTH_TOKEN_ENV
 from .lazy import require_mcp
-from .profiles import profile_names
+from .profiles import MCPProfileError, profile_names, validate_local_handoffs
 from .session import BootstrapConfig, apply_session_id, bootstrap, configure_logging
 
 _TRANSPORTS = ("stdio", "sse", "streamable-http")
@@ -48,6 +48,17 @@ def _parse_args(
             "prompts, and run-scoped artifacts to external MCP clients over "
             "stdio, SSE, or streamable HTTP."
         ),
+    )
+    handoffs = parser.add_mutually_exclusive_group()
+    handoffs.add_argument(
+        "--local-handoffs",
+        action="store_true",
+        help="Share or open explicit saved selection handles with other local stdio Explorer clients.",
+    )
+    handoffs.add_argument(
+        "--local-handoffs-if-explorer",
+        action="store_true",
+        help="Enable local stdio handoffs only when the selected profile is an Explorer profile.",
     )
     parser.add_argument(
         "--transport",
@@ -261,6 +272,21 @@ def _parse_args(
         ),
     )
     args = parser.parse_args(argv)
+    if args.profile is None:
+        args.profile = args.default_profile
+    if args.local_handoffs or args.local_handoffs_if_explorer:
+        try:
+            args.local_handoffs = validate_local_handoffs(
+                args.profile, args.transport, if_explorer=args.local_handoffs_if_explorer
+            )
+        except MCPProfileError as exc:
+            parser.error(str(exc))
+    if args.local_handoffs and args.default_workspace is None:
+        from cs_copilot.storage.client import LOCAL_STORAGE_ROOT
+
+        # Keep the full server's established workspace when opting an existing
+        # run into handoffs, with an unambiguous absolute path in the grant.
+        args.default_workspace = str(LOCAL_STORAGE_ROOT.absolute())
     if args.default_workspace is not None:
         workspace = Path(os.getenv("CHEMSPACE_WORKSPACE") or args.default_workspace).expanduser()
         if not workspace.is_absolute():
@@ -268,8 +294,6 @@ def _parse_args(
                 "CHEMSPACE_WORKSPACE or --default-workspace must name an absolute directory"
             )
         args.default_workspace = str(workspace)
-    if args.profile is None:
-        args.profile = args.default_profile
     if explorer_only:
         if os.getenv("USE_S3", "").strip().lower() in {"true", "1", "yes", "on"}:
             parser.error(
@@ -344,6 +368,7 @@ def main(
         include_chatgpt_compat=not args.no_chatgpt_compat,
         include_prompts=not (explorer_only or args.no_prompts),
         include_resources=not args.no_resources,
+        local_handoffs=args.local_handoffs,
         enable_agno_team_tool=args.enable_agno_team_tool,
         host=args.host,
         port=args.port,

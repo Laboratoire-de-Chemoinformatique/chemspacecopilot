@@ -58,6 +58,7 @@ def build_server(
     include_chatgpt_compat: bool = True,
     include_prompts: bool = True,
     include_resources: bool = True,
+    local_handoffs: bool = False,
     enable_agno_team_tool: bool = False,
     host: str = "127.0.0.1",
     port: int = 8000,
@@ -79,9 +80,11 @@ def build_server(
 ) -> Any:
     """Create a FastMCP server restricted to one validated profile."""
 
-    from .profiles import get_profile, validate_workflow_profile
+    from .profiles import get_profile, validate_local_handoffs, validate_workflow_profile
 
     selected_profile = get_profile(profile)
+    if local_handoffs:
+        validate_local_handoffs(selected_profile.name, "stdio")
     if workflow_slug:
         validate_workflow_profile(selected_profile, workflow_slug)
     require_mcp()
@@ -125,6 +128,16 @@ def build_server(
             )
             formats = ui.get("mimeTypes") if isinstance(ui, dict) else None
             return isinstance(formats, list) and _EXPLORER_UI_MIME in formats
+
+        def sse_app(self, mount_path: str | None = None):
+            if local_handoffs:
+                raise ValueError("Local handoffs require the stdio transport.")
+            return super().sse_app(mount_path)
+
+        def streamable_http_app(self):
+            if local_handoffs:
+                raise ValueError("Local handoffs require the stdio transport.")
+            return super().streamable_http_app()
 
         async def list_tools(self) -> list[MCPTool]:
             tools = await super().list_tools()
@@ -250,6 +263,7 @@ def build_server(
             ctx,
             ToolAnnotations,
             profile=selected_profile.name,
+            local_handoffs=local_handoffs,
             opt_in_groups=("agno",) if enable_agno_team_tool else (),
         )
         if include_resources:
@@ -266,14 +280,17 @@ def _register_tools(
     tool_annotations_cls: Any,
     *,
     profile: str,
+    local_handoffs: bool = False,
     opt_in_groups: tuple[str, ...] = (),
 ) -> set[str]:
     from .tool_adapter import build_tool
+    from .tool_specs.explorer import local_handoff_specs
     from .tools_registry import iter_specs
 
     registered: set[str] = set()
     instances: dict[int, Any] = {}
-    for spec in iter_specs(profile=profile, opt_in_groups=opt_in_groups):
+    optional = local_handoff_specs(profile) if local_handoffs else ()
+    for spec in (*iter_specs(profile=profile, opt_in_groups=opt_in_groups), *optional):
         if spec.mcp_name in registered:
             logger.warning("Duplicate MCP tool name skipped: %s", spec.mcp_name)
             continue
@@ -290,7 +307,9 @@ def _register_tools(
                 exc,
             )
             continue
-        tool_fn = build_tool(spec, instance, ctx)
+        # A handoff must revalidate the exact selection on every invocation,
+        # even if a client retries a previously successful call.
+        tool_fn = build_tool(spec, instance, ctx, allow_idempotency_key=spec not in optional)
         server.add_tool(
             tool_fn,
             name=spec.mcp_name,
