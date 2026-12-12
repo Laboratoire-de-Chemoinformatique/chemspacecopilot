@@ -110,15 +110,15 @@ class Issuer:
         # Reached only after the SDK has validated the PKCE verifier and the client.
         grant = self.codes.pop(authorization_code.code)
         token = secrets.token_urlsafe(32)
-        self.claims[token] = dict(
-            active=True,
-            iss=self.url,
-            sub=SUBJECT,
-            aud=grant.resource,
-            client_id=client.client_id,
-            exp=int(time.time()) + 300,
-            scope=" ".join(grant.scopes),
-        )
+        self.claims[token] = {
+            "active": True,
+            "iss": self.url,
+            "sub": SUBJECT,
+            "aud": grant.resource,
+            "client_id": client.client_id,
+            "exp": int(time.time()) + 300,
+            "scope": " ".join(grant.scopes),
+        }
         return OAuthToken(access_token=token, expires_in=300, scope=SCOPE)
 
     async def load_access_token(self, token):

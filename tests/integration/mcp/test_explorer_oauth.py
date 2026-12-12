@@ -12,11 +12,12 @@ import pytest
 
 pytest.importorskip("mcp")
 import httpx
+import test_explorer_app
 from mcp.shared.exceptions import McpError
 from oauth_test_provider import SCOPE, authorized_client, oauth_explorer
-from test_explorer_app import saved  # noqa: F401 - shared real N7 fixture
 
 pytestmark = pytest.mark.live
+saved = test_explorer_app.saved
 
 
 async def _public_connection_check(tmp_path, url, issuer):
