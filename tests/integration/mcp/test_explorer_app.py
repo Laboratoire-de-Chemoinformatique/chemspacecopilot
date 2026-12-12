@@ -191,6 +191,7 @@ async def render_app(saved, browser_api, browser_expect):
             await browser_expect(frame.locator("#assays")).to_contain_text("r01")
             await browser_expect(frame.locator("#counts")).to_contain_text("3")
             await browser_expect(frame.locator("#map")).to_contain_text("N7")
+            await browser_expect(frame.locator("#region-controls")).to_be_hidden()
             await frame.locator("#next").click()
             await browser_expect(frame.locator("#assays")).to_contain_text("r02")
             await browser_expect(frame.locator("#assays")).to_contain_text("<")
@@ -243,6 +244,183 @@ async def render_app(saved, browser_api, browser_expect):
 def test_local_host_renders_and_pages_the_negotiated_resource(saved):
     playwright = pytest.importorskip("playwright.async_api")
     asyncio.run(render_app(saved, playwright.async_playwright, playwright.expect))
+
+
+def test_inspect_rectangle_pins_map_and_pages_original_evidence(saved):
+    playwright = pytest.importorskip("playwright.async_api")
+    expect = playwright.expect
+
+    async def check():
+        async with connection(saved, APP_CAPABILITY) as session:
+            inspect = "explorer_inspect_view"
+            tool = next(t for t in (await session.list_tools()).tools if t.name == inspect)
+            [asset] = (await session.read_resource(tool.meta["ui"]["resourceUri"])).contents
+            base = {"map_ref": saved["map_ref"], "limit": 1}
+            calls, corrupt_next, preview_nodes = [], {}, set()
+
+            def limit_preview(result, nodes):
+                summary = result["structuredContent"]["data"]["map_summary"]
+                cells = [c for c in summary["cells"] if c["node"] in nodes]
+                summary.update(
+                    cells=cells,
+                    cell_preview={
+                        "total_cells": 9,
+                        "returned_cells": len(cells),
+                        "complete": False,
+                    },
+                )
+                return result
+
+            async def fetch(args):
+                result = await session.call_tool(inspect, args)
+                assert not result.isError
+                return result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+            async def read(params):
+                args = params["arguments"]
+                assert params["name"] == inspect and args["map_ref"] == saved["map_ref"]
+                assert set(args) <= {"map_ref", "region", "cursor", "limit"}
+                calls.append(args)
+                result = await fetch(args)
+                result["structuredContent"]["data"].update(corrupt_next)
+                corrupt_next.clear()
+                if preview_nodes:
+                    limit_preview(result, preview_nodes)
+                return result
+
+            first = await fetch(base)
+            async with browser_host(playwright.async_playwright, tool, asset, read) as (
+                page,
+                mount,
+                external,
+            ):
+                await mount(first, base)
+                frame = page.frame_locator("iframe")
+                first_corner = frame.get_by_label("First corner", exact=True)
+                opposite = frame.get_by_label("Opposite corner", exact=True)
+                apply = frame.get_by_role("button", name="Inspect region", exact=True)
+                clear = frame.get_by_role("button", name="Clear region", exact=True)
+                status = frame.locator("#status")
+                await expect(first_corner).to_be_visible()
+                await expect(apply).to_be_disabled()
+                # The other diagonal defines the same inclusive N4–N8 rectangle.
+                await frame.get_by_role("button", name="Use N5 as a corner,").focus()
+                await page.keyboard.press("Enter")
+                await expect(first_corner).to_have_value("N5")
+                await opposite.select_option("N7")
+                await expect(frame.locator("#map td[data-region=true]")).to_have_count(4)
+                await expect(frame.locator("#region-hint")).to_contain_text("Draft · 4 cells")
+                await expect(frame.locator("#region-evidence")).to_contain_text("full map")
+                assert not calls
+                await apply.focus()
+                await page.keyboard.press("Enter")
+                await expect(status).to_have_text("Inspected region · N4 to N8")
+                await expect(frame.locator("#counts dd")).to_have_text(["2", "2", "3"])
+                await expect(frame.locator("#assays")).to_contain_text("r01")
+                await expect(frame.locator("#structures")).to_contain_text("C[C@H](O)")
+                await frame.get_by_role("button", name="Next").click()
+                await expect(frame.locator("#assays")).to_contain_text("r02")
+                await expect(frame.locator("#assays")).to_contain_text("<")
+                await expect(frame.locator("#structures")).to_contain_text("C[C@@H](O)")
+                assert calls == [
+                    {**base, "region": ["N5", "N7"], "cursor": 0},
+                    {**base, "region": ["N4", "N8"], "cursor": 1},
+                ]
+                # A matching map URI alone is insufficient to replace the visible evidence.
+                for change in (
+                    {"run_id": "other"},
+                    {"session_id": "other"},
+                    {"dataset_ref": "other"},
+                    {"region": ["N1", "N2"]},
+                    {"region_bounds": [0, 0, 0, 0]},
+                    {"region_corner_nodes": ["N4", "N6", "N7", "N8"]},
+                ):
+                    corrupt_next.update(change)
+                    await frame.get_by_role("button", name="Next").click()
+                    await expect(status).to_contain_text("different map, run or region")
+                    await expect(frame.locator("#assays")).to_contain_text("r02")
+                await frame.get_by_role("button", name="Next").click()
+                await expect(frame.locator("#assays")).to_contain_text("r03")
+                await expect(frame.get_by_role("button", name="Next")).to_be_disabled()
+                await first_corner.select_option("N0")
+                await opposite.select_option("N0")
+                await apply.click()
+                await expect(status).to_have_text("Inspected region · N0 to N0")
+                await expect(frame.locator("#counts dd")).to_have_text(["0", "0", "0"])
+                await expect(frame.locator("#assays")).to_contain_text("None")
+                await clear.click()
+                await expect(status).to_have_text("Inspected map")
+                await expect(frame.locator("#counts dd")).to_have_text(["3", "3", "4"])
+                await expect(first_corner).to_have_value("")
+                assert calls[-1] == {**base, "cursor": 0}
+                await first_corner.select_option("N2")
+                await clear.click()
+                await expect(first_corner).to_have_value("")
+                assert calls[-1] == {**base, "cursor": 0}
+                # A node-filtered initial call has no control that can widen its scope.
+                restricted = {**base, "nodes": ["N7"]}
+                await mount(await fetch(restricted), restricted)
+                await expect(status).to_have_text("Inspected map")
+                await expect(frame.locator("#region-controls")).to_be_hidden()
+
+                # Exercise capped cell previews using the same immutable fixture grid.
+                partial = limit_preview(deepcopy(first), {"N5", "N7"})
+                await mount(partial, base)
+                await expect(frame.locator("#map")).to_contain_text("2 of 9 nodes returned")
+                await expect(first_corner.locator("option")).to_have_count(3)
+                await first_corner.select_option("N5")
+                await opposite.select_option("N7")
+                await expect(apply).to_be_enabled()
+                # The next preview omits every corner. The separately verified boundary
+                # keeps both user-picked nodes available without inventing cell counts.
+                preview_nodes.add("N6")
+                await apply.click()
+                await expect(status).to_have_text("Inspected region · N4 to N8")
+                await expect(frame.locator("#assays")).to_contain_text("r01")
+                await expect(first_corner).to_have_value("N5")
+                await expect(opposite).to_have_value("N7")
+                await expect(first_corner).to_contain_text("N5 (region boundary)")
+                await expect(
+                    frame.get_by_role("table", name="Returned map nodes").get_by_role("row")
+                ).to_have_count(2)
+                await frame.get_by_role("button", name="Next").click()
+                await expect(frame.locator("#assays")).to_contain_text("r02")
+                await expect(first_corner).to_have_value("N5")
+                await expect(opposite).to_have_value("N7")
+                preview_nodes.clear()
+                await clear.click()
+                await expect(status).to_have_text("Inspected map")
+                requested = {**base, "region": ["N5", "N7"]}
+                initial = limit_preview(await fetch(requested), {"N0"})
+                await mount(initial, requested)
+                await expect(status).to_have_text("Inspected region · N4 to N8")
+                await expect(first_corner).to_have_value("N5")
+                wrong = limit_preview(await fetch({**base, "region": ["N0", "N2"]}), {"N0"})
+                await mount(wrong, requested)
+                await expect(status).to_contain_text("another region")
+                await expect(frame.locator("#records")).to_be_hidden()
+                await mount(wrong, None)
+                await expect(status).to_contain_text("Waiting for the original map")
+                await expect(frame.locator("#records")).to_be_hidden()
+                await page.evaluate(
+                    "args => notify('ui/notifications/tool-input', {arguments:args})", requested
+                )
+                await expect(status).to_contain_text("another region")
+                await expect(frame.locator("#records")).to_be_hidden()
+
+                if target := os.getenv("CHEMSPACE_MCP_REGION_SCREENSHOT"):
+                    complete = {**base, "limit": 100}
+                    await mount(await fetch(complete), complete)
+                    await expect(status).to_have_text("Inspected map")
+                    await first_corner.select_option("N4")
+                    await opposite.select_option("N8")
+                    await apply.click()
+                    await expect(status).to_have_text("Inspected region · N4 to N8")
+                    await expect(frame.locator("#assays")).to_contain_text("r03")
+                    await frame.locator("main").screenshot(path=target, animations="disabled")
+                assert not external
+
+    asyncio.run(check())
 
 
 def test_oauth_host_renders_and_pages_original_n7_evidence(tmp_path, saved):
@@ -512,6 +690,7 @@ async def render_shared_selection(saved, browser_api, expect):
             await mount(first, args)
             frame = page.frame_locator("iframe")
             await expect(frame.get_by_role("heading", name="Selected nodes")).to_be_visible()
+            await expect(frame.locator("#region-controls")).to_be_hidden()
             nodes = frame.get_by_role("table", name="Selected compounds per node")
             await expect(nodes.get_by_role("rowheader")).to_have_text(["N7"])
             await expect(nodes.get_by_role("cell")).to_have_text(["2"])

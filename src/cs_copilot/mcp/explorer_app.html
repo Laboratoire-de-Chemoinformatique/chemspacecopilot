@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-keOY3pdvnUPEwLRDwCtIcUzZgSk3lHptU2nAfEBQQi4='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-+bjwGxZxzWDLoG/zfawB+zlYgyRXz1m59uJPpXIK/F4='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ChemSpace Explorer</title>
 <style>
 :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
@@ -26,6 +26,19 @@ table { border-collapse: collapse; font-size: .9rem; }
 #map th { font-size: .78rem; font-weight: 500; font-variant-numeric: tabular-nums; }
 #map th[scope=row] { text-align: right; padding-right: .35rem; }
 #map .source th { text-align: left; }
+#map .source { width: 100%; }
+#map .node-preview { max-height: 17rem; overflow: auto; }
+#map-layout:has(#region-controls:not([hidden])) { display: grid; grid-template-columns: minmax(0, 3fr) minmax(13rem, 2fr); gap: 1.2rem; align-items: start; }
+#region-controls { min-width: 0; margin: .2rem 0; padding: .65rem 1rem .8rem; border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas); border-radius: .45rem; }
+#region-controls legend { padding-inline: .28rem; font-weight: 650; }
+#region-controls label { display: block; font-size: .84rem; margin-top: .4rem; }
+#region-controls select { display: block; color: CanvasText; background: Canvas; width: 100%; font: inherit; padding: .24rem; }
+#region-controls button { margin: .65rem .25rem .3rem 0; }
+#inspect-region:not(:disabled) { background: color-mix(in srgb, #34815e 24%, Canvas); }
+#region-controls select:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+#map .cell[data-region=true] { box-shadow: inset 0 0 0 2px color-mix(in srgb, #196a83 70%, CanvasText); }
+#map .corner-cell { display: block; width: 100%; padding: .12rem; background: transparent; border: 0; text-align: left; }
+@media (max-width: 39rem) { #map-layout:has(#region-controls:not([hidden])) { grid-template-columns: 1fr; gap: .35rem; } }
 .cell { padding: .42rem .55rem; height: 2.5rem; text-align: left; border-radius: .23rem;
   background: color-mix(in srgb, CanvasText 5%, Canvas); border: 1px solid color-mix(in srgb, CanvasText 16%, Canvas); }
 .cell[data-filled=true] { background: color-mix(in srgb, #39a478 18%, Canvas); }
@@ -94,7 +107,19 @@ button:disabled { opacity: .48; cursor: default; }
 </section>
 <section id="records" aria-label="Explorer result" hidden>
   <dl id="counts"></dl>
-  <section aria-labelledby="map-title"><h2 id="map-title">Compound map</h2><div id="map"></div></section>
+  <section aria-labelledby="map-title"><h2 id="map-title">Compound map</h2>
+    <div id="map-layout"><div id="map"></div>
+      <fieldset id="region-controls" hidden><legend>Rectangular region</legend>
+        <p class="note">Choose two opposite corners. The region includes its boundary.</p>
+        <label for="first-corner">First corner</label><select id="first-corner"></select>
+        <label for="opposite-corner">Opposite corner</label><select id="opposite-corner"></select>
+        <button id="inspect-region" type="button" disabled>Inspect region</button>
+        <button id="clear-region" type="button" disabled>Clear region</button>
+        <p id="region-hint" class="note" role="status"></p>
+        <p id="region-evidence" class="note"></p>
+      </fieldset>
+    </div>
+  </section>
   <section aria-labelledby="structures-title"><h2 id="structures-title">Structure records</h2><div id="structures"></div></section>
   <section aria-labelledby="assays-title"><h2 id="assays-title">Assay observations</h2><div id="assays"></div></section>
   <nav id="page" aria-label="Source record pages">
@@ -112,6 +137,7 @@ const object = value => value !== null && typeof value === "object" && !Array.is
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const version = "2026-01-26";
 const handoffTool = "explorer_open_handoff";
+const inspectTool = "explorer_inspect_view";
 const readTools = new Map([["explorer_inspect_view", "map_ref"], ["explorer_get_selection", "selection_ref"], [handoffTool, "handoff_ref"]]);
 const sourceIdentity = ["handoff_ref", "selection_sha256", "membership_sha256", "session_id", "run_id", "selection_ref", "map_ref", "dataset_ref"];
 const structureFields = [["compound_id", "Compound"], ["batch_id", "Batch"], ["smiles", "SMILES"]];
@@ -120,6 +146,7 @@ const assayFields = [["observation_id", "Observation"], ["compound_id", "Compoun
 let parentOrigin = null, initialized = false, cancelled = false, receivedResult = false;
 let tool = null, input = null, canCall = false, page = null, cursor = 0, limit = 100;
 let nextId = 2, pending = null, resize = null, lastHeight = 0;
+let regionSupported = false, geometry = null, deferredInspection = null;
 
 function element(tag, text, className) {
   const item = document.createElement(tag);
@@ -142,33 +169,137 @@ function totals(values = {}, container = $("counts")) {
     container.append(item);
   }
 }
+function mapGrid(summary) {
+  if (summary?.origin !== "lower-left" || summary.count_unit !== "distinct_source_compounds") return null;
+  const xs = summary.x?.ticks, ys = summary.y?.ticks, cells = summary.cells;
+  if (!Array.isArray(xs) || !Array.isArray(ys) || !xs.length || !ys.length || !count(xs.length * ys.length) ||
+      !Array.isArray(cells) || cells.length > 256 || cells.length > xs.length * ys.length) return null;
+  const size = xs.length * ys.length, complete = cells.length === size, preview = summary.cell_preview;
+  if ((!complete || preview) && (preview?.total_cells !== size || preview.returned_cells !== cells.length || preview.complete !== complete)) return null;
+  const byNode = new Map(), positions = new Map();
+  for (const c of cells) {
+    if (!object(c) || typeof c.node !== "string" || !c.node || !count(c.x) || c.x >= xs.length || !count(c.y) || c.y >= ys.length ||
+        !count(c.selected_compounds) || !count(c.total_compounds) || c.selected_compounds > c.total_compounds) return null;
+    byNode.set(c.node, c); positions.set(c.y * xs.length + c.x, c);
+  }
+  if (positions.size !== cells.length || byNode.size !== cells.length) return null;
+  return {xs, ys, cells, byNode, positions, complete, size};
+}
+function regionMode() {
+  return regionSupported && canCall && tool === inspectTool && input?.map_ref === page?.map_ref &&
+    input?.nodes == null && input?.compounds == null && !page?.selection_ref && !page?.handoff_ref &&
+    ["run_id", "session_id", "dataset_ref", "map_ref"].every(key => typeof page?.[key] === "string" && page[key]);
+}
+function rectangle(corners, grid) {
+  if (!grid || !Array.isArray(corners) || corners.length !== 2) return null;
+  const a = grid.byNode.get(corners[0]), b = grid.byNode.get(corners[1]);
+  if (!a || !b) return null;
+  const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+  const start = grid.positions.get(y0 * grid.xs.length + x0), end = grid.positions.get(y1 * grid.xs.length + x1);
+  return {requested: corners, bounds: [x0, y0, x1, y1], size: (x1 - x0 + 1) * (y1 - y0 + 1), canonical: start && end ? [start.node, end.node] : null};
+}
+const sameRegion = (a, b) => a == null && b == null ||
+  Array.isArray(a) && Array.isArray(b) && a.length === 2 && b.length === 2 && a[0] === b[0] && a[1] === b[1];
+function regionBoundary(data, grid) {
+  const ids = data.region_corner_nodes, bounds = data.region_bounds;
+  if (!Array.isArray(ids) || ids.length !== 4 || !ids.every(n => typeof n === "string" && n) ||
+      !sameRegion(data.region, [ids[0], ids[3]]) || !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(count)) return null;
+  const [west, south, east, north] = bounds;
+  if (west > east || south > north || (grid && (east >= grid.xs.length || north >= grid.ys.length))) return null;
+  const points = [[west, south], [east, south], [west, north], [east, north]].map(([x, y], i) => ({node: ids[i], x, y}));
+  for (const p of points) {
+    // Degenerate rectangles repeat an ID exactly where two corners share a position.
+    if (points.some(q => (p.node === q.node) !== (p.x === q.x && p.y === q.y))) return null;
+    if (!grid) continue;
+    const known = grid.byNode.get(p.node), occupant = grid.positions.get(p.y * grid.xs.length + p.x);
+    if ((known && (known.x !== p.x || known.y !== p.y)) || (occupant && occupant.node !== p.node)) return null;
+  }
+  return points;
+}
+function matchesRectangle(expected, data, boundary) {
+  if (!expected) return data.region == null && data.region_bounds == null && data.region_corner_nodes == null;
+  if (!boundary || !Array.isArray(expected.requested) || expected.requested.length !== 2) return false;
+  const [a, b] = expected.requested;
+  const [sw, se, nw, ne] = data.region_corner_nodes;
+  return ((a === sw && b === ne) || (b === sw && a === ne) || (a === se && b === nw) || (b === se && a === nw)) &&
+    (!expected.bounds || expected.bounds.every((v, i) => v === data.region_bounds[i])) &&
+    (!expected.canonical || sameRegion(expected.canonical, data.region));
+}
+function refreshRegionControls() {
+  if ($("region-controls").hidden) return;
+  const first = $("first-corner").value, opposite = $("opposite-corner").value, draft = rectangle([first, opposite], geometry);
+  const applied = page?.region, same = !!draft && matchesRectangle(draft, page, geometry.boundary);
+  const busy = !!pending || cancelled;
+  $("first-corner").disabled = $("opposite-corner").disabled = busy || !geometry?.byNode.size;
+  $("inspect-region").disabled = busy || !draft || same;
+  $("clear-region").disabled = busy || !(applied || first || opposite);
+  const hint = $("region-hint");
+  if (draft) {
+    hint.textContent = (same ? "Inspected rectangle · " : "Draft · ") + draft.size + (draft.size === 1 ? " cell." : " cells.");
+  } else if (first || opposite) hint.textContent = "Choose the other corner.";
+  else hint.textContent = "";
+  $("region-evidence").textContent = "Records shown · " + (applied ? applied.join(" to ") : "full map");
+  for (const td of $("map").querySelectorAll("td[data-node]")) {
+    const c = geometry?.byNode.get(td.dataset.node);
+    const inside = !!(draft && c && c.x >= draft.bounds[0] && c.x <= draft.bounds[2] && c.y >= draft.bounds[1] && c.y <= draft.bounds[3]);
+    td.dataset.region = inside;
+    const button = td.querySelector("button");
+    button.disabled = busy;
+    button.setAttribute("aria-label", button.dataset.label + (inside ? ", inside the rectangle" : ""));
+  }
+}
+function regionControls(corners) {
+  const panel = $("region-controls");
+  panel.hidden = !regionMode() || (!geometry?.byNode.size && !page.region);
+  if (panel.hidden) return;
+  for (const [i, id] of ["first-corner", "opposite-corner"].entries()) {
+    const select = $(id); select.replaceChildren(new Option("Choose a node", ""));
+    for (const c of geometry?.byNode.values() || []) {
+      select.add(new Option(c.node + (c.total_compounds === undefined ? " (region boundary)" : ""), c.node));
+    }
+    if (corners?.[i] && geometry?.byNode.has(corners[i])) select.value = corners[i];
+  }
+  refreshRegionControls();
+}
+function pickCorner(node) {
+  if (pending || cancelled) return;
+  const first = $("first-corner"), opposite = $("opposite-corner");
+  if (!first.value || opposite.value) { first.value = node; opposite.value = ""; }
+  else opposite.value = node;
+  refreshRegionControls();
+}
 function mapFigure(summary) {
   const box = $("map");
   box.replaceChildren();
-  const unavailable = () => box.replaceChildren(element("p", "Cell coordinates are unavailable for this map.", "note"));
-  if (!summary || summary.origin !== "lower-left" || summary.count_unit !== "distinct_source_compounds") return unavailable();
-  const xs = summary.x?.ticks, ys = summary.y?.ticks, cells = summary.cells;
-  if (!Array.isArray(xs) || !Array.isArray(ys) || !xs.length || !ys.length ||
-      xs.length * ys.length > 256 || !Array.isArray(cells) || cells.length !== xs.length * ys.length) return unavailable();
-  const grid = new Map();
-  for (const cell of cells) {
-    if (!cell || typeof cell.node !== "string" || !count(cell.x) || cell.x >= xs.length || !count(cell.y) || cell.y >= ys.length ||
-        !count(cell.selected_compounds) || !count(cell.total_compounds) || cell.selected_compounds > cell.total_compounds) return unavailable();
-    grid.set(cell.y * xs.length + cell.x, cell);
+  if (!geometry) { box.append(element("p", "Cell coordinates are unavailable for this map.", "note")); return; }
+  const {xs, ys, cells, positions, complete, size} = geometry;
+  if (!complete || xs.length > 16 || ys.length > 16) {
+    box.append(element("p", (complete ? "Node table · " : "Partial map · ") + cells.length + " of " + size + " nodes returned.", "note"));
+    const rows = cells.map(c => ({...c, xTick: xs[c.x], yTick: ys[c.y]}));
+    const list = recordTable("Returned map nodes", [["node", "Node"], ["xTick", summary.x.label], ["yTick", summary.y.label],
+      ["selected_compounds", "Selected compounds"], ["total_compounds", "Total compounds"]], rows);
+    list.classList.add("node-preview"); box.append(list); return;
   }
-  if (grid.size !== cells.length) return unavailable();
-  const methodNames = {"illustrative-reference/v1": "Illustrative reference map", "rdkit-descriptor-grid/v1": "RDKit descriptor grid"};
+  const methodNames = {"illustrative-reference/v1": "Illustrative reference map", "rdkit-descriptor-grid/v1": "RDKit descriptor grid", "fitted-gtm/v1": "Fitted GTM"};
   const figure = element("figure"), table = element("table"), body = table.createTBody();
   table.setAttribute("aria-label", "Distinct source compounds per cell, selected / total");
   for (let y = ys.length - 1; y >= 0; y--) {
     const row = body.insertRow();
     const tick = element("th", ys[y]); tick.scope = "row"; row.append(tick);
     for (let x = 0; x < xs.length; x++) {
-      const cell = grid.get(y * xs.length + x), td = row.insertCell();
+      const cell = positions.get(y * xs.length + x), td = row.insertCell();
       td.className = "cell";
       td.dataset.selected = cell.selected_compounds > 0;
       td.dataset.filled = cell.total_compounds > 0;
-      td.append(element("strong", cell.node), element("span", cell.selected_compounds + " / " + cell.total_compounds));
+      const label = element("strong", cell.node), number = element("span", cell.selected_compounds + " / " + cell.total_compounds);
+      if (regionMode()) {
+        td.dataset.node = cell.node;
+        const button = element("button", undefined, "corner-cell"); button.type = "button";
+        button.dataset.label = "Use " + cell.node + " as a corner, " + number.textContent + " selected / total compounds";
+        button.setAttribute("aria-label", button.dataset.label);
+        if (cells.length > 36) button.tabIndex = -1;
+        button.append(label, number); button.addEventListener("click", () => pickCorner(cell.node)); td.append(button);
+      } else td.append(label, number);
     }
   }
   const foot = table.createTFoot().insertRow();
@@ -443,8 +574,9 @@ function updateNavigation() {
   $("previous").disabled = !ready || cursor === 0;
   $("next").disabled = !ready || !count(next) || next <= cursor;
   $("page-hint").textContent = count(next) && next > cursor ? "Next cursor " + next : "";
+  refreshRegionControls();
 }
-function showPage(result, offset) {
+function showPage(result, offset, expectedRegion) {
   let envelope = result?.structuredContent;
   const text = result?.content?.find(block => block?.type === "text")?.text;
   if (!envelope && typeof text === "string") { try { envelope = JSON.parse(text); } catch {} }
@@ -463,12 +595,37 @@ function showPage(result, offset) {
   if (shared && (!input || sourceIdentity.some(key => typeof data[key] !== "string" || !data[key] || (page && data[key] !== page[key])))) {
     throw new Error("Could not verify the shared selection’s source identity.");
   }
+  const nextGeometry = shared ? null : mapGrid(data.map_summary);
+  if (tool === inspectTool) {
+    const boundary = data.region ? regionBoundary(data, nextGeometry) : null;
+    if (expectedRegion !== undefined && (["map_ref", "run_id", "session_id", "dataset_ref"].some(key => !page?.[key] || page[key] !== data[key]) ||
+        (geometry && nextGeometry && (geometry.xs.length !== nextGeometry.xs.length || geometry.ys.length !== nextGeometry.ys.length)) ||
+        (data.region && geometry && !regionBoundary(data, geometry)) ||
+        !matchesRectangle(expectedRegion, data, boundary))) throw new Error("This response belongs to a different map, run or region.");
+    if (!page && input) {
+      const requested = input.region;
+      const expected = requested == null ? null : rectangle(requested, nextGeometry) || {requested};
+      if (!matchesRectangle(expected, data, boundary)) throw new Error("This result belongs to another region.");
+    }
+    if (boundary && nextGeometry) {
+      nextGeometry.boundary = boundary;
+      for (const point of boundary) {
+        if (!nextGeometry.byNode.has(point.node)) {
+          nextGeometry.byNode.set(point.node, point); nextGeometry.positions.set(point.y * nextGeometry.xs.length + point.x, point);
+        }
+      }
+    }
+  }
+  const corners = page && sameRegion(page.region, data.region) ?
+    [$("first-corner").value, $("opposite-corner").value] : expectedRegion?.requested || (page ? data.region : input?.region);
   cursor = offset; page = data;
+  geometry = nextGeometry;
   const values = object(data.counts) ? data.counts : {};
   totals(values);
   $("map-title").textContent = shared ? "Selected nodes" : "Compound map";
   if (shared) selectedNodes(data.selection_nodes);
   else mapFigure(data.map_summary);
+  regionControls(corners);
   sourceTable("structures", "Structure records", structureFields, data.compounds, values.structure_records);
   sourceTable("assays", "Assay observations", assayFields, data.observations, values.assay_observations);
   const references = $("references");
@@ -478,19 +635,48 @@ function showPage(result, offset) {
   }
   references.parentElement.hidden = !references.childElementCount;
   $("records").hidden = false;
-  status(shared ? "Shared selection" : data.selection_ref ? "Saved selection" : "Inspected map"); updateNavigation();
+  status(shared ? "Shared selection" : data.selection_ref ? "Saved selection" : data.region ? "Inspected region · " + data.region.join(" to ") : "Inspected map"); updateNavigation();
 }
 function finishRequest() {
   if (pending) clearTimeout(pending.timer);
   pending = null; updateNavigation();
 }
-function changePage(offset) {
+function initialResult(result) {
+  if (tool === inspectTool && !input) {
+    deferredInspection = result;
+    status("Waiting for the original map inspection arguments."); return;
+  }
+  try { showPage(result, cursor); } catch (error) { status(error.message); }
+}
+function requestPage(args, offset, expectedRegion) {
   if (pending || cancelled || !canCall || !readTools.has(tool) || !input || !page || !count(offset)) return;
   const id = nextId++;
-  pending = {id, offset, timer: setTimeout(() => { finishRequest(); status("Page request timed out. Retry from the current page."); }, 30000)};
+  pending = {id, offset, expectedRegion, timer: setTimeout(() => { finishRequest(); status("Page request timed out. Retry from the current page."); }, 30000)};
   updateNavigation(); status("Loading source records…");
-  post({id, method: "tools/call", params: {name: tool, arguments: {...input, cursor: offset}}});
+  post({id, method: "tools/call", params: {name: tool, arguments: {...args, cursor: offset}}});
 }
+function inspectRegion(region, offset = 0, expected = null) {
+  if (!regionMode()) return;
+  const args = {map_ref: input.map_ref, limit};
+  if (region) args.region = region;
+  requestPage(args, offset, expected);
+}
+function changePage(offset) {
+  if (regionMode()) inspectRegion(page.region || null, offset, page.region ? {requested: page.region, canonical: page.region, bounds: page.region_bounds} : null);
+  else requestPage(input, offset);
+}
+$("first-corner").addEventListener("change", refreshRegionControls);
+$("opposite-corner").addEventListener("change", refreshRegionControls);
+$("inspect-region").addEventListener("click", () => {
+  const corners = [$("first-corner").value, $("opposite-corner").value];
+  const draft = rectangle(corners, geometry);
+  if (draft && !$("inspect-region").disabled) inspectRegion(corners, 0, draft);
+});
+$("clear-region").addEventListener("click", () => {
+  if (!regionMode() || $("clear-region").disabled) return;
+  if (page.region) inspectRegion(null);
+  else { $("first-corner").value = $("opposite-corner").value = ""; refreshRegionControls(); }
+});
 $("previous").addEventListener("click", () => { if (!$("previous").disabled) changePage(Math.max(0, cursor - limit)); });
 $("next").addEventListener("click", () => { if (!$("next").disabled) changePage(page.next_cursor); });
 function onMessage(event) {
@@ -504,7 +690,9 @@ function onMessage(event) {
       status("The host could not initialize this Explorer view."); return;
     }
     initialized = true;
-    tool = msg.result.hostContext?.toolInfo?.tool?.name;
+    const definition = msg.result.hostContext?.toolInfo?.tool;
+    tool = definition?.name;
+    regionSupported = tool === inspectTool && !!definition.inputSchema?.properties?.region;
     canCall = readTools.has(tool) && object(msg.result.hostCapabilities?.serverTools);
     setTheme(msg.result.hostContext?.theme);
     post({method: "ui/notifications/initialized", params: {}});
@@ -517,16 +705,16 @@ function onMessage(event) {
   if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
     cancelled = true; finishRequest(); resize?.disconnect();
     window.removeEventListener("message", onMessage);
-    input = null; page = null; $("records").replaceChildren(); $("import-preview").replaceChildren(); $("comparison").replaceChildren(); status("View closed.");
+    input = null; page = null; geometry = null; deferredInspection = null; $("records").replaceChildren(); $("import-preview").replaceChildren(); $("comparison").replaceChildren(); status("View closed.");
     post({id: msg.id, result: {}}); return;
   }
   if (msg.method === "ping" && msg.id !== undefined) { post({id: msg.id, result: {}}); return; }
   if (cancelled) return;
   if (pending && msg.id === pending.id && !msg.method) {
-    const offset = pending.offset; finishRequest();
+    const {offset, expectedRegion} = pending; finishRequest();
     try {
       if (msg.error) throw new Error(msg.error.message || "The host declined the page request.");
-      showPage(msg.result, offset);
+      showPage(msg.result, offset, expectedRegion);
     } catch (error) { status(error.message); }
     return;
   }
@@ -541,16 +729,17 @@ function onMessage(event) {
         input = params.arguments;
         cursor = count(input.cursor) ? input.cursor : 0;
         limit = count(input.limit) && input.limit > 0 ? input.limit : 100;
-        status("Loading Explorer result…");
+        if (deferredInspection) { const result = deferredInspection; deferredInspection = null; initialResult(result); }
+        else if (!receivedResult) status("Loading Explorer result…");
       }
       break;
     case "ui/notifications/tool-result":
       if (receivedResult) break;
       receivedResult = true;
-      try { showPage(params, cursor); } catch (error) { status(error.message); }
+      initialResult(params);
       break;
     case "ui/notifications/tool-cancelled":
-      cancelled = true; finishRequest(); $("records").hidden = true; $("import-preview").hidden = true; $("comparison").hidden = true;
+      cancelled = true; deferredInspection = null; finishRequest(); $("records").hidden = true; $("import-preview").hidden = true; $("comparison").hidden = true;
       status("Tool call cancelled." + (typeof params.reason === "string" ? " " + params.reason : "")); break;
   }
 }
