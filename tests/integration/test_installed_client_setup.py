@@ -284,7 +284,41 @@ def _check_comparison(result, left, right):
     assert cells == expected
 
 
-async def _open_and_export_in_codex(codex, project, env, handoff, source_run_id):
+async def _continue_n7_in_codex(invoke, read_resource, handoff, exported, sdf, assays):
+    arguments = {"handoff_ref": handoff, "continue_analysis": True}
+    child = await invoke("explorer_export_handoff", expect_structured=True, **arguments)
+    assert all(child[key] == value for key, value in exported.items())
+    prefix = f"cscopilot://runs/{child['run_id']}/"
+    assert child["dataset_ref"].startswith(prefix) and child["continuation_ref"].startswith(prefix)
+    lineage = json.loads(await read_resource(child["continuation_ref"]))
+    assert lineage["source"] == exported["source"] and lineage["counts"] == exported["counts"]
+    dataset = json.loads(await read_resource(child["dataset_ref"]))
+    assert dataset["snapshot_sha256"] == child["snapshot_sha256"]
+    assert dataset["continuation_ref"] == child["continuation_ref"]
+    manifest_uri = prefix + "manifest.json"
+    manifest = json.loads(await read_resource(manifest_uri))
+    assert manifest["working_set"]["current"] == {"dataset": child["dataset_ref"]}
+    mapped = await invoke("explorer_open_map", dataset_ref=child["dataset_ref"])
+    page = await invoke("explorer_inspect_view", map_ref=mapped["map_ref"])
+    assert [(row["compound_id"], row["batch_id"]) for row in page["compounds"]] == [
+        ("A", "A1"),
+        ("B", "B1"),
+    ]
+    subset = await invoke(
+        "explorer_save_selection", map_ref=mapped["map_ref"], compounds=["A"], name="Follow-up"
+    )
+    assert [row["observation_id"] for row in subset["observations"]] == ["r01", "r02"]
+    narrow = await invoke("explorer_export_selection", selection_ref=subset["selection_ref"])
+    assert await read_resource(narrow["csv_ref"]) == b"".join(assays.splitlines(keepends=True)[:3])
+    assert await read_resource(narrow["sdf_ref"]) == sdf.split(b"$$$$\n", 1)[0] + b"$$$$\n"
+    assert (await invoke("explorer_export_handoff", **arguments)) == child
+    reopened = json.loads(await read_resource(manifest_uri))
+    assert reopened["working_set"]["current"]["selection"] == subset["selection_ref"]
+
+
+async def _open_and_export_in_codex(
+    codex, project, env, handoff, source_run_id, *, continue_n7=False
+):
     async with codex_tools(
         [codex],
         project,
@@ -314,6 +348,8 @@ async def _open_and_export_in_codex(codex, project, env, handoff, source_run_id)
             assert manifest[key] == exported[key]
         sdf = await read_resource(exported["sdf_ref"])
         assays = await read_resource(exported["csv_ref"])
+        if continue_n7:
+            await _continue_n7_in_codex(invoke, read_resource, handoff, exported, sdf, assays)
         return page, sdf, assays, manifest["output_sha256"]
 
 
@@ -369,7 +405,7 @@ async def _compare_shared_in_codex(codex, project, env, left_turn, right_turn):
     }
 
 
-def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_path):
+def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_path, monkeypatch):
     cli, claude, codex, project, env = _test_environment(tmp_path)
     workspace = tmp_path / "private scientific workspace"
     other = tmp_path / "other marketplace"
@@ -484,9 +520,31 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
     receiver = tmp_path / "fresh Codex project"
     receiver.mkdir()
 
+    # The source owner closes the run before the independent recipient writes anything.
+    from cs_copilot.storage import S3
+    from cs_copilot.workflows import RunContext
+
+    with monkeypatch.context() as source_env:
+        source_env.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+        source_env.setenv("USE_S3", "false")
+        with S3.scoped_session_prefix("sessions/" + saved["session_id"]):
+            source = RunContext.resume(saved["run_id"], session_id=saved["session_id"])
+            assert source.complete().status.value == "completed"
+    source_dir = workspace / "sessions" / saved["session_id"] / "workflows" / saved["run_id"]
+
+    def source_files():
+        return {
+            path.relative_to(source_dir): hashlib.sha256(path.read_bytes()).digest()
+            for path in source_dir.rglob("*")
+            if path.is_file()
+        }
+
+    before = source_files()
+    assert before and Path("manifest.json") in before
     reopened, sdf, assays, hashes = asyncio.run(
-        _open_and_export_in_codex(codex, receiver, env, handoff, saved["run_id"])
+        _open_and_export_in_codex(codex, receiver, env, handoff, saved["run_id"], continue_n7=True)
     )
+    assert source_files() == before
     verify_n7_export(sdf, assays, hashes, reopened["observations"])
     assert reopened["handoff_ref"] == handoff
     assert reopened["selection_ref"] == saved["selection_ref"]

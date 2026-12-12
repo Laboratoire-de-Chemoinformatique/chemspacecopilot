@@ -477,8 +477,19 @@ def test_export_handoff_delivers_selected_bytes_to_an_independent_run(tmp_path, 
             tool = tools["explorer_export_handoff"]
             assert tool.annotations.idempotentHint and not tool.annotations.readOnlyHint
             assert not tool.annotations.destructiveHint and not tool.annotations.openWorldHint
-            assert set(tool.inputSchema["properties"]) == {"handoff_ref"}
+            assert set(tool.inputSchema["properties"]) == {"handoff_ref", "continue_analysis"}
+            option = tool.inputSchema["properties"]["continue_analysis"]
+            assert option["type"] == "boolean" and option["default"] is False
             await _call(receiver, "export_handoff", handoff_ref=plain, success=False)
+            await _call(
+                receiver, "export_handoff", handoff_ref=plain, continue_analysis=True, success=False
+            )
+            malformed = await receiver.call_tool(
+                "explorer_export_handoff", {"handoff_ref": allowed, "continue_analysis": [allowed]}
+            )
+            assert (
+                malformed.isError and allowed.rsplit("/", 1)[-1] not in malformed.model_dump_json()
+            )
             resources = {str(r.uri) for r in (await receiver.list_resources()).resources}
             assert not any("/artifacts/" in uri for uri in resources)
             [manifest_uri] = [uri for uri in resources if uri.endswith("/manifest.json")]
@@ -520,6 +531,30 @@ def test_export_handoff_delivers_selected_bytes_to_an_independent_run(tmp_path, 
                 r["provenance"]["invocation_span_id"] in spans for r in records
             )
             assert (await _call(receiver, "export_handoff", handoff_ref=allowed))["data"] == result
+            assert "dataset_ref" not in result and "continuation_ref" not in result
+            arguments = {"handoff_ref": allowed, "continue_analysis": True}
+            child = (await _call(receiver, "export_handoff", **arguments))["data"]
+            assert all(child[key] == value for key, value in result.items())
+            assert child["dataset_ref"].startswith(prefix) and child["continuation_ref"].startswith(
+                prefix
+            )
+            [active] = (await receiver.read_resource(prefix + "manifest.json")).contents
+            assert json.loads(active.text)["working_set"]["current"] == {
+                "dataset": child["dataset_ref"]
+            }
+            mapped = (await _call(receiver, "open_map", dataset_ref=child["dataset_ref"]))["data"]
+            selected = (
+                await _call(receiver, "save_selection", map_ref=mapped["map_ref"], compounds=["A"])
+            )["data"]
+            async with _client(
+                tmp_path, "explorer", run_id, session_id="exporter", handoffs=True
+            ) as reconnected:
+                replay = await _call(reconnected, "export_handoff", **arguments)
+                assert replay["metrics"]["cached"] and replay["data"] == child
+                [recovered] = (await reconnected.read_resource(prefix + "manifest.json")).contents
+                state = json.loads(recovered.text)
+                assert state["working_set"]["current"]["selection"] == selected["selection_ref"]
+                records = state["artifacts"]
             # A successful export must never satisfy a subsequent retry from an in-memory cache.
             record = source.run.artifacts[saved["selection_ref"].rsplit("/", 1)[-1]]
             original = (
@@ -530,6 +565,7 @@ def test_export_handoff_delivers_selected_bytes_to_an_independent_run(tmp_path, 
             )
             original.write_bytes(b"corrupt source selection")
             await _call(receiver, "export_handoff", handoff_ref=allowed, success=False)
+            await _call(receiver, "export_handoff", **arguments, success=False)
             [after] = (await receiver.read_resource(prefix + "manifest.json")).contents
             assert json.loads(after.text)["artifacts"] == records
             with pytest.raises(McpError):

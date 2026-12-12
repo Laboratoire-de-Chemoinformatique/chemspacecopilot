@@ -13,6 +13,20 @@ def _accepted_patch(tool, arguments, result):
     return working_set_patch(tool.removeprefix("explorer_"), result, arguments.get("name"))
 
 
+def _continued_dataset_patch(_tool, arguments, result):
+    if arguments.get("continue_analysis"):
+        from cs_copilot.explorer.service import working_set_patch
+
+        return working_set_patch("import_dataset", result)
+    return None
+
+
+def _verify_continuation_replay(arguments, result):
+    from cs_copilot.explorer.handoff import verify_continuation_source
+
+    verify_continuation_source(arguments["handoff_ref"].get_secret_value(), result["source"])
+
+
 _OPERATIONS = (
     (
         "preview_import",
@@ -131,13 +145,17 @@ def local_handoff_specs(profile: str) -> tuple[ToolSpec, ...]:
         method="export_handoff",
         summary=(
             "Export the verified SDF and CSV from an export-enabled local selection handoff "
-            "into the active run. Read the returned sdf_ref and csv_ref as MCP resources."
+            "into the active run. Read the returned sdf_ref and csv_ref as MCP resources. "
+            "When asked to continue analysis, set continue_analysis=true to create a recipient dataset "
+            "from the shared records, then pass its dataset_ref to explorer_open_map."
         ),
         group="explorer",
         write_scope="session",
         risk="medium",
         idempotent=True,
         manages_run_artifacts=True,
+        working_set_update=_continued_dataset_patch,
+        verify_replayed_result=_verify_continuation_replay,
         profiles=("explorer",),
     )
     return shared, opened, comparison, exported

@@ -19,6 +19,7 @@ _LEAF_WRITERS = frozenset(
         "explorer_open_map",
         "explorer_save_selection",
         "explorer_export_selection",
+        "explorer_export_handoff",
     }
 )
 _DIGEST = re.compile(r"[0-9a-f]{64}")

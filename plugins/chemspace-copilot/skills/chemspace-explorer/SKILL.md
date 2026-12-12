@@ -87,6 +87,16 @@ link only permits inspection, ask the user to obtain a new link with
 exports enabled from the source chat. For whole-map comparisons, connect
 to the original run using its scoped selection URI.
 
+When the user asks to continue analysis of an export-enabled handoff, set
+`continue_analysis: true` on `explorer_export_handoff` in a writable receiving
+client. Pass the returned `dataset_ref` to `explorer_open_map`. This map
+contains the shared records, so find compounds by their original IDs when
+their node positions change. Use `explorer_save_selection` for the narrower
+set and `explorer_export_selection` for its files. Give the user the receiving
+session and run IDs, the child dataset reference and the `continuation_ref`
+that connects it to the saved source. Repeating continuation in the same run
+reopens the existing child dataset and preserves a later selection.
+
 When the user asks to save the files to a folder, use the receiving
 `manifest_ref` and `session_id` with `chemspace-explorer download` or
 `cscopilot explorer download`. Pass `--manifest`, `--session-id`,

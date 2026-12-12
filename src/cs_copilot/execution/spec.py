@@ -57,7 +57,11 @@ class ToolSpec:
     # them via RunContext before returning, without accepting filesystem paths.
     manages_run_artifacts: bool = False
     # Optional projection folded into the same ledger event that accepts the result.
-    working_set_update: Callable[[str, Mapping[str, Any], Mapping[str, Any]], dict] | None = None
+    working_set_update: (
+        Callable[[str, Mapping[str, Any], Mapping[str, Any]], dict | None] | None
+    ) = None
+    # An accepted recipient result may still require an active grant on its external source.
+    verify_replayed_result: Callable[[Mapping[str, Any], Mapping[str, Any]], None] | None = None
 
     def __post_init__(self) -> None:
         if self.working_set_update and not self.manages_run_artifacts:

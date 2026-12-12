@@ -203,12 +203,15 @@ def build_server(
                 # SDK input errors can echo the raw argument dictionary before SecretStr conversion.
                 if (
                     local_handoffs
-                    and name == "explorer_compare_handoffs"
+                    and name in {"explorer_compare_handoffs", "explorer_export_handoff"}
                     and isinstance(exc.__cause__, ValidationError)
                 ):
-                    raise ToolError(
+                    message = (
                         "Supply left_handoff_ref and right_handoff_ref as two local selection handoff strings."
-                    ) from None
+                        if name == "explorer_compare_handoffs"
+                        else "Supply a local handoff_ref and use a boolean for continue_analysis."
+                    )
+                    raise ToolError(message) from None
                 raise
 
         async def list_resources(self) -> list[MCPResource]:  # type: ignore[override]

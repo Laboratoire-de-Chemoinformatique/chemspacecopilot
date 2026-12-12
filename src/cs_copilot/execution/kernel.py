@@ -423,6 +423,8 @@ def complete_receipt_replay(inv: ToolInvocation, found: AcceptedReceipt) -> Invo
 
         _assert_invocation_epoch_current(inv.spec, inv.ctx, inv.scope)
         shared = read_response(inv, found.receipt)
+        if inv.spec.verify_replayed_result is not None:
+            inv.spec.verify_replayed_result(inv.public_args, shared["data"])
         # A different client can have moved the active selection since the
         # original reply. Rebuild the local view from the current ledger.
         inv.ctx.session_state["working_set"] = session_projection(
@@ -579,9 +581,10 @@ def commit_result(
             _rollback_unregistered_publications(ctx, publication_leases)
     patch = None
     if spec.working_set_update is not None:
+        patch = spec.working_set_update(spec.mcp_name, inv.public_args, accepted.coerced)
+    if patch is not None:
         from cs_copilot.workflows.working_set import artifact_id_for_ref
 
-        patch = spec.working_set_update(spec.mcp_name, inv.public_args, accepted.coerced)
         refs = {ref for ref in patch.get("current", {}).values() if ref is not None}
         for aliases in patch.get("aliases", {}).values():
             refs.update(aliases or ())

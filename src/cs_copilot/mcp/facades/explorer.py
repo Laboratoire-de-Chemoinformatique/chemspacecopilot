@@ -141,10 +141,17 @@ class ExplorerFacade:
             left_handoff_ref.get_secret_value(), right_handoff_ref.get_secret_value()
         )
 
-    def export_handoff(self, handoff_ref: SecretStr, *, agent: Any = None) -> dict:
+    def export_handoff(
+        self, handoff_ref: SecretStr, *, continue_analysis: StrictBool = False, agent: Any = None
+    ) -> dict:
         from cs_copilot.explorer.handoff import export_handoff
 
-        return _write(agent, export_handoff, handoff_ref.get_secret_value())
+        return _write(
+            agent,
+            export_handoff,
+            handoff_ref.get_secret_value(),
+            continue_analysis=continue_analysis,
+        )
 
     def preview_import(
         self,

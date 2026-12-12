@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import inspect
 import json
 from dataclasses import replace
@@ -145,6 +146,13 @@ def build_tool(
     async def _invoke(**kwargs: Any) -> Any:
         if not allow_idempotency_key:
             kwargs.pop("idempotency_key", None)
+        if spec.mcp_name == "explorer_export_handoff" and kwargs.get("continue_analysis") is True:
+            # One acceptance per grant in this recipient run. SecretStr's display value masks
+            # every grant identically; fingerprint the credential without recording its bytes.
+            grant = kwargs["handoff_ref"].get_secret_value()
+            kwargs["idempotency_key"] = (
+                "continue:v1:" + hashlib.sha256(grant.encode("utf-8")).hexdigest()
+            )
         if spec.manages_run_artifacts and kwargs.get("idempotency_key") is not None:
             # Omitted optional arguments and their explicit defaults describe
             # the same scientific request across host SDKs.
