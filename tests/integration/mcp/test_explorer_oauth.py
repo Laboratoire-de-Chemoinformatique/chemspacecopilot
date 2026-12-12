@@ -83,6 +83,12 @@ def test_oauth_discovery_pkce_introspection_and_readonly_run(tmp_path, saved):
                     "fetch",
                 }
                 assert all(t.annotations.readOnlyHint for t in tools)
+                assert (
+                    await client.call_tool(
+                        "explorer_compare_handoffs",
+                        {"left_handoff_ref": "example-left", "right_handoff_ref": "example-right"},
+                    )
+                ).isError
                 response = await client.call_tool(
                     "explorer_get_selection", {"selection_ref": saved["selection_ref"]}
                 )
