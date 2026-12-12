@@ -30,6 +30,7 @@ DEFAULT_REQUIRED_TOOLS = (
     "mol_validate_design_candidates",
     "peptide_validate_design_candidates",
     "synplanner_identify_input",
+    "explorer_preview_import",
     "explorer_import_dataset",
     "explorer_open_map",
     "explorer_inspect_view",

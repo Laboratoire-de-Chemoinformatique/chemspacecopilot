@@ -62,17 +62,25 @@ async def _exercise(tmp_path):
         replay = await _call(client, "import_dataset", **options)
         assert replay["metrics"]["cached"] and replay["data"] == imported
         replay = await _call(
-            client, "import_dataset", **inputs, example=None, idempotency_key="attached"
+            client,
+            "import_dataset",
+            **inputs,
+            example=None,
+            column_mapping=None,
+            expected_preview_sha256=None,
+            idempotency_key="attached",
         )
         assert replay["metrics"]["cached"] and replay["data"] == attached["data"]
 
     # The attachment-only receipt used these exact arguments before the example field existed.
     original = _request_digest({key: TextAttachment(**item) for key, item in inputs.items()}, {})
-    assert any(
-        json.loads(line)["payload"].get("operation_receipt", {}).get("request_digest") == original
+    bundled = _request_digest({"example": "explorer-v1", **dict.fromkeys(inputs)}, {})
+    stored = {
+        json.loads(line)["payload"].get("operation_receipt", {}).get("request_digest")
         for path in tmp_path.rglob("*.jsonl")
         for line in path.read_text("utf-8").splitlines()
-    )
+    }
+    assert {original, bundled} <= stored
 
 
 def test_bundled_example_matches_source_files_and_legacy_receipts(tmp_path):

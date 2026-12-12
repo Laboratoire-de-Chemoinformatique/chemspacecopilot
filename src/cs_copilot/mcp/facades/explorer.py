@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
@@ -31,6 +32,22 @@ class ArtifactAttachment(BaseModel):
 
 
 Attachment = TextAttachment | ArtifactAttachment
+PreviewDigest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$", min_length=64, max_length=64)]
+
+
+class ColumnMapping(BaseModel):
+    """Map canonical field names to the exact source headers in each table."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    registry: dict[str, str] = Field(default_factory=dict)
+    assays: dict[str, str] = Field(default_factory=dict)
+
+    def __str__(self) -> str:
+        # Hash only the table mappings; headers can contain private identifiers.
+        encoded = json.dumps(
+            self.model_dump(), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        return "column-mapping-sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _attachment_bytes(source: Attachment, store: Any) -> bytes:
@@ -48,6 +65,27 @@ def _run(agent: Any) -> Any:
     if run is None:
         raise ValueError("Explorer requires an active workflow run")
     return run
+
+
+def _import_inputs(registry_csv, assays_csv, structures_sdf, example, agent):
+    if example is not None:
+        from cs_copilot.examples.explorer import reference_inputs
+
+        if example != "explorer-v1":
+            raise ValueError("The bundled example is explorer-v1")
+        if any(item is not None for item in (registry_csv, assays_csv, structures_sdf)):
+            raise ValueError("Choose the bundled example or provide source attachments")
+        return reference_inputs()
+    if registry_csv is None or assays_csv is None:
+        raise ValueError("Supply both registry_csv and assays_csv, or set example to explorer-v1")
+    from cs_copilot.explorer.artifacts import ExplorerStore
+
+    store = ExplorerStore(_run(agent))
+    return (
+        _attachment_bytes(registry_csv, store),
+        _attachment_bytes(assays_csv, store),
+        _attachment_bytes(structures_sdf, store) if structures_sdf is not None else None,
+    )
 
 
 def _write(agent: Any, operation: Any, *args: Any, **kwargs: Any) -> dict:
@@ -81,6 +119,23 @@ class ExplorerFacade:
 
         return _write(agent, export_handoff, handoff_ref.get_secret_value())
 
+    def preview_import(
+        self,
+        registry_csv: Attachment | None = None,
+        assays_csv: Attachment | None = None,
+        structures_sdf: Attachment | None = None,
+        *,
+        example: Literal["explorer-v1"] | None = None,
+        column_mapping: ColumnMapping | None = None,
+        agent: Any = None,
+    ) -> dict:
+        from cs_copilot.explorer.registry import preview_import
+
+        return preview_import(
+            *_import_inputs(registry_csv, assays_csv, structures_sdf, example, agent),
+            column_mapping=column_mapping.model_dump() if column_mapping is not None else None,
+        )
+
     def import_dataset(
         self,
         registry_csv: Attachment | None = None,
@@ -88,30 +143,28 @@ class ExplorerFacade:
         structures_sdf: Attachment | None = None,
         *,
         example: Literal["explorer-v1"] | None = None,
+        column_mapping: ColumnMapping | None = None,
+        expected_preview_sha256: PreviewDigest | None = None,
         agent: Any = None,
     ) -> dict:
-        from cs_copilot.examples.explorer import reference_inputs
         from cs_copilot.explorer import service
-        from cs_copilot.explorer.artifacts import ExplorerStore
+        from cs_copilot.explorer.registry import ImportValidationError
 
-        if example is not None:
-            if example != "explorer-v1":
-                raise ValueError("The bundled example is explorer-v1")
-            if any(item is not None for item in (registry_csv, assays_csv, structures_sdf)):
-                raise ValueError("Choose the bundled example or provide source attachments")
-            return _write(agent, service.import_dataset, *reference_inputs())
-        if registry_csv is None or assays_csv is None:
-            raise ValueError(
-                "Supply both registry_csv and assays_csv, or set example to explorer-v1"
+        inputs = _import_inputs(registry_csv, assays_csv, structures_sdf, example, agent)
+        try:
+            return _write(
+                agent,
+                service.import_dataset,
+                *inputs,
+                column_mapping=column_mapping.model_dump() if column_mapping is not None else None,
+                expected_preview_sha256=expected_preview_sha256,
             )
-        store = ExplorerStore(_run(agent))
-        return _write(
-            agent,
-            service.import_dataset,
-            _attachment_bytes(registry_csv, store),
-            _attachment_bytes(assays_csv, store),
-            _attachment_bytes(structures_sdf, store) if structures_sdf is not None else None,
-        )
+        except ImportValidationError:
+            # Failed calls record their error in the run ledger. Return row-specific
+            # diagnostics via the preview payload, where only its keys are audited.
+            raise ValueError(
+                "The inputs could not be imported. Use explorer_preview_import to inspect the validation issues."
+            ) from None
 
     def open_map(
         self, dataset_ref: str, projection_ref: str | None = None, *, agent: Any = None

@@ -71,6 +71,7 @@ async def _exercise(tmp_path):
     async with _client(tmp_path, "explorer") as writer:
         inventory = {tool.name: tool.annotations for tool in (await writer.list_tools()).tools}
         assert set(inventory) == {
+            "explorer_preview_import",
             "explorer_import_dataset",
             "explorer_open_map",
             "explorer_inspect_view",
@@ -81,6 +82,7 @@ async def _exercise(tmp_path):
         }
         readonly = {name for name, ann in inventory.items() if ann.readOnlyHint}
         assert readonly == {
+            "explorer_preview_import",
             "explorer_get_selection",
             "explorer_inspect_view",
             "explorer_compare_selections",
@@ -135,7 +137,9 @@ async def _exercise(tmp_path):
         assert hashlib.sha256(csv.text.encode()).hexdigest() in exported["output_sha256"].values()
 
     async with _client(tmp_path, "explorer-readonly", dataset["run_id"]) as reader:
-        assert {tool.name for tool in (await reader.list_tools()).tools} == readonly
+        assert {tool.name for tool in (await reader.list_tools()).tools} == readonly - {
+            "explorer_preview_import"
+        }
         selection = (await _call(reader, "get_selection", selection_ref=saved["selection_ref"]))[
             "data"
         ]

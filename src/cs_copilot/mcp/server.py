@@ -21,7 +21,12 @@ _LOCAL_ALLOWED_HOSTS = ("127.0.0.1:*", "localhost:*", "[::1]:*")
 _LOCAL_ALLOWED_ORIGINS = ("http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*")
 _EXPLORER_UI_URI = "ui://chemspace/explorer/v1"
 _EXPLORER_UI_MIME = "text/html;profile=mcp-app"
-_EXPLORER_UI_TOOLS = {"explorer_inspect_view", "explorer_get_selection", "explorer_open_handoff"}
+_EXPLORER_UI_TOOLS = {
+    "explorer_inspect_view",
+    "explorer_get_selection",
+    "explorer_open_handoff",
+    "explorer_preview_import",
+}
 _EXPLORER_UI_META = {"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}}
 
 SERVER_INSTRUCTIONS = (
@@ -36,7 +41,9 @@ SERVER_INSTRUCTIONS = (
 
 EXPLORER_INSTRUCTIONS = {
     "explorer": (
-        "Explore the active run using explorer_import_dataset then explorer_open_map. "
+        "Preview source files with explorer_preview_import. When ready, pass its preview_sha256 "
+        "as expected_preview_sha256 with the same files and column_mapping to explorer_import_dataset. "
+        "Use explorer_open_map for the resulting dataset. "
         "Pass each input as {text: UTF-8 content} or {artifact_ref: current-run URI}. "
         "Use explorer_inspect_view to retrieve source records and page with cursor and limit. "
         "Save, reopen, compare or export selections using the canonical references in data."
@@ -307,9 +314,14 @@ def _register_tools(
                 exc,
             )
             continue
-        # A handoff must revalidate the exact selection on every invocation,
-        # even if a client retries a previously successful call.
-        tool_fn = build_tool(spec, instance, ctx, allow_idempotency_key=spec not in optional)
+        # Previews and handoffs revalidate their source bytes on every call.
+        tool_fn = build_tool(
+            spec,
+            instance,
+            ctx,
+            allow_idempotency_key=spec not in optional
+            and spec.mcp_name != "explorer_preview_import",
+        )
         server.add_tool(
             tool_fn,
             name=spec.mcp_name,

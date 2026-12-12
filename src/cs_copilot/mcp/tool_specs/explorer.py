@@ -14,9 +14,18 @@ def _accepted_patch(tool, arguments, result):
 
 _OPERATIONS = (
     (
+        "preview_import",
+        "Preview UTF-8 registry/assay attachments, verified current-run artifacts, or example='explorer-v1'. "
+        "Inspect readiness, counts, issues and up to five sample rows per table. "
+        "Optionally map canonical fields to source headers in column_mapping.registry or .assays.",
+        True,
+    ),
+    (
         "import_dataset",
         "Import the bundled example with example='explorer-v1', or supply registry_csv and assays_csv "
-        "plus optional structures_sdf as UTF-8 attachments or verified current-run artifacts. Returns dataset_ref.",
+        "plus optional structures_sdf as UTF-8 attachments or verified current-run artifacts. "
+        "Use the same column_mapping and pass a ready preview's preview_sha256 as expected_preview_sha256 "
+        "to verify the original files and mapping before saving. Returns dataset_ref.",
         False,
     ),
     (

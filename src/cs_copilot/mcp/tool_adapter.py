@@ -128,9 +128,12 @@ def build_tool(
                 if param.default is not inspect.Parameter.empty
             }
             kwargs = {**defaults, **kwargs}
-            # Preserve attachment-import receipt digests made before bundled examples existed.
-            if spec.mcp_name == "explorer_import_dataset" and kwargs.get("example") is None:
-                kwargs.pop("example", None)
+            if spec.mcp_name == "explorer_import_dataset":
+                # Optional fields introduced after the original importer must
+                # not alter accepted attachment or bundled-example receipts.
+                for name in ("example", "column_mapping", "expected_preview_sha256"):
+                    if kwargs.get(name) is None:
+                        kwargs.pop(name, None)
         outcome = await execute_async(
             spec,
             ctx,
