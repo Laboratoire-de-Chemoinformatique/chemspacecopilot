@@ -229,32 +229,45 @@ class _PinLedger:
         }
 
 
-def verified_selection(run, selection, *, cursor=0, limit=1):
-    """Verify the immutable selection and its registered source graph before returning a page."""
-    from cs_copilot.explorer.artifacts import ExplorerStore
-    from cs_copilot.explorer.service import get_selection
+def _verify_selection_graph(run, roots, *, verified=()):
+    """Walk each registered parent once, reusing byte checks made during this read."""
     from cs_copilot.workflows.working_set import artifact_id_for_ref
 
-    store = ExplorerStore(run)
-    info = store.describe(selection)
-    if info["kind"] != "explorer_selection":
-        raise ValueError("Expected a saved Explorer selection")
-    pending, visited = [selection], set()
+    pending, visited = list(roots), set()
     while pending:
         ref = pending.pop()
         if ref in visited:
             continue
         visited.add(ref)
-        record = run.verify_artifact(artifact_id_for_ref(ref, run.layout.run_id))
+        artifact_id = artifact_id_for_ref(ref, run.layout.run_id)
+        record = (
+            run.run.artifacts[artifact_id] if ref in verified else run.verify_artifact(artifact_id)
+        )
         pending.extend(record.provenance.get("parents", ()))
-    opened = get_selection(run, selection, cursor=cursor, limit=limit)
-    target = {
+
+
+def _selection_target(run, selection, sha256, membership_sha256):
+    return {
         "session_id": run.layout.session_id,
         "run_id": run.layout.run_id,
         "selection_ref": selection,
-        "selection_sha256": info["sha256"],
-        "membership_sha256": opened["membership_sha256"],
+        "selection_sha256": sha256,
+        "membership_sha256": membership_sha256,
     }
+
+
+def verified_selection(run, selection, *, cursor=0, limit=1):
+    """Verify the immutable selection and its registered source graph before returning a page."""
+    from cs_copilot.explorer.artifacts import ExplorerStore
+    from cs_copilot.explorer.service import get_selection
+
+    store = ExplorerStore(run)
+    info = store.describe(selection)
+    if info["kind"] != "explorer_selection":
+        raise ValueError("Expected a saved Explorer selection")
+    _verify_selection_graph(run, [selection])
+    opened = get_selection(run, selection, cursor=cursor, limit=limit)
+    target = _selection_target(run, selection, info["sha256"], opened["membership_sha256"])
     return target, opened
 
 

@@ -384,3 +384,57 @@ def test_region_resolves_corners_and_empty_nodes_beyond_fitted_map_preview(case)
     selected = json.loads(store.read(region["selection_ref"]))
     assert selected["selector"] == {"nodes": ["N379", "N380", "N399", "N400"]}
     assert service.get_selection(run, region["selection_ref"])["region"] == region["region"]
+
+
+def test_granted_comparison_checks_fitted_model_once_and_exposes_only_selected_node(
+    case, monkeypatch
+):
+    from collections import Counter
+
+    from cs_copilot.explorer.handoff import compare_local_handoffs, share_selection
+
+    run, doc = case
+    projection_ref = publish(run, doc)
+    mapped = service.open_map(run, doc["dataset_ref"], projection_ref)
+    left = service.save_selection(run, mapped["map_ref"], nodes=["N3"])
+    right = service.save_selection(run, mapped["map_ref"], compounds=["001"])
+    handles = [
+        share_selection(run, selection["selection_ref"])["handoff_ref"]
+        for selection in (left, right)
+    ]
+
+    checked = Counter()
+    verify = RunContext.verify_artifact
+
+    def counted(ctx, artifact_id):
+        checked[artifact_id] += 1
+        return verify(ctx, artifact_id)
+
+    monkeypatch.setattr(RunContext, "verify_artifact", counted)
+    result = compare_local_handoffs(*handles)
+    model_id = doc["model_ref"].rsplit("/", 1)[1]
+    assert checked[model_id] == 1
+    assert all(times == 1 for times in checked.values())
+    assert result["selection_nodes"]["nodes"] == [
+        {
+            "node": "N3",
+            "left_compounds": 1,
+            "right_compounds": 1,
+            "both_compounds": 1,
+            "union_compounds": 1,
+        }
+    ]
+    assert result["source_compounds"]["both"]["count"] == 1
+    assert result["structure_records"]["both"]["count"] == 2
+    serialized = json.dumps(result)
+    assert all(
+        secret not in serialized
+        for secret in (doc["model_ref"], projection_ref, "density", "N1", '"003"', '"004"')
+    )
+    with S3.scoped_session_prefix(f"sessions/{run.layout.session_id}"):
+        with S3.open(
+            run.layout.artifact_rel_path(run.run.artifacts[model_id].relative_path), "wb"
+        ) as stream:
+            stream.write(b"changed")
+    with pytest.raises(ArtifactIntegrityError, match="checksum"):
+        compare_local_handoffs(*handles)

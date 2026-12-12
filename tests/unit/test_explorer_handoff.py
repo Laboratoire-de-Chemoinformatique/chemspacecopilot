@@ -9,6 +9,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -16,7 +17,13 @@ import pytest
 from cs_copilot.explorer import service
 from cs_copilot.explorer.artifacts import ExplorerStore
 from cs_copilot.explorer.cli import _reference_inputs
-from cs_copilot.explorer.handoff import export_handoff, open_handoff, share_selection
+from cs_copilot.explorer.comparison import compare_shared_memberships
+from cs_copilot.explorer.handoff import (
+    compare_local_handoffs,
+    export_handoff,
+    open_handoff,
+    share_selection,
+)
 from cs_copilot.storage import S3
 from cs_copilot.workflows import ArtifactIntegrityError, RunContext
 
@@ -334,3 +341,208 @@ def test_partial_export_retries_reuse_files_and_reverify_source(example, recipie
     with pytest.raises(ArtifactIntegrityError, match="checksum"):
         export_handoff(recipient, handle)
     assert len(recipient.run.artifacts) == 4
+
+
+def test_compare_grants_verifies_one_shared_source_and_changes_neither_run(
+    example, recipient, monkeypatch
+):
+    root, run, left = example
+    with S3.scoped_session_prefix("sessions/producer"):
+        right = service.save_selection(run, left["map_ref"], compounds=["B", "C"])
+        run.transition_run("running")
+        run.complete()
+    grants = [
+        share_selection(run, left["selection_ref"]),
+        share_selection(run, right["selection_ref"], include_exports=True),
+    ]
+    handles = [g["handoff_ref"] for g in grants]
+    before = {f: f.read_bytes() for f in root.rglob("*") if f.is_file()}
+    reads = Counter()
+    read = ExplorerStore.read
+
+    def counted_read(store, ref):
+        reads[ref] += 1
+        return read(store, ref)
+
+    monkeypatch.setattr(ExplorerStore, "read", counted_read)
+    fallback = S3._fallback_prefix
+    with S3.scoped_session_prefix("sessions/recipient"):
+        data = compare_local_handoffs(*handles)
+        assert S3.current_prefix() == "sessions/recipient"
+    assert S3._fallback_prefix == fallback
+    assert {f: f.read_bytes() for f in root.rglob("*") if f.is_file()} == before
+    assert reads[left["map_ref"]] == reads[left["dataset_ref"]] == 1
+    assert set(reads.values()) == {1}
+    assert len(reads) == 7  # Two selections, one map, one dataset, its three original files.
+    assert data["session_id"] == "producer" and data["run_id"] == run.layout.run_id
+    assert data["map_ref"] == left["map_ref"] and data["dataset_ref"] == left["dataset_ref"]
+    for side, grant in zip(("left", "right"), grants, strict=True):
+        assert data[side + "_ref"] == grant["selection_ref"]
+        assert data[side + "_selection_sha256"] == grant["selection_sha256"]
+        assert data[side + "_membership_sha256"] == grant["membership_sha256"]
+    expected = {
+        "source_compounds": (["B"], ["A"], ["C"]),
+        "structure_records": ([("B", "B1")], [("A", "A1")], [("C", "C1")]),
+        "observations": (["r03"], ["r01", "r02"], ["r04"]),
+    }
+    for group, partitions in expected.items():
+        for name, ids in zip(("both", "left_only", "right_only"), partitions, strict=True):
+            assert data[group][name] == {"count": len(ids), "preview": ids}
+    assert data["selection_nodes"] == {
+        "count_unit": "distinct_source_compounds",
+        "complete": True,
+        "scale_max": 2,
+        "total_nodes": 2,
+        "returned_nodes": 2,
+        "nodes": [
+            {
+                "node": "N3",
+                "left_compounds": 0,
+                "right_compounds": 1,
+                "both_compounds": 0,
+                "union_compounds": 1,
+            },
+            {
+                "node": "N7",
+                "left_compounds": 2,
+                "right_compounds": 1,
+                "both_compounds": 1,
+                "union_compounds": 2,
+            },
+        ],
+    }
+    assert set(data) == {
+        "session_id",
+        "run_id",
+        "dataset_ref",
+        "map_ref",
+        "left_ref",
+        "right_ref",
+        "left_selection_sha256",
+        "right_selection_sha256",
+        "left_membership_sha256",
+        "right_membership_sha256",
+        *expected,
+        "selection_nodes",
+    }
+    assert all(token not in json.dumps(data) for token in [*handles, "r05", "D1", str(root)])
+
+
+def test_compare_same_selection_and_empty_do_not_disclose_other_node_members(example):
+    _, run, reference = example
+    with S3.scoped_session_prefix("sessions/producer"):
+        a = service.save_selection(run, reference["map_ref"], compounds=["A"])
+        empty = service.save_selection(run, reference["map_ref"], nodes=[])
+    a_read = share_selection(run, a["selection_ref"])["handoff_ref"]
+    a_export = share_selection(run, a["selection_ref"], include_exports=True)["handoff_ref"]
+    empty_ref = share_selection(run, empty["selection_ref"])["handoff_ref"]
+    result = compare_local_handoffs(a_read, a_read)
+    assert compare_local_handoffs(a_export, a_read) == result
+    assert result["selection_nodes"]["nodes"] == [
+        {
+            "node": "N7",
+            "left_compounds": 1,
+            "right_compounds": 1,
+            "both_compounds": 1,
+            "union_compounds": 1,
+        }
+    ]
+    assert all(
+        content not in json.dumps(result) for content in ('"B"', '"C"', "N3", "r03", "r04", a_read)
+    )
+    partial = compare_local_handoffs(empty_ref, a_read)
+    assert partial["source_compounds"]["right_only"] == {"count": 1, "preview": ["A"]}
+    assert compare_local_handoffs(empty_ref, empty_ref)["selection_nodes"] == {
+        "count_unit": "distinct_source_compounds",
+        "total_nodes": 0,
+        "returned_nodes": 0,
+        "complete": True,
+        "scale_max": 0,
+        "nodes": [],
+    }
+
+
+def test_compare_refuses_different_sessions_and_maps_and_rechecks_both_graphs(example):
+    root, run, left = example
+    first = share_selection(run, left["selection_ref"])["handoff_ref"]
+    with S3.scoped_session_prefix("sessions/producer"):
+        right = service.save_selection(run, left["map_ref"], compounds=["B"])
+        # Removing the optional SDF changes the dataset and the map even though IDs are identical.
+        imported = service.import_dataset(run, *_reference_inputs()[:2])
+        another_map = service.open_map(run, imported["dataset_ref"])
+        other = service.save_selection(run, another_map["map_ref"], compounds=["B"])
+    different_map = share_selection(run, other["selection_ref"])["handoff_ref"]
+    with S3.scoped_session_prefix("sessions/different"):
+        second_run = RunContext.create(
+            "mcp-session", run_id=run.layout.run_id, session_id="different"
+        )
+        copied = service.import_dataset(second_run, *_reference_inputs())
+        mapped = service.open_map(second_run, copied["dataset_ref"])
+        same = service.save_selection(second_run, mapped["map_ref"], nodes=["N7"])
+    different_session = share_selection(second_run, same["selection_ref"])["handoff_ref"]
+    for wrong in (different_map, different_session):
+        with pytest.raises(ValueError, match="same source session, run and map"):
+            compare_local_handoffs(first, wrong)
+    for invalid in (first + "?bad", "cscopilot://handoffs/" + secrets.token_hex(32)):
+        with pytest.raises(ValueError) as error:
+            compare_local_handoffs(first, invalid)
+        assert first not in str(error.value) and invalid not in str(error.value)
+    second = share_selection(run, right["selection_ref"])["handoff_ref"]
+    assert compare_local_handoffs(first, second)["observations"]["both"]["count"] == 1
+    record = run.run.artifacts[right["view_ref"].rsplit("/", 1)[1]]
+    view = root / "sessions/producer" / run.layout.artifact_rel_path(record.relative_path)
+    view.write_bytes(b"changed view")
+    with pytest.raises(ArtifactIntegrityError, match="checksum") as error:
+        compare_local_handoffs(first, second)
+    assert record.relative_path not in str(error.value) and second not in str(error.value)
+    assert compare_local_handoffs(first, first)["observations"]["both"]["count"] == 3
+
+
+def test_compare_shared_occupancy_counts_all_granted_nodes_before_bounding_display():
+    names = [f"node-{n:03d}" for n in range(301)]
+    assignments = [
+        {"node": name, "compound_id": f"C{i:03d}", "batch_id": "b1"} for i, name in enumerate(names)
+    ]
+    # Another batch of C000 on a different node is independently authorized on the right.
+    assignments.extend(
+        [
+            {"node": names[299], "compound_id": "C000", "batch_id": "b2"},
+            {"node": names[299], "compound_id": "C000", "batch_id": "b3"},
+            {"node": names[299], "compound_id": "C299", "batch_id": "b2"},
+            {"node": names[299], "compound_id": "C-hidden", "batch_id": "private"},
+        ]
+    )
+    map_doc = {"grid": [names], "points": assignments, "node_counts": dict.fromkeys(names, 1)}
+    map_doc["node_counts"][names[299]] = 3
+    left = {
+        "structure_records": [(f"C{i:03d}", "b1") for i in range(300)],
+        "observations": [f"r{i}" for i in range(301)],
+    }
+    right = {
+        "structure_records": [("C000", "b2"), ("C000", "b3"), ("C299", "b2")],
+        "observations": [],
+    }
+    data = compare_shared_memberships(map_doc, left, right, 256)
+    summary = data["selection_nodes"]
+    assert (
+        summary["total_nodes"] == 300
+        and summary["returned_nodes"] == 256
+        and not summary["complete"]
+    )
+    assert summary["scale_max"] == 2
+    assert [row["node"] for row in summary["nodes"]] == names[:256]
+    assert summary["nodes"][0]["both_compounds"] == 0
+    assert data["source_compounds"]["both"] == {"count": 2, "preview": ["C000", "C299"]}
+    assert data["structure_records"]["both"]["count"] == 0
+    assert data["source_compounds"]["left_only"]["count"] == 298
+    assert len(data["source_compounds"]["left_only"]["preview"]) == 100
+    assert data["observations"]["left_only"]["count"] == 301
+    full = compare_shared_memberships(map_doc, left, right, 300)["selection_nodes"]
+    assert full["complete"] and full["nodes"][-1] == {
+        "node": names[299],
+        "left_compounds": 1,
+        "right_compounds": 2,
+        "both_compounds": 1,
+        "union_compounds": 2,
+    }
+    assert names[300] not in json.dumps(data) and "C-hidden" not in json.dumps(data)

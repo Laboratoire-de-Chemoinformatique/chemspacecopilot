@@ -38,7 +38,7 @@ def _difference(left, right):
     }
 
 
-def _comparison_map(map_doc, left_records, right_records, limit):
+def _node_populations(map_doc, left_records, right_records):
     grid = map_doc["grid"]
     if not grid or not grid[0] or any(len(row) != len(grid[0]) for row in grid):
         raise ValueError("Expected a rectangular comparison grid")
@@ -60,6 +60,18 @@ def _comparison_map(map_doc, left_records, right_records, limit):
         if record in right_records:
             right[node].add(compound)
 
+    if any(
+        len(population.get(node, ())) != count for node, count in map_doc["node_counts"].items()
+    ):
+        raise ValueError("Map occupancy differs from the assigned source compounds")
+    return population, left, right
+
+
+def _comparison_map(map_doc, left_records, right_records, limit):
+    population, left, right = _node_populations(map_doc, left_records, right_records)
+    grid = map_doc["grid"]
+    rows, columns = len(grid), len(grid[0])
+    total_cells = rows * columns
     # Keep the scale and group sizes exact over the whole grid. Only the
     # displayed cells are bounded. Preserve grid order within each priority.
     selected, other_occupied, empty = [], [], []
@@ -68,8 +80,6 @@ def _comparison_map(map_doc, left_records, right_records, limit):
         for x, node in enumerate(row):
             left_ids, right_ids = left.get(node, frozenset()), right.get(node, frozenset())
             total = len(population.get(node, ()))
-            if total != map_doc["node_counts"][node]:
-                raise ValueError("Map occupancy differs from the assigned source compounds")
             scale_max = max(scale_max, len(left_ids), len(right_ids))
             group = selected
             if total_cells > limit and not (left_ids or right_ids):
@@ -106,14 +116,54 @@ def _comparison_map(map_doc, left_records, right_records, limit):
     return summary
 
 
-def compare_memberships(map_doc, left, right, cell_limit):
+def _membership_partitions(left, right):
     left_records = set(map(tuple, left["structure_records"]))
     right_records = set(map(tuple, right["structure_records"]))
-    return {
+    groups = {
         "source_compounds": _difference(
             {c for c, _ in left_records}, {c for c, _ in right_records}
         ),
         "structure_records": _difference(left_records, right_records),
         "observations": _difference(set(left["observations"]), set(right["observations"])),
-        "comparison_map": _comparison_map(map_doc, left_records, right_records, cell_limit),
     }
+    return groups, left_records, right_records
+
+
+def compare_memberships(map_doc, left, right, cell_limit):
+    groups, left_records, right_records = _membership_partitions(left, right)
+    groups["comparison_map"] = _comparison_map(map_doc, left_records, right_records, cell_limit)
+    return groups
+
+
+def compare_shared_memberships(map_doc, left, right, node_limit):
+    """Return only union-occupied nodes and IDs belonging to the two verified memberships."""
+    groups, left_records, right_records = _membership_partitions(left, right)
+    _, left_nodes, right_nodes = _node_populations(map_doc, left_records, right_records)
+    authorized = left_nodes.keys() | right_nodes.keys()
+    nodes = []
+    scale_max = 0
+    for node in chain.from_iterable(map_doc["grid"]):
+        if node not in authorized:
+            continue
+        a, b = left_nodes.get(node, frozenset()), right_nodes.get(node, frozenset())
+        scale_max = max(scale_max, len(a), len(b))
+        if len(nodes) < node_limit:
+            both = len(a & b)
+            nodes.append(
+                {
+                    "node": node,
+                    "left_compounds": len(a),
+                    "right_compounds": len(b),
+                    "both_compounds": both,
+                    "union_compounds": len(a) + len(b) - both,
+                }
+            )
+    groups["selection_nodes"] = {
+        "count_unit": "distinct_source_compounds",
+        "total_nodes": len(authorized),
+        "returned_nodes": len(nodes),
+        "complete": len(nodes) == len(authorized),
+        "scale_max": scale_max,
+        "nodes": nodes,
+    }
+    return groups

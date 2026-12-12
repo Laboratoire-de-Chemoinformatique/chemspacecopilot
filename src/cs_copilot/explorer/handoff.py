@@ -11,11 +11,26 @@ from pathlib import Path
 
 from cs_copilot.storage import S3, is_s3_enabled, validate_identifier
 from cs_copilot.storage.client import _open_existing_directory_tree, local_storage_root
-from cs_copilot.workflows import RunContext
+from cs_copilot.workflows import ArtifactIntegrityError, RunContext, WorkflowRuntimeError
 
 from .artifacts import ExplorerStore
-from .project_pins import _check_state_parent, _private, verified_selection
-from .service import _publish, _with_page_depictions, read_selection_export
+from .comparison import compare_shared_memberships
+from .project_pins import (
+    _check_state_parent,
+    _private,
+    _selection_target,
+    _verify_selection_graph,
+    verified_selection,
+)
+from .service import (
+    _MAX_INLINE_MAP_CELLS,
+    _load_map_inputs,
+    _publish,
+    _read_selection,
+    _verified_selection_rows,
+    _with_page_depictions,
+    read_selection_export,
+)
 
 _PREFIX = "cscopilot://handoffs/"
 _TOKEN = re.compile(r"[a-f0-9]{64}")
@@ -149,19 +164,17 @@ def share_selection(run: RunContext, selection_ref: str, *, include_exports: boo
     }
 
 
-@contextmanager
-def _verified_handoff(handoff_ref, *, cursor, limit, require_exports=False):
-    """Read the exact bound source under its context-local, read-only storage session."""
+def _handoff_token(handoff_ref):
     if not isinstance(handoff_ref, str) or not handoff_ref.startswith(_PREFIX):
         raise ValueError("Expected a local selection handoff URI")
     token = handoff_ref[len(_PREFIX) :]
     if not _TOKEN.fullmatch(token):
         raise ValueError("Invalid selection handoff URI")
-    root = _workspace()
-    with _database(root, create=False) as db:
-        row = db.execute(
-            "SELECT target, nonce FROM selections_v1 WHERE token=?", (token,)
-        ).fetchone()
+    return token
+
+
+def _handoff_target(root, db, token):
+    row = db.execute("SELECT target, nonce FROM selections_v1 WHERE token=?", (token,)).fetchone()
     if row is None:
         raise ValueError("Unknown selection handoff in this workspace")
     record, nonce = row
@@ -173,12 +186,31 @@ def _verified_handoff(handoff_ref, *, cursor, limit, require_exports=False):
     include_exports = target.pop("include_exports", False)
     if type(include_exports) is not bool:
         raise ValueError("Invalid selection handoff scope")
+    for field in ("session_id", "run_id"):
+        if validate_identifier(target[field], field=field) != target[field]:
+            raise ValueError("Invalid selection handoff record")
+    return target, include_exports
+
+
+def _handoff_targets(*handoff_refs):
+    """Read the exact grants from one workspace and one read-only SQLite snapshot."""
+    tokens = [_handoff_token(ref) for ref in handoff_refs]
+    root = _workspace()
+    with _database(root, create=False) as db:
+        db.execute("BEGIN")
+        targets = {token: _handoff_target(root, db, token) for token in dict.fromkeys(tokens)}
+    return [targets[token] for token in tokens]
+
+
+@contextmanager
+def _verified_handoff(handoff_ref, *, cursor, limit, require_exports=False):
+    """Read the exact bound source under its context-local, read-only storage session."""
+    [(target, include_exports)] = _handoff_targets(handoff_ref)
     if require_exports and not include_exports:
         raise PermissionError(
             "This handoff is read-only. Ask the source client to share the selection with include_exports=true."
         )
-    session = validate_identifier(target["session_id"], field="session_id")
-    run_id = validate_identifier(target["run_id"], field="run_id")
+    session, run_id = target["session_id"], target["run_id"]
     with S3.scoped_session_prefix(f"sessions/{session}"), S3.secure_local_reads():
         # scoped_session_prefix already matches the source: load does not touch the fallback.
         run = RunContext.load(run_id, session_id=session)
@@ -217,6 +249,80 @@ def open_handoff(
         "handoff_ref": handoff_ref,
         "include_exports": include_exports,
     }
+
+
+def _compare_targets(run, left, right):
+    store = ExplorerStore(run)
+    selections = {}
+    for target in (left, right):
+        ref = target["selection_ref"]
+        if ref not in selections:
+            selections[ref] = _read_selection(store, ref)
+        pinned = _selection_target(
+            run, ref, store.describe(ref)["sha256"], selections[ref]["membership_sha256"]
+        )
+        if pinned != target:
+            raise ValueError("Shared selection differs from its pinned selection and membership")
+
+    a, b = selections[left["selection_ref"]], selections[right["selection_ref"]]
+    map_ref = a["map_ref"]
+    if map_ref != b["map_ref"]:
+        raise _DifferentSource
+    map_doc, dataset, _ = _load_map_inputs(store, map_ref, verify_sources=True)
+    for selection in selections.values():
+        _verified_selection_rows(selection, map_doc, dataset)
+
+    # Verify the remaining graph (including the two saved views) once. The
+    # dataset loader and fitted projection reader already checked these bytes.
+    checked = {*selections, map_ref, map_doc["dataset_ref"], *dataset["source_refs"].values()}
+    if "projection_ref" in map_doc:
+        checked.update((map_doc["projection_ref"], map_doc["model_ref"]))
+    _verify_selection_graph(run, selections, verified=checked)
+
+    result = compare_shared_memberships(
+        map_doc, a["membership"], b["membership"], _MAX_INLINE_MAP_CELLS
+    )
+    return {
+        "session_id": run.layout.session_id,
+        "run_id": run.layout.run_id,
+        "map_ref": map_ref,
+        "dataset_ref": map_doc["dataset_ref"],
+        "left_ref": left["selection_ref"],
+        "right_ref": right["selection_ref"],
+        "left_selection_sha256": left["selection_sha256"],
+        "right_selection_sha256": right["selection_sha256"],
+        "left_membership_sha256": left["membership_sha256"],
+        "right_membership_sha256": right["membership_sha256"],
+        **result,
+    }
+
+
+class _DifferentSource(ValueError):
+    def __init__(self):
+        super().__init__("Shared selections must belong to the same source session, run and map")
+
+
+def compare_local_handoffs(left_handoff_ref: str, right_handoff_ref: str) -> dict:
+    """Compare grants on one immutable map without exposing records outside their union."""
+    (left, _), (right, _) = _handoff_targets(left_handoff_ref, right_handoff_ref)
+    if (left["session_id"], left["run_id"]) != (right["session_id"], right["run_id"]):
+        raise _DifferentSource
+    session = left["session_id"]
+    with S3.scoped_session_prefix(f"sessions/{session}"), S3.secure_local_reads():
+        try:
+            run = RunContext.load(left["run_id"], session_id=session)
+            return _compare_targets(run, left, right)
+        except _DifferentSource:
+            raise
+        except ArtifactIntegrityError:
+            raise ArtifactIntegrityError(
+                "Shared source artifact failed checksum verification"
+            ) from None
+        except (OSError, ValueError, KeyError, TypeError, WorkflowRuntimeError):
+            # Source errors can include paths, raw cell values or out-of-grant IDs.
+            raise ValueError(
+                "Could not verify the pinned shared selections and their source"
+            ) from None
 
 
 def export_handoff(recipient_run: RunContext, handoff_ref: str) -> dict:
