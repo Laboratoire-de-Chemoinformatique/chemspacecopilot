@@ -252,6 +252,23 @@ Keep the returned artifact reference, session ID and workspace. The default loca
 
 A fresh CLI process can reopen a selection from another working directory using the same workspace and session. The artifact reference supplies the run ID. Import starts a new run by default. To import into an existing one, pass its `--run-id` and owning session. To use the source run's regular tools and resources from an MCP client, configure its server with that workspace, session and run ID.
 
+### Continue a completed selection in a new run
+
+On Linux, if you own the local workspace, you can use a saved selection from a **completed** run as the starting dataset for a new analysis. Have the original `selection_ref` and `session_id` ready. Choose a fresh ID for the child in that same session. The following commands follow up the saved Stereo pair in session `lab`.
+
+```sh
+chemspace-explorer continue --session-id lab --selection "$SOURCE_SELECTION" --child-run-id stereo-followup
+chemspace-explorer map --session-id lab --dataset "$CHILD_DATASET"
+chemspace-explorer save --session-id lab --map "$CHILD_MAP" --compound A --name "Follow up A"
+chemspace-explorer export --session-id lab --selection "$CHILD_SELECTION" --output-dir followup-A
+```
+
+Use the `dataset_ref` returned by `continue` for `CHILD_DATASET`, then the new `map_ref` and `selection_ref` for the following commands. In the full distribution, use `cscopilot explorer` with the same arguments. For a custom workspace add `--workspace "/path/to/lab data"` to each command.
+
+The first result identifies the child run and dataset, the source selection and its checksums, and a child-owned `continuation_ref` documenting the lineage. The child registry contains the selected compound IDs, batch IDs and source SMILES. The child assay table retains the original measurements and columns, and the supplied structures retain their SDF properties. For the reference Stereo pair, selecting A in the child returns A/A1 with r01 `= 10 nM` and r02 `< 10 nM`. The child builds its own map over its subset.
+
+Repeat the **same command and child ID** after an interruption. A matching retry recovers the same dataset and preserves any later map and selection in the child. A different source selection needs a fresh child ID. The original run must already have completed through its workflow. For this owner command, use the canonical selection URI from the source run.
+
 ### Private project pins
 
 A project pin gives a saved selection a name you can reopen from another working directory or session on the same computer. The source workspace must stay at the same path. Project and pin names are exact and case-sensitive. Both the standalone and full CLI use the same local account's pins.

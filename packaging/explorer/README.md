@@ -6,6 +6,8 @@ From the repository root, run `python -m pip install ./packaging/explorer` in a 
 
 The standalone command stores the same artifacts and run ledger as the full ChemSpace Copilot application. Use a common local `CHEMSPACE_WORKSPACE` and session ID to share a run.
 
+To start a new analysis from a selection in a completed local run you own, use `chemspace-explorer continue --selection SOURCE_SELECTION_REF --session-id SOURCE_SESSION --child-run-id followup`. The returned `dataset_ref` is ready for `chemspace-explorer map --session-id SOURCE_SESSION --dataset CHILD_DATASET_REF`. Retry with the same child ID to recover the same dataset. A different source selection needs a fresh child ID.
+
 To compare two saved selections in their source run, use `chemspace-explorer compare --left LEFT_REF --right RIGHT_REF --figure comparison.png`. Both panels use the same map coordinates and scale. The JSON result includes the original compound, batch and observation IDs in each group, with counts for the full group and a bounded sample of IDs.
 
 To see the original structures in a saved selection, run `chemspace-explorer get --selection SELECTION_REF --limit 4 --structures-dir drawings` in its workspace and open `drawings/index.html`. The contact sheet embeds the drawings beside the original assay observations on that page. The directory also contains individual PNGs and their checksum index.

@@ -117,6 +117,27 @@ def add_commands(commands):
             action="append",
             help="Compound ID to include. Repeatable.",
         )
+    continuation = actions.add_parser(
+        "continue",
+        help="Start a child run from a saved selection in your completed local source run.",
+    )
+    continuation.add_argument(
+        "--selection", required=True, help="Canonical source selection artifact URI."
+    )
+    continuation.add_argument(
+        "--child-run-id",
+        required=True,
+        help="Fresh child ID in the source session. Reuse this ID to retry.",
+    )
+    continuation.add_argument(
+        "--workspace",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Owner's local workspace directory.",
+    )
+    continuation.add_argument(
+        "--session-id", default=argparse.SUPPRESS, help="Required original session ID."
+    )
     getter = actions.add_parser("get", help="Read a saved selection.")
     getter.add_argument("--selection", required=True)
     for command in (mapper, saver, getter):
@@ -419,9 +440,10 @@ def execute(args, *, distribution="cs-copilot") -> dict:
         if not configured.is_absolute():
             raise ValueError("CHEMSPACE_WORKSPACE must be an absolute data directory")
     downloading = getattr(args, "action", None) == "download"
-    # Preserve linked or untrusted ancestors for the descriptor-based download checks.
+    continuing = getattr(args, "action", None) == "continue"
+    # Keep every path component for the local owner and verified download checks.
     configured = configured.expanduser()
-    root = configured.absolute() if downloading else configured.resolve()
+    root = configured.absolute() if downloading or continuing else configured.resolve()
     if project:
         return execute_project(args, root)
     demo = args.command == "demo"
@@ -447,12 +469,18 @@ def execute(args, *, distribution="cs-copilot") -> dict:
             service.check_preview_digest(
                 preview_digest(*inputs, column_mapping=mapping), args.expected_preview_sha256
             )
+        if continuing and not getattr(args, "session_id", None):
+            raise ValueError("Owner continuation requires the original --session-id explicitly")
         session = validate_identifier(
             getattr(args, "session_id", None) or os.getenv("SESSION_ID") or "explorer",
             field="session_id",
         )
         run_id = _run_from_refs(args)
         with S3.scoped_session_prefix(f"sessions/{session}"):
+            if continuing:
+                from .child_run import continue_selection
+
+                return continue_selection(root, run_id, session, args.selection, args.child_run_id)
             if downloading:
                 with S3.secure_local_reads():
                     run = RunContext.load(run_id, session_id=session)

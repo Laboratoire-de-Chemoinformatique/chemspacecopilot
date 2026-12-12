@@ -127,8 +127,49 @@ def smoke(command: str, full_cli: str | None = None):
         assert [mol.GetProp("compound_id") for mol in mols] == ["A", "B"]
         assert [mol.GetProp("series_tag") for mol in mols] == ["pair-A", "pair-B"]
         assert len({Chem.MolToSmiles(mol) for mol in mols}) == 2
+        # The CPU CLI works with completed runs from the workflow runtime. Complete
+        # this test fixture using the copy shipped in exactly the wheel under test.
+        subprocess.run(
+            [
+                doctor["executable"],
+                "-I",
+                "-c",
+                "import sys; from pathlib import Path; import chemspace_explorer; "
+                "sys.path.insert(0, str(Path(chemspace_explorer.__file__).parent / '_runtime')); "
+                "from cs_copilot.workflows import RunContext; "
+                "RunContext.load(sys.argv[1], session_id=sys.argv[2]).complete()",
+                saved["run_id"],
+                saved["session_id"],
+            ],
+            cwd=second,
+            env=env,
+            check=True,
+        )
+        arguments = (
+            "continue",
+            "--session-id",
+            saved["session_id"],
+            "--selection",
+            ref,
+            "--child-run-id",
+            "stereo-followup",
+        )
+        child = run(*arguments, cwd=second)
+        assert child["counts"] == saved["counts"] and child["source"]["selection_ref"] == ref
+        child_map = run("map", "--dataset", child["dataset_ref"], cwd=second)
+        child_a = run("save", "--map", child_map["map_ref"], "--compound", "A", cwd=second)
+        assert [(r["observation_id"], r["relation"]) for r in child_a["observations"]] == [
+            ("r01", "="),
+            ("r02", "<"),
+        ]
+        child_export = run("export", "--selection", child_a["selection_ref"], cwd=second)
+        assert child_export["counts"]["assay_observations"] == 2
+        assert run(*arguments, cwd=first) == child
+        if full_cli:
+            assert run("explorer", *arguments, cwd=first, executable=full_cli) == child
         print(
-            "Verified installed Explorer import, map, region, cold restore, selection comparison PNG and CSV/SDF export."
+            "Verified installed Explorer import, map, region, cold restore, selection comparison PNG, "
+            "CSV/SDF export and owner continuation from a completed selection."
         )
 
 
