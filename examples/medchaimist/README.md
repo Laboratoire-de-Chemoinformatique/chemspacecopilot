@@ -144,6 +144,15 @@ CHEMSPACE_TEST_CODEX=codex MEDCHAIMIST_PYTHON=/path/to/medchaimist/python \
   python -m pytest -q -rs tests/integration/test_codex_medchaimist.py
 ```
 
+For the installed three-client test, point to the ChemSpace CLI from the wheel you want to check. Claude Code shares one selection with permission to export, Codex reads both exported files using that link, and the stock MedChAImist client opens the same link. The dedicated MedChAImist test above also saves files into a new folder and opens them using the host's dataset reader.
+
+```sh
+CHEMSPACE_TEST_SETUP_CLI=/path/to/chemspace-explorer \
+  CHEMSPACE_TEST_CLAUDE=/path/to/claude CHEMSPACE_TEST_CODEX=/path/to/codex \
+  MEDCHAIMIST_PYTHON=/path/to/medchaimist/python \
+  python -m pytest -q tests/integration/test_installed_client_setup.py
+```
+
 ## Verified application boundary
 
 The cloud check used MedChAImist main at `d0ac9eee` (package version 0.5.3).
