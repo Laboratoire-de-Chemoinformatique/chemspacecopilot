@@ -106,6 +106,19 @@ def read_selection(selection_ref, cursor, limit):
     return result
 
 
+def compare_selections(left_ref, right_ref):
+    if any(ref.startswith("cscopilot://handoffs/") for ref in (left_ref, right_ref)):
+        raise ValueError(
+            "Compare two saved selection references from the same source run and map. A local handoff authorizes one selection only."
+        )
+    result = _call_explorer(
+        "explorer_compare_selections", {"left_ref": left_ref, "right_ref": right_ref}
+    )
+    if (result.get("left_ref"), result.get("right_ref")) != (left_ref, right_ref):
+        raise ValueError("ChemSpace returned different comparison references")
+    return result
+
+
 def _download_command():
     """Locate the matching ChemSpace CLI from the host's configured local server."""
     from medchaimist.tools.mcp import config
@@ -225,14 +238,176 @@ def _count(value, singular):
     return f"{value} {singular}" + ("" if value == 1 else "s")
 
 
-def show_selection(selection_ref):
-    """Fetch once through the host and save a fresh local import session for its workbench."""
+def _workbench_session(title, detail, tool, args, preview, artifacts):
     from medchaimist.core import events
     from medchaimist.session import store
+
+    call_id = events.new_call_id()
+    trace = [
+        events.tool_call(call_id, tool, args),
+        events.tool_result(call_id, tool, summary=detail, preview=preview, artifacts=artifacts),
+        *(events.artifact(a["kind"], a["data"]) for a in artifacts),
+    ]
+    return store.append_turn(
+        f"chemspace-import-{uuid4().hex}",
+        title,
+        detail,
+        events=[event.to_dict() for event in trace],
+    )
+
+
+def _comparison_grid(summary):
+    from medchaimist.tools.spec import MAX_TABLE_ROWS, scatter
+
+    if summary["origin"] != "lower-left" or summary["count_unit"] != "distinct_source_compounds":
+        raise ValueError("Unsupported grid orientation or population unit for this comparison")
+    cells = sorted(
+        summary["cells"],
+        key=lambda cell: (
+            not (cell["left_compounds"] or cell["right_compounds"]),
+            not cell["total_compounds"],
+        ),
+    )
+    total = summary["cell_preview"]["total_cells"]
+    scale = summary["scale_max"]
+    height, width = summary["grid_shape"]
+    points, rows = [], []
+
+    def scaled(count):
+        # Eight full blocks span the same global count range for every column.
+        blocks = 8 * count // scale if scale else 0
+        return f"{count} {'█' * blocks}".rstrip()
+
+    for cell in cells:
+        left, right, both = (
+            cell[key] for key in ("left_compounds", "right_compounds", "both_compounds")
+        )
+        if both:
+            group = "Shared compounds"
+        elif left and right:
+            group = "Different compounds on both sides"
+        elif left:
+            group = "Left selection only"
+        elif right:
+            group = "Right selection only"
+        else:
+            group = "Neither selection"
+        x, y = summary["x"]["ticks"][cell["x"]], summary["y"]["ticks"][cell["y"]]
+        name = f"{cell['node']} ({x}, {y}) · left {left}, right {right}, shared {both}"
+        points.append({**cell, "group": group, "name": name})
+        if len(rows) < MAX_TABLE_ROWS:
+            rows.append(
+                {
+                    "Node": cell["node"],
+                    "Source X": x,
+                    "Source Y": y,
+                    "Left": scaled(left),
+                    "Right": scaled(right),
+                    "Shared": scaled(both),
+                    "All at node": cell["total_compounds"],
+                }
+            )
+    plot = scatter(
+        points,
+        x_label=f"{summary['x']['label']} (grid index)",
+        y_label=f"{summary['y']['label']} (grid index)",
+        caption=f"{summary['method']} · {len(points)} of {total} nodes on the {width} × {height} source grid. Hover for distinct compound counts.",
+    )
+    table = _source_table(
+        rows, total, f"Distinct compounds per node · common bar scale from 0 to {scale}"
+    )
+    return [item for item in (plot, table) if item]
+
+
+def show_comparison(data):
+    from medchaimist.tools.spec import table
+
+    if "source_compounds" not in data or "left_membership_sha256" not in data:
+        raise ValueError(
+            "Update the ChemSpace server to display comparison counts and membership checksums."
+        )
+    totals = []
+    for key, label in (
+        ("source_compounds", "Distinct compound IDs"),
+        ("structure_records", "Compound/batch records"),
+        ("observations", "Assay observations"),
+    ):
+        counts = data[key]
+        both = counts["both"]["count"]
+        totals.append(
+            {
+                "Population": label,
+                "Left": both + counts["left_only"]["count"],
+                "Right": both + counts["right_only"]["count"],
+                "Shared": both,
+            }
+        )
+    sides = " · ".join(
+        f"{side.capitalize()} ({data[f'{side}_label']})"
+        for side in ("left", "right")
+        if data.get(f"{side}_label")
+    )
+    caption = "Totals across both saved selections" + (f" · {sides}" if sides else "")
+    artifacts = [table(totals, caption=caption)]
+    summary = data.get("comparison_map")
+    if summary:
+        artifacts.extend(_comparison_grid(summary))
+    receipt = {
+        key: data[key]
+        for key in (
+            "session_id",
+            "run_id",
+            "dataset_ref",
+            "map_ref",
+            "left_ref",
+            "right_ref",
+            "left_membership_sha256",
+            "right_membership_sha256",
+        )
+    }
+    receipt.update({key: data[key] for key in ("left_label", "right_label") if data.get(key)})
+    if summary:
+        receipt["map_method"] = summary["method"]
+        receipt.update(
+            {
+                key: summary[key]
+                for key in ("projection_ref", "model_ref", "model_sha256")
+                if key in summary
+            }
+        )
+    artifacts.append(
+        table(
+            [{"field": key, "value": value} for key, value in receipt.items()],
+            caption="Comparison provenance",
+        )
+    )
+    counts = totals[0]
+    detail = f"The left and right selections contain {counts['Left']} and {counts['Right']} distinct compound IDs. They share {counts['Shared']}."
+    if not summary:
+        detail += " Source grid coordinates are unavailable."
+    args = {key: data[key] for key in ("left_ref", "right_ref")}
+    session = _workbench_session(
+        "ChemSpace selection comparison",
+        detail,
+        "explorer_compare_selections",
+        args,
+        data["map_ref"],
+        artifacts,
+    )
+    return {
+        "thread_id": session.thread_id,
+        "title": session.title,
+        **receipt,
+        "totals": totals,
+        "artifacts": [item["kind"] for item in artifacts],
+    }
+
+
+def show_selection(selection_ref):
+    """Fetch once through the host and save a fresh local import session for its workbench."""
     from medchaimist.tools.spec import MAX_TABLE_ROWS, table
 
     limit = min(MAX_TABLE_ROWS, 500)
-    call_id = events.new_call_id()
     data = read_selection(selection_ref, 0, limit)
     tool, key = _selection_tool(selection_ref)
     # The persistent workbench transcript needs the source identity only.
@@ -241,7 +416,6 @@ def show_selection(selection_ref):
         "cursor": 0,
         "limit": limit,
     }
-    request = events.tool_call(call_id, tool, args)
     counts = data["counts"]
     plot = _region_plot(data.get("map_summary"))
     artifacts = [plot] if plot else []
@@ -293,22 +467,7 @@ def show_selection(selection_ref):
         selected_nodes = [p["node"] for p in plot["data"]["points"] if p["selected_compounds"]]
         if selected_nodes:
             summary += " · " + ", ".join(selected_nodes[:9])
-    response = events.tool_result(
-        call_id,
-        tool,
-        summary=detail,
-        preview=data["membership_sha256"],
-        artifacts=artifacts,
-    )
-    trace = [request, response, *(events.artifact(a["kind"], a["data"]) for a in artifacts)]
-    # append_turn writes under a host lock. Every import creates a new session,
-    # so it can never append to a caller-selected transcript.
-    session = store.append_turn(
-        f"chemspace-import-{uuid4().hex}",
-        summary,
-        detail,
-        events=[event.to_dict() for event in trace],
-    )
+    session = _workbench_session(summary, detail, tool, args, data["membership_sha256"], artifacts)
     return {
         "thread_id": session.thread_id,
         "title": session.title,
@@ -385,6 +544,14 @@ def main():
     reader.add_argument("selection_ref")
     reader.add_argument("--cursor", type=int, default=0)
     reader.add_argument("--limit", type=int, default=1)
+    compare = commands.add_parser("compare", help="Compare saved selections on the same source map")
+    compare.add_argument("left_ref")
+    compare.add_argument("right_ref")
+    compare.add_argument(
+        "--show",
+        action="store_true",
+        help="Save the comparison to a new local MedChAImist workbench session",
+    )
     show = commands.add_parser(
         "show", help="Import a saved selection into a new MedChAImist workbench session"
     )
@@ -416,6 +583,10 @@ def main():
             )
         elif args.action == "show":
             result = show_selection(args.selection_ref)
+        elif args.action == "compare":
+            result = compare_selections(args.left_ref, args.right_ref)
+            if args.show:
+                result = show_comparison(result)
         elif args.action == "share":
             arguments = {"selection_ref": args.selection_ref}
             if args.include_exports:

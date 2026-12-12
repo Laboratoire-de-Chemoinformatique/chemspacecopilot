@@ -115,6 +115,19 @@ To exercise those same registered tools without a model turn, use the **MedChAIm
 /path/to/medchaimist/python examples/medchaimist/selection.py read SELECTION_REF --limit 3
 ```
 
+### Compare two saved selections
+
+Pin MedChAImist’s `explorer-readonly` or `explorer` server to the source session and run. Pass two saved selection references from the same map. Local handoff links authorize individual selections and cannot be combined into a comparison.
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py compare LEFT_REF RIGHT_REF
+/path/to/medchaimist/python examples/medchaimist/selection.py compare LEFT_REF RIGHT_REF --show
+```
+
+The first command prints the native MCP result. With `--show`, open **ChemSpace selection comparison → Artifacts** in the workbench. The totals table counts distinct compound IDs, compound/batch records and assay observations separately. Each side includes its shared members. Hover over a node to see the left, right and shared counts on its source coordinates. Two selections can occupy a node with different compounds and have zero shared IDs there.
+
+The node table gives exact counts beside bars on the same scale, from zero to the largest left or right node count anywhere on the source map. It shows up to 50 nodes, starting with nodes occupied by either selection. The plot shows up to 256, and its caption gives the full grid size. A compound with batches in multiple nodes counts once in each occupied node and once in the whole-selection total. The provenance table includes both membership checksums, the exact selection and map references, and fitted-model provenance when available.
+
 ### Open the saved region in the workbench
 
 From the ChemSpace checkout, run the import with the **MedChAImist interpreter** and the MCP configuration above. Use the same operating-system user and XDG data directory as the MedChAImist application.

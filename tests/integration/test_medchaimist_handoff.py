@@ -59,6 +59,158 @@ def test_local_handoff_config_only_needs_a_workspace(tmp_path):
     assert spec["args"] == ["--profile", "explorer-readonly", "--local-handoffs"]
 
 
+def test_comparison_rejects_local_handoff_without_opening_it(tmp_path):
+    link = "cscopilot://handoffs/" + "a" * 64
+    refused = subprocess.run(
+        [sys.executable, str(EXAMPLE), "compare", link, "selection"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert refused.returncode and "two saved selection references" in refused.stderr
+    assert link not in refused.stderr
+
+
+@pytest.mark.skipif(
+    not os.getenv("MEDCHAIMIST_PYTHON"),
+    reason="Set MEDCHAIMIST_PYTHON to the installed host interpreter",
+)
+def test_medchaimist_compares_saved_selections_in_the_source_run(tmp_path, monkeypatch):
+    from cs_copilot.examples.explorer import reference_inputs
+    from cs_copilot.explorer.service import import_dataset, open_map, save_selection
+    from cs_copilot.workflows import RunContext
+
+    workspace = tmp_path / "comparison"
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    run = RunContext.create("mcp-session", session_id="lab")
+    registry, assays, sdf = reference_inputs()
+    dataset = import_dataset(run, registry, assays, sdf)
+    mapped = open_map(run, dataset["dataset_ref"])
+    left = save_selection(run, mapped["map_ref"], nodes=["N7"])
+    right = save_selection(run, mapped["map_ref"], compounds=["B", "C"])
+    interpreter, host_env = native_host(tmp_path, workspace, left, os.environ)
+    compare = [str(EXAMPLE), "compare", left["selection_ref"], right["selection_ref"]]
+    result = run_host_command(tmp_path, interpreter, host_env, compare)
+    assert "thread_id" not in result
+    assert result["left_membership_sha256"] == left["membership_sha256"]
+    assert result["right_membership_sha256"] == right["membership_sha256"]
+    assert result["source_compounds"]["both"]["preview"] == ["B"]
+
+    shown = run_host_command(tmp_path, interpreter, host_env, [*compare, "--show"])
+    assert shown["dataset_ref"] == dataset["dataset_ref"] and shown["map_ref"] == mapped["map_ref"]
+    assert [(row["Left"], row["Right"], row["Shared"]) for row in shown["totals"]] == [
+        (2, 2, 1),
+        (2, 2, 1),
+        (3, 2, 1),
+    ]
+    read = """
+import json, sys
+from medchaimist.session import store
+session = store.load(sys.argv[1])
+print(json.dumps([e['data'] for e in session.turns[0].events if e['type'] == 'artifact']))
+"""
+    artifacts = run_host_command(tmp_path, interpreter, host_env, ["-c", read, shown["thread_id"]])
+    [plot] = [a["data"] for a in artifacts if a["kind"] == "plot"]
+    nodes = {p["node"]: p for p in plot["points"]}
+    assert len(nodes) == 9 and nodes["N7"]["group"] == "Shared compounds"
+    assert tuple(
+        nodes["N7"][key]
+        for key in (
+            "x",
+            "y",
+            "left_compounds",
+            "right_compounds",
+            "both_compounds",
+            "total_compounds",
+        )
+    ) == (1, 2, 2, 1, 1, 2)
+    assert nodes["N3"]["group"] == "Right selection only"
+    tables = {a["data"]["caption"]: a["data"]["rows"] for a in artifacts if a["kind"] == "table"}
+    [totals_caption] = [
+        caption for caption in tables if caption.startswith("Totals across both saved selections")
+    ]
+    assert tables[totals_caption] == shown["totals"]
+    for key in ("left_label", "right_label"):
+        if key in result:
+            assert shown[key] == result[key] and result[key] in totals_caption
+    [node_table] = [
+        rows for caption, rows in tables.items() if "common bar scale from 0 to 2" in caption
+    ]
+    [node] = [row for row in node_table if row["Node"] == "N7"]
+    assert (node["Left"], node["Right"], node["Shared"]) == ("2 ████████", "1 ████", "1 ████")
+    provenance = {row["field"]: row["value"] for row in tables["Comparison provenance"]}
+    for key in (
+        "session_id",
+        "run_id",
+        "map_ref",
+        "dataset_ref",
+        "left_ref",
+        "right_ref",
+        "left_membership_sha256",
+        "right_membership_sha256",
+    ):
+        assert provenance[key] == result[key]
+
+    # A sparse fitted-grid preview can omit the global maximum. The native
+    # table must retain the server scale and show a late selected node first.
+    sparse = dict(result["comparison_map"], grid_shape=[1, 300], scale_max=8)
+    sparse.update(
+        x={"label": "Grid column", "ticks": [str(i + 1) for i in range(300)]},
+        y={"label": "Grid row", "ticks": ["1"]},
+        cell_preview={"total_cells": 300, "returned_cells": 60, "complete": False},
+        cells=[
+            {
+                "node": f"N{i}",
+                "x": i,
+                "y": 0,
+                "both_compounds": 0,
+                "left_compounds": int(i == 59),
+                "right_compounds": int(i == 59),
+                "total_compounds": 2 * int(i == 59),
+            }
+            for i in range(60)
+        ],
+    )
+    inputs = tmp_path / "sparse.json"
+    inputs.write_text(json.dumps(sparse), encoding="utf-8")
+    render = """
+import json, runpy, sys
+from pathlib import Path
+grid = json.loads(Path(sys.argv[2]).read_text(encoding='utf-8'))
+print(json.dumps(runpy.run_path(sys.argv[1])['_comparison_grid'](grid)))
+"""
+    preview_plot, preview_table = run_host_command(
+        tmp_path, interpreter, host_env, ["-c", render, str(EXAMPLE), str(inputs)]
+    )
+    assert (
+        len(preview_plot["data"]["points"]) == 60 and "60 of 300" in preview_plot["data"]["caption"]
+    )
+    assert preview_table["data"]["truncated"] and preview_table["data"]["total"] == 300
+    rows = preview_table["data"]["rows"]
+    assert len(rows) == 50 and rows[0]["Node"] == "N59"
+    assert (rows[0]["Source X"], rows[0]["Left"], rows[0]["Right"], rows[0]["Shared"]) == (
+        "60",
+        "1 █",
+        "1 █",
+        "0",
+    )
+
+    alternate = import_dataset(run, registry, assays)
+    alternate_map = open_map(run, alternate["dataset_ref"])
+    other = save_selection(run, alternate_map["map_ref"], compounds=["B"])
+    refused = subprocess.run(
+        [interpreter, str(EXAMPLE), "compare", left["selection_ref"], other["selection_ref"]],
+        cwd=tmp_path,
+        env=host_env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert refused.returncode and "common reference map" in refused.stderr.lower()
+
+
 @pytest.mark.skipif(
     not os.getenv("MEDCHAIMIST_PYTHON"),
     reason="Set MEDCHAIMIST_PYTHON to the MedChAImist[mcp] interpreter",
