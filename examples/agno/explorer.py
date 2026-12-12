@@ -36,11 +36,14 @@ async def explore(
     selection_ref: str | None = None,
     compare_with: str | None = None,
     lab_example: bool = False,
+    region: list[str] | None = None,
 ) -> dict:
     if (run_id is None) != (selection_ref is None):
         raise ValueError("Resume requires both a run ID and a selection reference")
     if lab_example and run_id:
         raise ValueError("Use --lab-example when starting a new run")
+    if region is not None and selection_ref is not None:
+        raise ValueError("Use --region when saving a selection in a new run")
     if compare_with and not selection_ref:
         raise ValueError("Comparison requires --run-id, --selection-ref and --compare-with")
     workspace = workspace.expanduser().resolve()
@@ -109,6 +112,8 @@ async def explore(
         else:
             sources = {"example": "explorer-v1"}
             selector = {"nodes": ["N7"]}
+        if region is not None:
+            selector = {"region": region}
         dataset = await call("explorer_import_dataset", **sources)
         mapped = await call("explorer_open_map", dataset_ref=dataset["dataset_ref"])
         return await call("explorer_save_selection", map_ref=mapped["map_ref"], **selector)
@@ -124,6 +129,12 @@ def main() -> None:
     )
     parser.add_argument("--selection-ref")
     parser.add_argument(
+        "--region",
+        nargs=2,
+        metavar=("CORNER", "OPPOSITE"),
+        help="Save the inclusive rectangle between two map nodes",
+    )
+    parser.add_argument(
         "--compare-with", help="Compare with a second saved selection on the same map"
     )
     args = parser.parse_args()
@@ -135,6 +146,7 @@ def main() -> None:
             selection_ref=args.selection_ref,
             compare_with=args.compare_with,
             lab_example=args.lab_example,
+            region=args.region,
         )
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))

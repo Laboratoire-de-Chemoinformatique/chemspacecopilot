@@ -9,6 +9,33 @@ from cs_copilot.storage import S3
 from cs_copilot.workflows import RunContext
 
 
+def test_agno_reopens_the_saved_region(tmp_path):
+    example = Path(__file__).resolve().parents[3] / "examples" / "agno" / "explorer.py"
+    explore = runpy.run_path(str(example))["explore"]
+    saved = asyncio.run(explore(tmp_path, "region-study", region=["N7", "N3"]))
+    reopened = asyncio.run(
+        explore(
+            tmp_path, "region-study", run_id=saved["run_id"], selection_ref=saved["selection_ref"]
+        )
+    )
+    assert reopened["region"] == saved["region"] == ["N3", "N7"]
+    assert reopened["membership_sha256"] == saved["membership_sha256"]
+    assert [(row["compound_id"], row["batch_id"]) for row in reopened["compounds"]] == [
+        ("A", "A1"),
+        ("B", "B1"),
+        ("C", "C1"),
+    ]
+    assert [
+        (row["observation_id"], row["relation"], row["value"], row["unit"])
+        for row in reopened["observations"]
+    ] == [
+        ("r01", "=", "10", "nM"),
+        ("r02", "<", "10", "nM"),
+        ("r03", "=", "20", "nM"),
+        ("r04", "=", "0.05", "µM"),
+    ]
+
+
 def test_agno_imports_the_reviewed_lab_files(tmp_path):
     example = Path(__file__).resolve().parents[3] / "examples" / "agno" / "explorer.py"
     explore = runpy.run_path(str(example))["explore"]

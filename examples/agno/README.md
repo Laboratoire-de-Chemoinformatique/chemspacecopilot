@@ -16,6 +16,15 @@ opens the same run using the read-only Explorer profile. A lab that already
 operates an Agno model can pass the connected `MCPTools` to its own agent. The
 example drives those calls deterministically and requires no model key.
 
+To save a rectangular area through Agno, supply two opposite corners from the map.
+On the bundled grid, the rectangle from N3 to N7 covers N3, N4, N6 and N7.
+It returns compounds A, B and C, including the original observation `r02 < 10 nM`.
+Pass the returned run and selection references to the same read-only command above to reopen it.
+
+```sh
+python examples/agno/explorer.py --workspace ./lab --session-id region-study --region N3 N7
+```
+
 To compare two saved selections on the same map, give Agno both references and their original run. The result includes the shared and exclusive compound, structure and observation IDs. The per-node counts place both selections on one scale.
 
 ```sh

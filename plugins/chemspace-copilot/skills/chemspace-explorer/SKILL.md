@@ -29,6 +29,13 @@ Open the resulting dataset with `explorer_open_map` and inspect a region with
 `explorer_inspect_view`. Show the map reference, selection rule, compound and
 observation counts, and exclusions. Use the cursor for further pages.
 
+For a rectangle on the map, pass the two named opposite corners together as
+`region` on `explorer_inspect_view`. For example, `{"region": ["N3", "N7"]}`
+on the bundled map includes N3, N4, N6 and N7. Use the same `map_ref` and
+`region` for every page. When the user asks to keep that area, pass both to
+`explorer_save_selection` and give the user its `selection_ref`. A receiving
+client can reopen those original records without reconstructing the rectangle.
+
 Save a requested region from an open run map with `explorer_save_selection`.
 Pass the user's chosen name, such as `Stereo pair`. To compare or export saved
 selections in their source run, use `explorer_compare_selections` or
