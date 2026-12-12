@@ -37,7 +37,7 @@ python -m pip install './packaging/explorer[mcp]'
 chemspace-explorer setup codex claude
 ```
 
-If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.1rc2-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
+If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.1rc3-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
 
 MedChAImist can use the same local `chemspace-explorer-mcp` executable in its existing MCP server settings. The CPU server supports the `explorer` and `explorer-readonly` profiles. Full ChemSpace also supports the broader Agno and scientific workflows. [Client compatibility](../testing/explorer-clients.md)
 
@@ -125,12 +125,35 @@ Configure MedChAImist as an MCP client of the ChemSpace Explorer server. From th
 cscopilot explorer import --registry registry.csv --assays assays.csv --sdf structures.sdf
 ```
 
-Supply UTF-8 CSV files with these headers. Additional columns and original measurement strings are retained.
+Supply UTF-8 CSV files. Explorer accepts the headers below directly. If your columns have different names, you can map them before import. Additional columns and original measurement strings are retained.
 
 | Input | Required columns |
 |---|---|
 | Registry | `compound_id`, `batch_id`, `smiles` |
 | Assays | `observation_id`, `compound_id`, `batch_id`, `assay_id`, `endpoint`, `relation`, `value`, `unit` |
+
+For example, suppose both files use `Vendor ID` for the compound ID and the assays use `Reported value` for the measurement. The other headers already match. Save this as `mapping.json`. The keys are Explorer fields and the values are the exact, case-sensitive column headers in your CSVs.
+
+```json
+{
+  "registry": {"compound_id": "Vendor ID"},
+  "assays": {"compound_id": "Vendor ID", "value": "Reported value"}
+}
+```
+
+Preview the actual files and mapping. The CLI prints JSON and requires no run, session or workspace.
+
+```sh
+chemspace-explorer preview --registry registry.csv --assays assays.csv --column-mapping mapping.json
+```
+
+Check `ready`, `issues`, `effective_mapping`, the sample structures and measurements, and the exclusions. When the preview is ready and matches your intent, copy its `preview_sha256` into the import command. Use the same files and mapping. If you have an original structure file, include `--sdf structures.sdf` on both commands.
+
+```sh
+chemspace-explorer import --registry registry.csv --assays assays.csv --column-mapping mapping.json --expected-preview-sha256 SHA256_FROM_REVIEWED_PREVIEW
+```
+
+An input or effective mapping change requires a fresh matching preview. For columns already named as above, omit `--column-mapping`. To try the review on the packaged files, use `chemspace-explorer preview --reference`. The full CLI uses `cscopilot explorer preview` and `cscopilot explorer import` with the same options. In a writable Codex or Claude Code chat you can request the same preview and confirm the import there. [Explorer client setup](../testing/explorer-clients.md)
 
 A compound/batch pair identifies each registry row. An observation ID identifies each assay row. Invalid structures remain in the original dataset and appear in the exclusions. The optional SDF must identify every valid compound/batch pair using the matching SD properties and stereochemistry. Supplying the SDF preserves its coordinates and custom properties on export. For a new dataset, the map uses fixed molecular weight and logP bins. The `method` in the map result records the axes and bin edges.
 

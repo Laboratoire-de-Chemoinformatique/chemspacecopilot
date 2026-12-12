@@ -41,19 +41,34 @@ def add_commands(commands):
     from .project_pins import add_project_commands
 
     add_project_commands(actions, _scope_options)
+    preview = actions.add_parser(
+        "preview", help="Check source files and their mapping before creating a run."
+    )
     import_cmd = actions.add_parser(
         "import", help="Import registry and assay CSVs, or the bundled example."
     )
-    source = import_cmd.add_mutually_exclusive_group(required=True)
-    source.add_argument("--registry", type=Path, help="Original registry CSV.")
-    source.add_argument(
-        "--reference", action="store_true", help="Use the bundled Explorer reference dataset."
-    )
-    import_cmd.add_argument("--assays", type=Path, help="Original assay observations CSV.")
+    for action in (preview, import_cmd):
+        source = action.add_mutually_exclusive_group(required=True)
+        source.add_argument("--registry", type=Path, help="Original registry CSV.")
+        source.add_argument(
+            "--reference", action="store_true", help="Use the bundled Explorer reference dataset."
+        )
+        action.add_argument("--assays", type=Path, help="Original assay observations CSV.")
+        action.add_argument(
+            "--sdf",
+            type=Path,
+            help="Optional original structures with compound_id and batch_id properties.",
+        )
+        action.add_argument(
+            "--column-mapping",
+            type=Path,
+            metavar="JSON_FILE",
+            help="Map canonical registry or assay fields to exact source column names.",
+        )
     import_cmd.add_argument(
-        "--sdf",
-        type=Path,
-        help="Optional original structures with compound_id and batch_id properties.",
+        "--expected-preview-sha256",
+        metavar="SHA256",
+        help="Import only if the source files and mapping match this reviewed preview.",
     )
     mapper = actions.add_parser("map", help="Open a map for a registered dataset.")
     mapper.add_argument("--dataset", required=True, help="Dataset artifact reference.")
@@ -177,6 +192,24 @@ def _inputs(args):
         args.assays.read_bytes(),
         args.sdf.read_bytes() if args.sdf else None,
     )
+
+
+def _column_mapping(path):
+    if path is None:
+        return None
+
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"Duplicate field {key!r} in --column-mapping")
+            fields[key] = value
+        return fields
+
+    mapping = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
+    if not isinstance(mapping, dict):
+        raise ValueError("--column-mapping must contain a JSON object")
+    return mapping
 
 
 def _with_downloads(run, result, paths: dict[str, Path | None]) -> dict:
@@ -328,6 +361,13 @@ def _doctor(root: Path, distribution: str) -> dict:
 
 def execute(args, *, distribution="cs-copilot") -> dict:
     """Resolve CLI state for this invocation and delegate to the shared Explorer service."""
+    if getattr(args, "action", None) in {"preview", "import"}:
+        inputs = _inputs(args)
+        mapping = _column_mapping(args.column_mapping)
+        if args.action == "preview":
+            from .registry import preview_import
+
+            return preview_import(*inputs, column_mapping=mapping)
     project = getattr(args, "action", None) == "project"
     if project:
         from .project_pins import execute_project
@@ -361,12 +401,18 @@ def execute(args, *, distribution="cs-copilot") -> dict:
         from cs_copilot.storage import S3, validate_identifier
         from cs_copilot.workflows import RunContext
 
+        if getattr(args, "action", None) == "import" and args.expected_preview_sha256 is not None:
+            from .registry import preview_digest
+
+            # Reject a changed input before creating even an empty run for it.
+            service.check_preview_digest(
+                preview_digest(*inputs, column_mapping=mapping), args.expected_preview_sha256
+            )
         session = validate_identifier(
             getattr(args, "session_id", None) or os.getenv("SESSION_ID") or "explorer",
             field="session_id",
         )
         run_id = _run_from_refs(args)
-        inputs = _inputs(args) if args.action == "import" else None
         with S3.scoped_session_prefix(f"sessions/{session}"):
             if downloading:
                 with S3.secure_local_reads():
@@ -393,7 +439,12 @@ def execute(args, *, distribution="cs-copilot") -> dict:
                 )
                 return _with_downloads(run, result, {"view_ref": args.html})
             if args.action == "import":
-                return service.import_dataset(run, *inputs)
+                return service.import_dataset(
+                    run,
+                    *inputs,
+                    column_mapping=mapping,
+                    expected_preview_sha256=args.expected_preview_sha256,
+                )
             if args.action == "map":
                 result = service.open_map(run, args.dataset, projection_ref=args.projection_ref)
                 return _with_downloads(

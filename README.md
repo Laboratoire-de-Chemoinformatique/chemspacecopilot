@@ -80,6 +80,8 @@ Choose one or both client names. From an existing full ChemSpace installation, u
 
 Start Codex or Claude Code normally with your subscription. Ask “Use ChemSpace to show the original assay observations in N7 of the example map.” The plugin starts a local ChemSpace server. [Install and use the plugins](plugins/chemspace-copilot/README.md)
 
+For your own registry and assay CSVs, preview the exact column mapping, sample records and exclusions before importing. After review, import with the preview checksum to confirm the files and mapping still match. You can do both in one writable Explorer chat or with the CLI. [Preview and import your records](docs/getting-started/explorer.md#import-your-records)
+
 To share a saved region, ask the first client for a local handoff link. By default the link lets a second chat inspect the selected structures and measurements. If you also want the files, ask the first client to **include exports of the selected structures and original assay rows**. Paste that link into a fresh writable Codex or Claude Code chat and ask it to export the SDF and CSV. ChemSpace records the files and their manifest in the receiving run. Both clients use the same OS account and private local workspace. [Try the two-chat example](plugins/chemspace-copilot/README.md#open-a-saved-selection-in-another-client)
 
 ### MedChAImist, ChatGPT and Claude

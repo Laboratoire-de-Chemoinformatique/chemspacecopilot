@@ -6,7 +6,7 @@ Install Codex CLI, Claude Code, or both, and sign in to the client with your usu
 
 ```sh
 python3.12 -m venv ~/.venvs/chemspace-explorer
-~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc2-py3-none-any.whl[mcp]'
+~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc3-py3-none-any.whl[mcp]'
 ~/.venvs/chemspace-explorer/bin/chemspace-explorer setup codex claude
 ```
 
@@ -28,6 +28,12 @@ export CS_COPILOT_MCP_PROFILE=standard
 ## Use your existing subscription
 
 Sign in to Codex CLI with a ChatGPT account that includes Codex, or sign in to Claude Code with a Claude plan that includes Claude Code. After installing the plugin, launch the client normally and ask it to use ChemSpace. The client starts the local ChemSpace MCP server. Your subscription supplies the assistant and its usage limits. The Explorer tools run locally without a ChemSpace, OpenAI or Anthropic API key. The standalone Agno chat is a separate entry point with its own model configuration. [Codex sign-in](https://developers.openai.com/codex/auth/) · [Claude Code authentication](https://code.claude.com/docs/en/authentication)
+
+## Preview your own CSV files
+
+Give a writable Explorer chat access to your registry and assay CSVs. For example, ask **“Preview these two files. Both use ‘Vendor ID’ for compound_id, and the assay file uses ‘Reported value’ for value. Show me the mapping, example IDs, assay qualifiers and units, and any exclusions. Wait for my confirmation before importing.”**
+
+Review the sample and any issues. Then ask **“Import the files with that mapping and the checksum from the preview, and open the map.”** If either file or the mapping changes, preview it again. ChemSpace reads the units and relations recorded in the source. [Full CLI example and required fields](../../docs/getting-started/explorer.md#import-your-records)
 
 ## Manage the installation
 

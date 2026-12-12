@@ -128,3 +128,77 @@ def test_doctor_and_context_errors(tmp_path, monkeypatch, capsys):
         with pytest.raises(SystemExit):
             main(["explorer", *args, "--workspace", str(tmp_path)])
         assert message in capsys.readouterr().err
+
+
+def test_preview_reads_mapped_source_without_workspace_and_guards_import(
+    tmp_path, monkeypatch, capsys
+):
+    registry = tmp_path / "registry.csv"
+    assays = tmp_path / "assays.csv"
+    mapping_file = tmp_path / "mapping.json"
+    registry.write_text("Vendor ID,batch_id,smiles\n0007,B01,CCO\n", encoding="utf-8")
+    assays.write_text(
+        "observation_id,Vendor ID,batch_id,assay_id,endpoint,relation,Reported value,unit\nobs1,0007,B01,Lab,IC50,<,0.050,µM\n",
+        encoding="utf-8",
+    )
+    mapping_file.write_text(
+        json.dumps(
+            {
+                "registry": {"compound_id": "Vendor ID"},
+                "assays": {"compound_id": "Vendor ID", "value": "Reported value"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    source_args = ["--registry", str(registry), "--assays", str(assays)]
+    mapped_args = [*source_args, "--column-mapping", str(mapping_file)]
+    monkeypatch.chdir(tmp_path)
+    workspace = tmp_path / "private"
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    monkeypatch.setenv("SESSION_ID", "unusable/session")
+    monkeypatch.setenv("USE_S3", "true")
+
+    def call(*args):
+        main(["explorer", *args])
+        return json.loads(capsys.readouterr().out)
+
+    missing = call("preview", *source_args)
+    assert not missing["ready"] and missing["issues"] and missing["preview_sha256"] is None
+    ready = call("preview", *mapped_args)
+    assert ready["ready"] and not ready["issues"]
+    assert ready["effective_mapping"]["registry"]["compound_id"] == "Vendor ID"
+    assert ready["sample"]["compounds"][0]["compound_id"] == "0007"
+    row = ready["sample"]["observations"][0]
+    assert (row["relation"], row["value"], row["unit"]) == ("<", "0.050", "µM")
+    digest = ready["preview_sha256"]
+    assert len(digest) == 64 and call("preview", "--reference")["ready"]
+    assert not workspace.exists() and set(tmp_path.iterdir()) == {registry, assays, mapping_file}
+
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("SESSION_ID", "reviewer")
+    imported = call("import", *mapped_args, "--expected-preview-sha256", digest)
+    assert imported["preview_sha256"] == digest and imported["counts"] == ready["counts"]
+    assays.write_bytes(assays.read_bytes().replace(b"0.050", b"0.025"))
+    stale_workspace = tmp_path / "stale"
+    with pytest.raises(SystemExit) as stale:
+        call(
+            "import",
+            *mapped_args,
+            "--expected-preview-sha256",
+            digest,
+            "--workspace",
+            str(stale_workspace),
+        )
+    assert stale.value.code == 1 and "preview" in capsys.readouterr().err.lower()
+    assert not stale_workspace.exists()
+
+
+@pytest.mark.parametrize(
+    "raw, error", [("null", "JSON object"), ('{"registry": {}, "registry": {}}', "Duplicate field")]
+)
+def test_column_mapping_file_reports_ambiguous_json(tmp_path, capsys, raw, error):
+    mapping = tmp_path / "mapping.json"
+    mapping.write_text(raw, encoding="utf-8")
+    with pytest.raises(SystemExit) as invalid:
+        main(["explorer", "preview", "--reference", "--column-mapping", str(mapping)])
+    assert invalid.value.code == 1 and error in capsys.readouterr().err

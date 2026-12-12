@@ -13,12 +13,21 @@ with `{"example": "explorer-v1"}`, then pass its `dataset_ref` to
 `explorer_open_map`. This imports the packaged registry, assays and SDF into
 the current run. Save node `N7` from the returned `map_ref`.
 
-For a user's registry and assay files, call `explorer_import_dataset` with
-authorized artifact references or the supplied CSV text. Preserve the original
-IDs, units and qualifiers. Open the resulting dataset with `explorer_open_map`
-and use `explorer_inspect_view` to inspect a region. Show the map reference, the
-selection rule, compound and observation counts, and any import exclusions.
-Use the returned cursor when the user needs another page.
+For a user's registry and assay files, use the supplied CSV text or authorized
+artifact references. When asked to preview them, call `explorer_preview_import`
+with both files and any supplied SDF. For nonstandard column names,
+`column_mapping` maps canonical fields to exact source headers separately
+under `registry` and `assays`. Use the user's mapping or confirm ambiguous
+headers. Preserve source IDs, relations and units.
+
+Show `issues`, the effective mapping, sample records, counts and exclusions.
+If the user requested review before import, wait for confirmation. When
+importing the reviewed data, call `explorer_import_dataset` with the same
+files and mapping and pass the returned `preview_sha256` as
+`expected_preview_sha256`. If they differ, preview the changed input again.
+Open the resulting dataset with `explorer_open_map` and inspect a region with
+`explorer_inspect_view`. Show the map reference, selection rule, compound and
+observation counts, and exclusions. Use the cursor for further pages.
 
 Save a requested region from an open run map with `explorer_save_selection`.
 Pass the user's chosen name, such as `Stereo pair`. To compare or export saved
