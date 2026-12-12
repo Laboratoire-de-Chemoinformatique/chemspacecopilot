@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-M7Tt0fwR1UbxxW73MIyYaU02+5QQAWuNQC/rce5pt7o='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6dwImJnsYx6qBovHcrz2Eix2J2pdsOT90zT8A+5vRPU='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ChemSpace Explorer</title>
 <style>
 :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
@@ -60,6 +60,23 @@ table { border-collapse: collapse; font-size: .9rem; }
 details { margin-top: .8rem; }
 summary { cursor: pointer; }
 #references dd, #comparison-refs dd { font: .82rem/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+.overlap-chart { max-height: 22rem; margin-top: .35rem; }
+.overlap-chart .source { table-layout: fixed; }
+.overlap-chart .source thead th { position: sticky; top: 0; background: Canvas; white-space: normal; }
+.overlap-chart .source tr > :first-child { width: 18%; }
+.overlap-chart .source tr > * { padding: .48rem .5rem; }
+.overlap-chart tbody th { font-weight: 600; overflow-wrap: anywhere; }
+.overlap-value { display: grid; grid-template-columns: minmax(1.4rem, max-content) 1fr; gap: .45rem; align-items: center; font-variant-numeric: tabular-nums; }
+.overlap-track { display: block; height: .52rem; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, CanvasText 9%, Canvas); }
+.overlap-track i { display: block; height: inherit; }
+.overlap-left { background: #4f7995; }
+.overlap-both { background: #258167; }
+.overlap-right { background: #af733c; }
+.shared-evidence { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .55rem 1rem; margin-top: .4rem; }
+.shared-evidence > div { padding: .5rem .7rem; border-left: 2px solid color-mix(in srgb, #258167 56%, Canvas); }
+.shared-evidence dt { font-size: .84rem; }
+.shared-evidence dd { font: inherit; overflow-wrap: anywhere; }
+.shared-evidence ul { display: flex; flex-wrap: wrap; gap: .2rem .8rem; margin: .15rem 0; padding: 0; list-style: none; }
 #comparison .layers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 #comparison figure { min-width: 0; padding: .7rem; border: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); border-radius: .45rem; }
 #comparison figcaption { font-weight: 650; overflow-wrap: anywhere; }
@@ -100,13 +117,14 @@ button:disabled { opacity: .48; cursor: default; }
   <details id="preview-proof" hidden><summary>Preview checksum (SHA-256)</summary><code id="preview-checksum"></code></details>
 </section>
 <section id="comparison" aria-label="Saved selection comparison" hidden>
-  <h2>Map occupancy</h2>
+  <h2 id="comparison-title">Map occupancy</h2>
   <div id="comparison-map"></div>
   <div id="node-inspector" hidden>
     <label for="comparison-node">Inspect a node</label><select id="comparison-node"></select>
     <span id="node-reading" role="status"></span>
   </div>
   <h2>Selection membership</h2><div id="comparison-membership"></div>
+  <section id="shared-evidence" aria-label="Shared evidence" hidden><h2>Shared evidence</h2><dl class="shared-evidence"></dl></section>
   <details id="comparison-nodes"><summary>Exact counts by node</summary><div></div></details>
   <details><summary>Comparison sources</summary><dl id="comparison-refs"></dl></details>
 </section>
@@ -145,6 +163,7 @@ const object = value => value !== null && typeof value === "object" && !Array.is
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const version = "2026-01-26";
 const handoffTool = "explorer_open_handoff";
+const sharedCompareTool = "explorer_compare_handoffs";
 const inspectTool = "explorer_inspect_view";
 const readTools = new Map([["explorer_inspect_view", "map_ref"], ["explorer_get_selection", "selection_ref"], [handoffTool, "handoff_ref"]]);
 const sourceIdentity = ["handoff_ref", "selection_sha256", "membership_sha256", "session_id", "run_id", "selection_ref", "map_ref", "dataset_ref"];
@@ -588,11 +607,7 @@ function showComparisonMap(map, leftLabel, rightLabel) {
   disclosure.querySelector("div").append(recordTable("Distinct compounds per node", [["node", "Node"], ["x_tick", "X"], ["y_tick", "Y"],
     ["left_compounds", "Left"], ["right_compounds", "Right"], ["both_compounds", "In both"], ["total_compounds", "Reference population"]], rows));
 }
-function showComparison(data) {
-  if (input && (input.left_ref !== data.left_ref || input.right_ref !== data.right_ref)) {
-    throw new Error("This comparison belongs to different saved selections.");
-  }
-  showComparisonMap(data.comparison_map, data.left_label, data.right_label);
+function comparisonMembership(data) {
   const membership = [["source_compounds", "Distinct source compounds"], ["structure_records", "Structure records"], ["observations", "Assay observations"]];
   const rows = membership.map(([key, label]) => {
     const row = {label};
@@ -604,6 +619,13 @@ function showComparison(data) {
   });
   $("comparison-membership").append(recordTable("Selection membership", [["label", "Record type"], ["left_only", "Left only"],
     ["both", "In both"], ["right_only", "Right only"]], rows));
+}
+function showComparison(data) {
+  if (input && (input.left_ref !== data.left_ref || input.right_ref !== data.right_ref)) {
+    throw new Error("This comparison belongs to different saved selections.");
+  }
+  showComparisonMap(data.comparison_map, data.left_label, data.right_label);
+  comparisonMembership(data);
   const refs = $("comparison-refs");
   for (const [key, label] of [["left_ref", "Left selection"], ["left_membership_sha256", "Left membership SHA-256"],
     ["right_ref", "Right selection"], ["right_membership_sha256", "Right membership SHA-256"], ["dataset_ref", "Dataset"], ["map_ref", "Map"]]) {
@@ -611,6 +633,99 @@ function showComparison(data) {
   }
   refs.parentElement.hidden = !refs.childElementCount;
   $("comparison").hidden = false; status("Saved selection comparison");
+}
+function sharedIdentifier(value) {
+  return typeof value === "string" && value.length > 0 && !value.includes("cscopilot://handoffs/");
+}
+function sharedNodeSummary(summary) {
+  if (summary?.count_unit !== "distinct_source_compounds" || !Array.isArray(summary.nodes) ||
+      summary.nodes.length > 256 || summary.returned_nodes !== summary.nodes.length ||
+      !count(summary.scale_max) || !count(summary.total_nodes) || summary.total_nodes < summary.returned_nodes ||
+      summary.complete !== (summary.total_nodes === summary.returned_nodes)) return false;
+  const names = new Set();
+  for (const n of summary.nodes) {
+    if (!object(n) || !sharedIdentifier(n.node) || names.has(n.node) ||
+        ![n.left_compounds, n.right_compounds, n.both_compounds, n.union_compounds].every(count) ||
+        Math.min(n.left_compounds, n.right_compounds) < n.both_compounds ||
+        Math.max(n.left_compounds, n.right_compounds) > summary.scale_max ||
+        !n.union_compounds || n.union_compounds !== n.left_compounds - n.both_compounds + n.right_compounds) return false;
+    names.add(n.node);
+  }
+  return true;
+}
+function sharedNodeChart(summary) {
+  const box = $("comparison-map");
+  if (!sharedNodeSummary(summary)) {
+    box.append(element("p", "Selected-node counts are unavailable.", "note")); return;
+  }
+  if (!summary.total_nodes) {
+    box.append(element("p", "Neither selection occupies a node.", "note")); return;
+  }
+  const note = summary.complete ? "Distinct compounds per node" :
+    "Partial list · " + summary.returned_nodes + " of " + summary.total_nodes + " occupied nodes";
+  box.append(element("p", note + " · Common scale 0–" + summary.scale_max + " compounds.", "note"));
+  const scroll = element("div", undefined, "scroll overlap-chart"); scroll.tabIndex = 0;
+  scroll.setAttribute("aria-label", "Selected-node comparison table");
+  const table = element("table", undefined, "source");
+  table.setAttribute("aria-label", "Distinct selected compounds by node");
+  const header = table.createTHead().insertRow(), body = table.createTBody();
+  for (const label of ["Node", "Left only", "In both", "Right only"]) {
+    const th = element("th", label); th.scope = "col"; header.append(th);
+  }
+  for (const n of summary.nodes) {
+    const row = body.insertRow(), name = element("th", n.node); name.scope = "row"; row.append(name);
+    for (const [value, group] of [[n.left_compounds - n.both_compounds, "left"], [n.both_compounds, "both"],
+                                  [n.right_compounds - n.both_compounds, "right"]]) {
+      const mark = element("i", undefined, "overlap-" + group), track = element("span", undefined, "overlap-track");
+      mark.style.width = (value / summary.scale_max * 100) + "%";
+      track.setAttribute("aria-hidden", "true"); track.append(mark);
+      const cell = element("div", undefined, "overlap-value"); cell.append(element("span", value), track);
+      row.insertCell().append(cell);
+    }
+  }
+  scroll.append(table); box.append(scroll);
+}
+function sharedEvidence(data) {
+  const box = $("shared-evidence"), list = box.querySelector("dl");
+  for (const [field, label] of [["source_compounds", "Compound IDs"], ["structure_records", "Compound · batch"], ["observations", "Observation IDs"]]) {
+    const group = data[field]?.both, item = element("div"), values = element("dd");
+    item.append(element("dt", label), values); list.append(item);
+    if (!count(group?.count) || !Array.isArray(group.preview) || group.preview.length > group.count) { values.textContent = "Unavailable"; continue; }
+    if (!group.count) { values.textContent = "None shared"; continue; }
+    const displayed = group.preview.slice(0, 8);
+    const items = element("ul");
+    for (const record of displayed) {
+      const id = field === "structure_records" && Array.isArray(record) && record.length === 2 && record.every(sharedIdentifier)
+        ? record.join(" · ") : (field !== "structure_records" && sharedIdentifier(record) ? record : null);
+      if (!id) { items.replaceChildren(); break; }
+      items.append(element("li", id));
+    }
+    if (items.childElementCount) values.append(items);
+    if (items.childElementCount < group.count) values.append(element("span", "Showing " + items.childElementCount + " of " + group.count, "note"));
+  }
+  box.hidden = false;
+}
+function showSharedComparison(data) {
+  // Only the explicitly shared union is available here. No map lookup or grid geometry is needed.
+  $("comparison-title").textContent = "Overlap by selected node";
+  $("comparison-nodes").hidden = true;
+  const refs = $("comparison-refs");
+  refs.parentElement.querySelector("summary").textContent = "Selection checksums";
+  for (const side of ["left", "right"]) {
+    const label = side === "left" ? "Left" : "Right";
+    for (const key of ["selection", "membership"]) {
+      const digest = data[side + "_" + key + "_sha256"];
+      if (typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest)) {
+        refs.append(element("dt", label + " " + key + " SHA-256"), element("dd", digest));
+      }
+    }
+  }
+  refs.parentElement.hidden = !refs.childElementCount;
+  $("comparison-map").append(element("p", "Left and right follow the order of the two shared selections.", "note"));
+  sharedNodeChart(data.selection_nodes);
+  comparisonMembership(data); sharedEvidence(data);
+  $("comparison").setAttribute("aria-label", "Shared selection comparison");
+  $("comparison").hidden = false; status("Shared selection comparison");
 }
 function previewMapping(data, key, label) {
   const box = $("preview-mapping");
@@ -698,6 +813,10 @@ function updateNavigation() {
 }
 function showPage(result, offset, expectedRegion) {
   const data = resultData(result);
+  if (tool === sharedCompareTool || (!tool && data.left_ref && data.right_ref &&
+      (input?.left_handoff_ref || data.left_selection_sha256 || data.selection_nodes))) {
+    showSharedComparison(data); return;
+  }
   if (tool === "explorer_compare_selections" || (!tool && data.left_ref && data.right_ref)) {
     showComparison(data); return;
   }
@@ -765,7 +884,9 @@ function initialResult(result) {
     deferredInspection = result;
     status("Waiting for the original map inspection arguments."); return;
   }
-  try { showPage(result, cursor); } catch (error) { status(error.message); }
+  try { showPage(result, cursor); } catch (error) {
+    status(tool === sharedCompareTool || input?.left_handoff_ref ? "The shared comparison is unavailable." : error.message);
+  }
 }
 function requestPage(args, offset, expectedRegion, drawingsOnly = false) {
   if (pending || cancelled || !canCall || !readTools.has(tool) || !input || !page || !count(offset)) return;
@@ -875,7 +996,7 @@ function onMessage(event) {
       break;
     case "ui/notifications/tool-cancelled":
       cancelled = true; deferredInspection = null; finishRequest(); $("records").hidden = true; $("import-preview").hidden = true; $("comparison").hidden = true;
-      status("Tool call cancelled." + (typeof params.reason === "string" ? " " + params.reason : "")); break;
+      status("Tool call cancelled." + (tool !== sharedCompareTool && !input?.left_handoff_ref && typeof params.reason === "string" ? " " + params.reason : "")); break;
   }
 }
 if (window.parent === window) {

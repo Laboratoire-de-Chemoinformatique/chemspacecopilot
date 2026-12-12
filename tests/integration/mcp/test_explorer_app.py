@@ -22,6 +22,7 @@ MIME = "text/html;profile=mcp-app"
 URI = "ui://chemspace/explorer/v1"
 TOOL = "explorer_get_selection"
 COMPARE = "explorer_compare_selections"
+SHARED_COMPARE = "explorer_compare_handoffs"
 UI_TOOLS = {TOOL, "explorer_inspect_view", COMPARE}
 APP_CAPABILITY = {"io.modelcontextprotocol/ui": {"mimeTypes": [MIME]}}
 
@@ -846,6 +847,177 @@ def test_negotiated_comparison_aligns_two_selections_on_a_common_scale(saved):
         empty = save_selection(run, saved["map_ref"], nodes=[])
     asyncio.run(
         render_comparison(saved, mixed, bc, empty, playwright.async_playwright, playwright.expect)
+    )
+
+
+async def render_shared_comparison(saved, right, empty, browser_api, expect):
+    async with connection(saved, None, "--local-handoffs", profile="explorer") as writer:
+
+        async def share(selection):
+            result = await writer.call_tool(
+                "explorer_share_selection", {"selection_ref": selection["selection_ref"]}
+            )
+            assert result.structuredContent["status"] == "success"
+            return result.structuredContent["data"]["handoff_ref"]
+
+        left_handle, right_handle, empty_handle = (
+            await share(saved),
+            await share(right),
+            await share(empty),
+        )
+    args = {"left_handoff_ref": left_handle, "right_handoff_ref": right_handle}
+    zero_args = dict.fromkeys(args, empty_handle)
+
+    # Both fresh clients receive the same scientific result. Only the Apps host requests a widget.
+    async with connection(None, None, "--local-handoffs") as plain:
+        definition = next(t for t in (await plain.list_tools()).tools if t.name == SHARED_COMPARE)
+        assert "ui" not in (definition.meta or {})
+        native = await plain.call_tool(SHARED_COMPARE, args)
+        assert not native.isError
+        assert json.loads(native.content[0].text) == native.structuredContent
+
+    async with connection(None, APP_CAPABILITY, "--local-handoffs") as reader:
+        tool = next(t for t in (await reader.list_tools()).tools if t.name == SHARED_COMPARE)
+        assert tool.meta["ui"]["resourceUri"] == URI
+        [asset] = (await reader.read_resource(URI)).contents
+
+        async def compare(arguments):
+            result = await reader.call_tool(SHARED_COMPARE, arguments)
+            assert result.structuredContent["status"] == "success"
+            return result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+        first, zero = await compare(args), await compare(zero_args)
+        data = first["structuredContent"]["data"]
+        assert data == native.structuredContent["data"]
+        assert (
+            data["left_ref"] == saved["selection_ref"]
+            and data["right_ref"] == right["selection_ref"]
+        )
+        assert (
+            not {"map_summary", "comparison_map", "left_handoff_ref", "right_handoff_ref"}
+            & data.keys()
+        )
+        assert all(h not in json.dumps(first) for h in args.values())
+
+        async def unexpected_call(params):
+            pytest.fail("Shared comparison requested another operation")
+
+        async with browser_host(browser_api, tool, asset, unexpected_call) as (
+            page,
+            mount,
+            external,
+        ):
+            frame = page.frame_locator("iframe")
+            await mount(first, args)
+            chart = frame.get_by_role("table", name="Distinct selected compounds by node")
+            membership = frame.get_by_role("table", name="Selection membership")
+            await expect(chart.get_by_role("columnheader")).to_have_text(
+                ["Node", "Left only", "In both", "Right only"]
+            )
+            await expect(chart.get_by_role("rowheader")).to_have_text(["N3", "N7"])
+            await expect(
+                chart.get_by_role("row").filter(has_text="N7").get_by_role("cell")
+            ).to_have_text(["1", "1", "0"])
+            await expect(
+                chart.get_by_role("row").filter(has_text="N3").get_by_role("cell")
+            ).to_have_text(["0", "0", "1"])
+            await expect(frame.locator("#comparison-map")).to_contain_text("Common scale 0–2")
+            assert await chart.locator("tbody tr").last.locator("i").evaluate_all(
+                "bars => bars.map(b => b.style.width)"
+            ) == ["50%", "50%", "0%"]
+            await expect(membership.get_by_role("row").last.locator("td")).to_have_text(
+                ["Assay observations", "2", "1", "1"]
+            )
+            await expect(frame.locator("#shared-evidence li")).to_have_text(["B", "B · B1", "r03"])
+            await expect(frame.get_by_role("heading", name="Map occupancy")).to_have_count(0)
+            await expect(frame.locator("#comparison-nodes")).to_be_hidden()
+            await expect(frame.locator("#records")).to_be_hidden()
+            await expect(frame.get_by_role("link")).to_have_count(0)
+            rendered = await frame.locator("main").inner_html()
+            assert all(h not in rendered for h in args.values())
+            assert "Reference population" not in rendered
+            if output := os.getenv("CHEMSPACE_MCP_SHARED_COMPARISON_SCREENSHOT"):
+                await frame.locator("main").screenshot(path=output, animations="disabled")
+            await page.keyboard.press("Tab")
+            await expect(frame.locator(".overlap-chart")).to_be_focused()
+            await frame.get_by_text("Selection checksums", exact=True).click()
+            await expect(frame.locator("#comparison-refs")).to_contain_text(
+                saved["membership_sha256"]
+            )
+            await expect(frame.locator("#comparison-refs")).to_contain_text(
+                data["right_selection_sha256"]
+            )
+
+            # A narrower grant pair on this same map cannot reveal N3 or its original C record.
+            same_args = dict.fromkeys(args, left_handle)
+            same = await compare(same_args)
+            await mount(same, same_args)
+            await expect(chart.get_by_role("rowheader")).to_have_text(["N7"])
+            await expect(chart.get_by_role("row").last.get_by_role("cell")).to_have_text(
+                ["0", "2", "0"]
+            )
+            narrow = await frame.locator("main").inner_html()
+            assert all(label not in narrow for label in ("N3", "r04", "CCO", left_handle))
+            assert all(
+                label not in json.dumps(same) for label in ('"N3"', '"r04"', '"CCO"', left_handle)
+            )
+
+            await page.set_viewport_size({"width": 360, "height": 760})
+            # Support hosts that forward just MCP's ordinary text envelope.
+            await mount({"content": first["content"]}, args)
+            await expect(chart.get_by_role("rowheader")).to_have_text(["N3", "N7"])
+            assert await frame.locator("body").evaluate("n => n.scrollWidth <= window.innerWidth")
+
+            # If the node preview is capped or invalid, keep the original membership evidence.
+            partial = deepcopy(first)
+            partial["structuredContent"]["data"]["selection_nodes"].update(
+                complete=False, total_nodes=257, returned_nodes=2, scale_max=30
+            )
+            await mount(partial, args)
+            await expect(frame.locator("#comparison-map")).to_contain_text(
+                "2 of 257 occupied nodes"
+            )
+            damaged = partial["structuredContent"]["data"]
+            damaged["selection_nodes"]["nodes"][0]["union_compounds"] = 999
+            # A shared view never switches to a full map even if the envelope contains extra fields.
+            damaged["comparison_map"] = {"method": "private-source-sentinel"}
+            await mount(partial, args)
+            await expect(frame.locator("#comparison-map")).to_contain_text("unavailable")
+            await expect(frame.locator("#shared-evidence li")).to_have_text(["B", "B · B1", "r03"])
+            await expect(frame.locator("main")).not_to_contain_text("private-source-sentinel")
+
+            await mount(zero, zero_args)
+            await expect(frame.locator("#comparison-map")).to_contain_text(
+                "Neither selection occupies a node"
+            )
+            await expect(frame.locator("#shared-evidence dd")).to_have_text(["None shared"] * 3)
+            # Even a provider error containing the input cannot put a bearer on screen.
+            await mount({"isError": True, "content": [{"type": "text", "text": left_handle}]}, args)
+            await expect(frame.locator("#status")).to_have_text(
+                "The shared comparison is unavailable."
+            )
+            assert left_handle not in await frame.locator("main").inner_html()
+            assert not external
+            methods = await page.evaluate(
+                "events.filter(e => e.from === 'view').map(e => e.message.method)"
+            )
+            assert "tools/call" not in methods and "resources/read" not in methods
+
+
+def test_fresh_host_compares_only_the_two_shared_selections(saved):
+    from cs_copilot.explorer.service import save_selection
+    from cs_copilot.storage import S3
+    from cs_copilot.workflows import RunContext
+
+    playwright = pytest.importorskip("playwright.async_api")
+    with S3.scoped_session_prefix("sessions/" + saved["session_id"]):
+        run = RunContext.load(saved["run_id"], session_id=saved["session_id"])
+        right = save_selection(run, saved["map_ref"], compounds=["B", "C"])
+        empty = save_selection(run, saved["map_ref"], nodes=[])
+    asyncio.run(
+        render_shared_comparison(
+            saved, right, empty, playwright.async_playwright, playwright.expect
+        )
     )
 
 
