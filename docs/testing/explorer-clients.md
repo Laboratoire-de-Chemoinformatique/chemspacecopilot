@@ -4,7 +4,7 @@ Codex, ChatGPT, Claude and MedChAImist act as clients. ChemSpace Copilot is the 
 
 | Client | How it calls ChemSpace | Verification |
 | --- | --- | --- |
-| Codex | Install the ChemSpace plugin and connect over local stdio. | Codex reopened the selection saved by Claude Code, compared it with the whole map and exported the original CSV and SDF from a different working directory. |
+| Codex | Install the ChemSpace plugin and connect over local stdio. | Codex reopened the selection saved by Claude Code. With the source session and run explicitly configured, it compared that selection with the whole map and exported the CSV and SDF from a different working directory. |
 | Claude Code | Install the ChemSpace plugin and connect over local stdio. | Claude Code 2.1.337 imported the bundled dataset, opened its map and saved N7 using its installed plugin. A scripted loopback model supplied the tool choices. |
 | MedChAImist | Add ChemSpace in **Settings → MCP servers**. Select `explorer-readonly` for reading, or `explorer` to save and export. | Its native MCP client retrieved the same N7 saved in Claude Code and read by Codex. Its workbench displayed a map, two original stereoisomers and three assays across a restart. The cloud check covers the 0.5.3 release and upstream main. |
 | ChatGPT web and Claude web | Register a reachable HTTPS MCP endpoint as an app or custom connector, with access enabled for the user’s account/workspace. | Local Streamable HTTP and authorization checks passed. Actual signed-in web connections and the institution’s identity provider remain deployment checks. |
@@ -17,9 +17,16 @@ For the N7 example, verify two original stereoisomers A/A1 and B/B1, and three o
 
 ## Local selection handoffs
 
-The installed plugins enable `explorer_share_selection` on a writable Explorer connection and `explorer_open_handoff` on either Explorer profile. For a manually configured local stdio server, add `--local-handoffs` for this capability. The read returns selected source rows, selected compound counts by map node where available, and the original selection and membership checksums. Paging rechecks the source. Ordinary resource reads, search and fetch remain scoped to the receiving run.
+The installed plugins enable local handoffs. For a manually configured local stdio server, add `--local-handoffs`. Both clients use the same OS account and private user-controlled workspace.
 
-The link is local to the account and workspace path where it was created. Use a private user-controlled workspace. A group-writable lab directory requires a separate access model. Linux tests cover separate chats, client restarts and working directories. The host filesystem must support opening local files relative to a directory descriptor without following symbolic links. Native Windows Python lacks that capability. Remote HTTP clients use their configured access to the source run. To compare with the rest of a map or export the original SDF and CSV, open the source run with its session and run IDs.
+| User request | Source client, writable Explorer | Receiving client |
+| --- | --- | --- |
+| Inspect one saved selection | Call `explorer_share_selection(selection_ref)` and give the user its `handoff_ref`. | Call `explorer_open_handoff(handoff_ref)` on either Explorer profile to read the selected rows, counts and checksums. Paging verifies the source again. |
+| Export files for that selection | When explicitly requested, call `explorer_share_selection(selection_ref, include_exports=True)` and give the user the new link. Earlier links keep their inspection-only permission. | Call `explorer_export_handoff(handoff_ref)` on writable `explorer`. Read the returned `csv_ref`, `sdf_ref` and `manifest_ref` as artifacts of this receiving run. |
+
+The export reports the receiving `run_id` and `session_id`, file digests in `output_sha256`, and the original selection and membership checksums under `source`. The `provenance_ref` records the connection to the source. For N7, check the exported SDF for A/A1 and B/B1 and the assay CSV for r01, r02 and r03 with their original relations and units. To compare with other regions of the map, connect to the source run using its session and run IDs.
+
+The link is local to the account and workspace path where it was created. A group-writable lab directory requires a separate access model. Linux tests cover separate chats, client restarts and working directories. The host filesystem must support opening local files relative to a directory descriptor without following symbolic links. Native Windows Python lacks that capability. Remote HTTP clients use their configured access to the source run.
 
 ## Local restore drill
 

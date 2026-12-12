@@ -28,14 +28,26 @@ by the server.
 
 When the user asks to share a selection with another local client, call
 `explorer_share_selection` in the source client with its `selection_ref`.
+The default link permits inspection. Set `include_exports: true` only
+when the user explicitly asks to let the recipient export the files.
 Give the user the complete `handoff_ref` from the result to paste into the
-destination client. Both clients must use the same OS account and local
-ChemSpace workspace.
+destination client and state what it permits. Both clients use the same
+OS account and private local ChemSpace workspace.
 
 When given a `cscopilot://handoffs/…` link in the destination client, pass
 it as `handoff_ref` to `explorer_open_handoff`. Report the returned source
 selection URI, counts and requested records. Use its cursor for further
 pages. This opens the selection for inspection within the current session.
+
+When the user asks to export a shared selection, use `explorer_export_handoff`
+with its `handoff_ref` in a writable receiving client. Return the resulting
+`sdf_ref`, `csv_ref`, `manifest_ref` and receiving session and run IDs.
+For a download after the chat, use the receiving session ID and manifest
+with the installed `chemspace-explorer download` command.
+Use `provenance_ref` to trace the files to the source selection. If the
+link only permits inspection, ask the user to obtain a new link with
+exports enabled from the source chat. For whole-map comparisons, connect
+to the original run using its scoped selection URI.
 
 When the optional handoff tools are unavailable, give the user the complete
 saved selection URI, session ID and run ID. Open a client on the same

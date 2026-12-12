@@ -6,7 +6,7 @@ Install Codex CLI, Claude Code, or both, and sign in to the client with your usu
 
 ```sh
 python3.12 -m venv ~/.venvs/chemspace-explorer
-~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc1-py3-none-any.whl[mcp]'
+~/.venvs/chemspace-explorer/bin/python -m pip install './cs_copilot_explorer-0.4.1rc2-py3-none-any.whl[mcp]'
 ~/.venvs/chemspace-explorer/bin/chemspace-explorer setup codex claude
 ```
 
@@ -39,13 +39,17 @@ For a manually managed MCP installation, sample client configurations are in `ex
 
 ## Open a saved selection in another client
 
-Set up both clients under the same operating-system account with the same private local Explorer workspace. Use a directory the account controls, such as the default installed by setup.
+Set up both clients under the same operating-system account with the same private local Explorer workspace. Use a directory the account controls, such as the default installed by setup. If you previously set `CS_COPILOT_RUN_ID` to the source run, unset it before starting the receiving client so it can create its own run.
 
-1. In a fresh Claude Code chat, ask **“Use ChemSpace to import the bundled explorer-v1 example, open its map, save node N7 as Stereo pair, and give me a local handoff link for Codex.”**
-2. Start a fresh Codex chat, paste the `cscopilot://handoffs/…` link and ask **“Open this selection in ChemSpace. Show the original structures and assay measurements, including qualifiers.”**
+1. In a fresh Claude Code chat, ask **“Use ChemSpace to import the bundled explorer-v1 example, open its map, save node N7 as Stereo pair, and give me a local handoff link for Codex. Include exports of the selected structures and original assay rows.”**
+2. In a fresh Codex chat using the default writable Explorer profile, paste the `cscopilot://handoffs/…` link and ask **“Open this selection, show the three assay measurements with their qualifiers, and export its structure SDF and assay CSV into this run. Give me the file and manifest references.”**
 
-This works in either direction. The second client reads the selected records and can page through them. Each read checks the saved selection and its membership against the source. Both clients keep their own active runs. Local handoffs were verified on Linux. They require directory-relative file access with symlink protection, which native Windows Python does not provide.
+The example works in either direction. The files belong to the receiving run and retain the original compound, batch and observation IDs. The manifest and provenance references connect that export to the saved source selection. To download the files after closing the chat, use the receiving session ID and manifest reference. [Download the exported records](../../docs/getting-started/explorer.md#use-explorer-from-codex-or-claude-code)
+
+For inspection only, simply ask for a handoff link and ask the recipient to show the selected records. These links also work with `explorer-readonly`. Existing inspection links keep that permission. If you later need the files, ask the source chat to share the same selection again with exports included and paste the new link into a writable chat.
+
+Local handoffs were verified on Linux. They require directory-relative file access with symlink protection, which native Windows Python does not provide.
 
 If you installed a previous candidate, update the wheel, rerun setup and restart the clients to load the new tools.
 
-To **compare with the whole map or export from the source run**, connect the second client to that run explicitly. Use the same workspace, set `SESSION_ID` and `CS_COPILOT_RUN_ID` to the values returned on save, restart the client and supply the original `selection_ref`. Stock MedChAImist can also read a local handoff through its existing MCP settings. [MedChAImist setup](../../examples/medchaimist/README.md)
+To **compare with other regions of the original map**, connect to the source run explicitly. Use the same workspace, set `SESSION_ID` and `CS_COPILOT_RUN_ID` to the values returned on save, restart the client and supply the original `selection_ref`. Stock MedChAImist can inspect a local handoff through its existing MCP settings. [MedChAImist setup](../../examples/medchaimist/README.md)

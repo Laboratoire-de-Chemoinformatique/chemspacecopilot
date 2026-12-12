@@ -37,11 +37,21 @@ python -m pip install './packaging/explorer[mcp]'
 chemspace-explorer setup codex claude
 ```
 
-If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.1rc1-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. Restart Codex or Claude Code after setup and ask it to open the bundled map.
+If you received a built wheel, replace the package path in the first command with `'./cs_copilot_explorer-0.4.1rc2-py3-none-any.whl[mcp]'`. Setup records the server executable and your workspace so the client can start ChemSpace from another shell or project. Add `--workspace "/path/to/lab data"` to choose another default. After an upgrade, rerun setup and restart the clients to refresh their tools.
 
 MedChAImist can use the same local `chemspace-explorer-mcp` executable in its existing MCP server settings. The CPU server supports the `explorer` and `explorer-readonly` profiles. Full ChemSpace also supports the broader Agno and scientific workflows. [Client compatibility](../testing/explorer-clients.md)
 
-To move a selection between chats, ask the first client to save a map region and **give you a local handoff link**. Paste the link into the second client and ask it to show the selected compounds and original measurements. Both clients use the same OS account and configured local workspace. The link opens one saved selection, including later pages, while each chat keeps its own run. For operations on the full source map, connect to the original session and run.
+To try a handoff, launch either client and ask **“Import the bundled explorer-v1 example, open the map, save node N7 as Stereo pair, and give me a handoff link.”** In a fresh chat with the other client, paste the link and ask to see the structures and assay measurements. Expect two stereoisomers and three observations, including `< 10 nM`. Both clients use the same OS account and private local workspace. Explorer needs no additional model credentials.
+
+If the recipient needs files, explicitly ask the source chat to **share Stereo pair with exports of its selected structures and original assay rows**. Paste the resulting link into a writable Explorer chat and request the SDF, CSV and manifest. The returned file references belong to that receiving run. Earlier inspection links continue to allow inspection only. Whole-map comparisons use the original session and run. [Handoff tools and permissions](../testing/explorer-clients.md#local-selection-handoffs)
+
+To save the exported files locally, copy the `manifest_ref` and `session_id` from the **receiving** client's export result into this command. Use a new output directory. The command verifies the exported bytes and also works after the chat has closed.
+
+```sh
+chemspace-explorer download --manifest "MANIFEST_REF" --session-id "RECIPIENT_SESSION" --output-dir ./N7
+```
+
+In the full installation use `cscopilot explorer download` with the same arguments. Add `--workspace "/path/to/lab data"` if you used a custom workspace.
 
 ## Run the standalone Explorer with Docker
 
@@ -142,7 +152,7 @@ The reader verifies the source files, dataset snapshot, model checksum and regis
 
 Keep the returned artifact reference, session ID and workspace. The default local directory is `~/.local/share/chemspace-copilot`. Set `CHEMSPACE_WORKSPACE` to a shared absolute directory or pass `--workspace` on each Explorer command. The session defaults to `SESSION_ID` or `explorer`. Use `--session-id` to override it.
 
-A fresh CLI process can reopen a selection from another working directory using the same workspace and session. The artifact reference supplies the run ID. Import starts a new run by default. To import into an existing one, pass its `--run-id` and owning session. A local plugin can read an explicitly shared selection using its handoff link. To use the source run's regular tools and resources, configure the MCP server with that workspace, session and run ID.
+A fresh CLI process can reopen a selection from another working directory using the same workspace and session. The artifact reference supplies the run ID. Import starts a new run by default. To import into an existing one, pass its `--run-id` and owning session. To use the source run's regular tools and resources from an MCP client, configure its server with that workspace, session and run ID.
 
 ### Private project pins
 

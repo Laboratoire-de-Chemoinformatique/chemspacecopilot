@@ -80,13 +80,13 @@ Choose one or both client names. From an existing full ChemSpace installation, u
 
 Start Codex or Claude Code normally with your subscription. Ask “Use ChemSpace to show the original assay observations in N7 of the example map.” The plugin starts a local ChemSpace server. [Install and use the plugins](plugins/chemspace-copilot/README.md)
 
-To open a saved region in another chat on the same computer, ask the first client for its local handoff link. Paste it into the second client and ask for the selected structures and measurements. Both plugins must use the same local workspace.
+To share a saved region, ask the first client for a local handoff link. By default the link lets a second chat inspect the selected structures and measurements. If you also want the files, ask the first client to **include exports of the selected structures and original assay rows**. Paste that link into a fresh writable Codex or Claude Code chat and ask it to export the SDF and CSV. ChemSpace records the files and their manifest in the receiving run. Both clients use the same OS account and private local workspace. [Try the two-chat example](plugins/chemspace-copilot/README.md#open-a-saved-selection-in-another-client)
 
 ### MedChAImist, ChatGPT and Claude
 
 MedChAImist can call ChemSpace from its existing **Settings → MCP servers** connection. Its chemist agent can inspect a region, save a selection and retrieve the original records. Local clients launch the ChemSpace MCP server with the operating-system user's permissions. Explorer operations need no ChemSpace API key or model-provider key. [Connect MedChAImist to ChemSpace](examples/medchaimist/README.md)
 
-ChatGPT and Claude on the web can use the same tools through a reachable HTTPS MCP endpoint. For a private workspace, configure access through a gateway or a supported private tunnel. The current ChemSpace HTTP server can verify a deployment-managed bearer token. [Remote setup and access](docs/testing/explorer-clients.md)
+ChatGPT and Claude on the web can use run-scoped Explorer tools through a reachable HTTPS MCP endpoint. For a private workspace, configure access through a gateway or a supported private tunnel. The current ChemSpace HTTP server can verify a deployment-managed bearer token. [Remote setup and access](docs/testing/explorer-clients.md)
 
 For the full file import, map, save and export workflow, see the
 [Explorer CLI guide](docs/getting-started/explorer.md).
