@@ -273,3 +273,23 @@ def test_map_cannot_relabel_original_membership_even_with_the_same_verified_pare
     )
     with pytest.raises(ValueError, match="geometry differs"):
         service.inspect_view(run, ref, nodes=["N1"])
+
+
+def test_fitted_projection_uses_the_reviewed_mapping_and_rejects_the_other_interpretation(case):
+    run, original = case
+    dataset = projection.verified_dataset(run, original["dataset_ref"])
+    store = ExplorerStore(run)
+    files = [store.read(dataset["source_refs"][name]) for name in ("registry.csv", "assays.csv")]
+    changed = service.import_dataset(
+        run, *files, column_mapping={"assays": {"endpoint": "assay_id", "assay_id": "endpoint"}}
+    )
+    native = {
+        **original,
+        "dataset_ref": changed["dataset_ref"],
+        "source_snapshot_sha256": changed["snapshot_sha256"],
+    }
+    projection_ref = publish(run, native)
+    mapped = service.open_map(run, changed["dataset_ref"], projection_ref)
+    assert service.inspect_view(run, mapped["map_ref"])["observations"][0]["endpoint"] == "test"
+    with pytest.raises(ValueError, match="parents disagree"):
+        service.open_map(run, original["dataset_ref"], projection_ref)

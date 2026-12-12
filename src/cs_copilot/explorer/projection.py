@@ -9,8 +9,8 @@ from cs_copilot.storage import S3
 from cs_copilot.workflows import ArtifactRecord, RunContext
 
 from .artifacts import ExplorerStore
-from .registry import parse_registry
-from .service import _document, _json
+from .registry import prepare_import
+from .service import _dataset_snapshot, _document, _json, _mapping_provenance
 
 KIND = "explorer_gtm_projection"
 PRODUCER = "gtm_project_explorer_dataset"
@@ -68,12 +68,21 @@ def verified_dataset(run: RunContext, dataset_ref: str) -> dict:
             raise ValueError("Expected an original Explorer source file")
         originals[name] = store.read(refs[name])
     hashes = {name: hashlib.sha256(data).hexdigest() for name, data in originals.items()}
-    snapshot = hashlib.sha256(_json(hashes)).hexdigest()
+    mapping = dataset.get("column_mapping")
+    snapshot = _dataset_snapshot(hashes, mapping)
     if dataset.get("source_sha256") != hashes or dataset.get("snapshot_sha256") != snapshot:
         raise ValueError("Original dataset checksums disagree with the snapshot")
-    records = parse_registry(
-        originals["registry.csv"], originals["assays.csv"], originals.get("structures.sdf")
+    records, preview = prepare_import(
+        originals["registry.csv"],
+        originals["assays.csv"],
+        originals.get("structures.sdf"),
+        column_mapping=mapping,
     )
+    provenance = _mapping_provenance(preview)
+    if any(dataset.get(key) != provenance.get(key) for key in ("column_mapping", "preview_sha256")):
+        raise ValueError(
+            "The stored column mapping or preview digest differs from the source interpretation"
+        )
     if any(dataset.get(name) != rows for name, rows in records.items()):
         raise ValueError("Dataset rows disagree with the original source records")
     return dataset

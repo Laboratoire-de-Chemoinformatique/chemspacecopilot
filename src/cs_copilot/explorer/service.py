@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import csv
 import hashlib
 import io
@@ -13,7 +14,7 @@ from cs_copilot.workflows import RunContext
 
 from .artifacts import ExplorerStore
 from .measurements import derived_measurements
-from .registry import export_structures, parse_registry
+from .registry import export_structures, prepare_import
 from .viewer import _intervals, render_view
 
 _MAX_INLINE_MAP_CELLS = 256
@@ -72,11 +73,46 @@ def _remember(run, operation, result):
     return result
 
 
+def _mapping_provenance(preview):
+    mapping = preview["effective_mapping"]
+    if any(field != header for table in mapping.values() for field, header in table.items()):
+        return {"column_mapping": mapping, "preview_sha256": preview["preview_sha256"]}
+    return {}
+
+
+def _dataset_snapshot(hashes, column_mapping):
+    # Existing snapshots commit to the original file hashes alone. When their
+    # interpretation changes, commit to the versioned mapping as well.
+    identity = (
+        {"schema_version": 1, "source_sha256": hashes, "column_mapping": column_mapping}
+        if column_mapping
+        else hashes
+    )
+    return hashlib.sha256(_json(identity)).hexdigest()
+
+
+def check_preview_digest(actual_sha256: str, expected_sha256: str | None) -> None:
+    if expected_sha256 is not None and actual_sha256 != expected_sha256:
+        raise ValueError(
+            "The preview SHA-256 differs from these input files or column mapping. Preview the import again."
+        )
+
+
 def import_dataset(
-    run: RunContext, registry_csv: bytes, assays_csv: bytes, structures_sdf: bytes | None = None
+    run: RunContext,
+    registry_csv: bytes,
+    assays_csv: bytes,
+    structures_sdf: bytes | None = None,
+    *,
+    column_mapping: dict | None = None,
+    expected_preview_sha256: str | None = None,
 ) -> dict:
-    """Validate source records before publishing any inputs or derived metadata."""
-    records = parse_registry(registry_csv, assays_csv, structures_sdf)
+    """Validate the reviewed source records and mapping before publishing any artifacts."""
+    records, preview = prepare_import(
+        registry_csv, assays_csv, structures_sdf, column_mapping=column_mapping
+    )
+    check_preview_digest(preview["preview_sha256"], expected_preview_sha256)
+    provenance = _mapping_provenance(preview)
     inputs = {"registry.csv": (registry_csv, "text/csv"), "assays.csv": (assays_csv, "text/csv")}
     if structures_sdf is not None:
         inputs["structures.sdf"] = (structures_sdf, "chemical/x-mdl-sdfile")
@@ -86,10 +122,11 @@ def import_dataset(
         for name, (data, mime) in inputs.items()
     }
     hashes = {name: hashlib.sha256(data).hexdigest() for name, (data, _) in inputs.items()}
-    snapshot = hashlib.sha256(_json(hashes)).hexdigest()
+    snapshot = _dataset_snapshot(hashes, provenance.get("column_mapping"))
     counts = _counts(records["compounds"], records["observations"])
     doc = {
         **records,
+        **provenance,
         "source_refs": refs,
         "source_sha256": hashes,
         "snapshot_sha256": snapshot,
@@ -102,6 +139,8 @@ def import_dataset(
         {
             **_scope(run),
             "dataset_ref": ref,
+            "effective_mapping": preview["effective_mapping"],
+            "preview_sha256": preview["preview_sha256"],
             "snapshot_sha256": snapshot,
             "counts": counts,
             "excluded_records": len(records["exclusions"]),
@@ -130,7 +169,9 @@ def _make_projection(dataset):
         files("cs_copilot.examples").joinpath("explorer_v1", "projection.json").read_bytes()
     )
     grid = reference["grid"]
-    fixture = dataset["source_sha256"] == reference["input_sha256"]
+    fixture = (
+        "column_mapping" not in dataset and dataset["source_sha256"] == reference["input_sha256"]
+    )
     method = (
         {"name": "illustrative-reference/v1", "description": reference["description"]}
         if fixture
@@ -523,16 +564,43 @@ def compare_selections(run: RunContext, left_ref: str, right_ref: str) -> dict:
     }
 
 
-def _encode_selection_files(rows, assays, assays_csv: bytes, structures_sdf: bytes | None):
-    header = next(csv.reader(io.StringIO(assays_csv.decode("utf-8-sig"), newline="")))
-    output = io.StringIO(newline="")
-    writer = csv.DictWriter(output, fieldnames=header, lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(assays)
-    return {
-        "csv": output.getvalue().encode("utf-8"),
-        "sdf": export_structures(rows, structures_sdf),
-    }
+def _mapped_assay_csv(data, assays, mapping):
+    """Copy the original header and complete selected CSV records, including embedded newlines."""
+    text = data.decode("utf-8-sig")
+    stream = io.StringIO(text, newline="")
+    reader = csv.reader(stream, strict=True)
+    headers = next(reader)
+    id_index = headers.index(mapping["observation_id"])
+    canonical = {header: field for field, header in mapping.items()}
+    keys = [canonical.get(header, header) for header in headers]
+    selected = {row["observation_id"]: row for row in assays}
+    start = stream.tell()
+    records = [text[:start]]
+    for cells in reader:
+        end = stream.tell()
+        if cells and cells[id_index] in selected:
+            expected = selected.pop(cells[id_index])
+            if dict(zip(keys, cells, strict=True)) != expected:
+                raise ValueError("Mapped assay cells differ from the pinned source observation")
+            records.append(text[start:end])
+        start = end
+    if selected:
+        raise ValueError("Selected assay observations are missing from the original source")
+    bom = codecs.BOM_UTF8 if data.startswith(codecs.BOM_UTF8) else b""
+    return bom + "".join(records).encode("utf-8")
+
+
+def _encode_selection_files(rows, assays, assays_csv, structures_sdf, assay_mapping):
+    if assay_mapping is not None:
+        encoded_csv = _mapped_assay_csv(assays_csv, assays, assay_mapping)
+    else:
+        header = next(csv.reader(io.StringIO(assays_csv.decode("utf-8-sig"), newline="")))
+        output = io.StringIO(newline="")
+        writer = csv.DictWriter(output, fieldnames=header, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(assays)
+        encoded_csv = output.getvalue().encode("utf-8")
+    return {"csv": encoded_csv, "sdf": export_structures(rows, structures_sdf)}
 
 
 def _load_selection_export(store, selection_ref):
@@ -544,6 +612,7 @@ def _load_selection_export(store, selection_ref):
         assays,
         store.read(sources["assays.csv"]),
         store.read(sources["structures.sdf"]) if "structures.sdf" in sources else None,
+        dataset.get("column_mapping", {}).get("assays"),
     )
     return records, encoded
 
@@ -609,6 +678,10 @@ def export_selection(run: RunContext, selection_ref: str) -> dict:
             "csv": store.describe(csv_ref)["sha256"],
         },
     }
+    if "column_mapping" in dataset:
+        manifest.update(
+            column_mapping=dataset["column_mapping"], preview_sha256=dataset["preview_sha256"]
+        )
     if "projection_ref" in map_doc:
         projection_keys = {_key(row) for row in map_doc["projection_exclusions"]} - excluded_keys
         manifest.update(
