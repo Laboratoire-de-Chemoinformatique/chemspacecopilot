@@ -76,6 +76,10 @@ def test_offline_region_marks_empty_cells_and_keeps_source_rows_scoped(reference
     assert doc.xpath("//dt[text()='Cells in region']/following-sibling::dd[1]/text()") == ["4"]
     records = doc.get_element_by_id("overview").text_content()
     assert "< 10 nM" in records and "r04" not in records
+    with pytest.raises(ValueError, match="grid bounds"):
+        render_view(
+            *reference, selected_keys=set(), region=["N4", "N8"], region_bounds=[0, 0, 1, 1]
+        )
 
 
 def test_saved_views_filter_embedded_content_and_retain_empty_cells(reference):

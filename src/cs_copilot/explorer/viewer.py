@@ -176,6 +176,14 @@ def render_view(
         raise ValueError("Rendering a saved region requires its corner names and grid bounds")
     if region_bounds is not None:
         left, bottom, right, top = region_bounds
+        if (
+            not 0 <= left <= right < len(grid[0])
+            or not 0 <= bottom <= top < len(grid)
+            or region != [grid[bottom][left], grid[top][right]]
+        ):
+            raise ValueError(
+                "The saved region corners and grid bounds must identify the same cells"
+            )
     previews = {node: _Preview() for node in nodes}
     overview = _Preview()
     projected = {
