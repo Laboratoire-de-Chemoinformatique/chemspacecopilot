@@ -122,6 +122,19 @@ cscopilot explorer export --selection "$selection_ref" --output-dir selected-rec
 
 The bundled N7 selection contains two original stereoisomers and three assay observations. Its grid uses illustrative, precomputed coordinates. The export writes `structures.sdf`, `observations.csv` and `manifest.json`. The manifest identifies the saved selection and records the checksums for the SDF and CSV. Choose a new output directory if a previous export already contains those files. In new manifests, `population_accounting` distinguishes invalid source structures from mapped structures outside the selection and includes their linked observation counts. [Review the exported structures and measurements in KNIME](knime.md)
 
+### Download 2-D structure drawings
+
+Use `--structures-dir` on `inspect` to draw a region, or on `get` to draw the records in a saved selection. From the same source session as the N7 example above:
+
+```sh
+chemspace-explorer inspect --map "$map_ref" --node N7 --structures-dir ./n7-drawings
+chemspace-explorer get --selection "$selection_ref" --structures-dir ./saved-n7-drawings
+```
+
+Open `index.html` in either folder to see the two stereoisomers and the original assay values, including `r02 < 10 nM`. The self-contained sheet also opens offline. The folder contains individual PNGs and an `index.json` linking each drawing to its original compound ID, batch ID, source SMILES checksum and PNG checksum. The full application uses `cscopilot explorer inspect` and `cscopilot explorer get` with the same flags.
+
+The server attempts the first four compound/batch records on the requested page, in their original order. The index gives a reason for unavailable drawings and the number of page records beyond the four-record cap. To review a larger selection in groups of four, pass `--limit 4`, then pass the returned `next_cursor` as `--cursor` and choose a new folder for each page. A page containing only assay rows still produces an index and a sheet. Existing files are preserved.
+
 ### Inspect and save a rectangle
 
 On the bundled map above, use two opposite corner node IDs to select every grid cell inside the rectangle, including its edges. For example, N3 and N7 enclose N3, N4, N6 and N7. You can give the corners in either order. Supplying the same node twice selects one cell.

@@ -43,6 +43,10 @@ Use `codex plugin remove chemspace-copilot@chemspace-local` or `claude plugin un
 
 For a manually managed MCP installation, sample client configurations are in `examples/mcp/claude_code.json` and `examples/mcp/codex.toml`. A developer who already registered the source checkout directly can continue using `chemspace-copilot@personal` in Codex or `chemspace-copilot@chemspace` in Claude Code. Choose one installation method per client to keep the tool list clear.
 
+## See a selection’s structures
+
+In the source chat, ask **“Open my saved N7 selection and show its two stereoisomers with their compound and batch IDs. Save an offline contact sheet and individual structure PNGs in a new folder called n7-drawings.”** The sheet includes A/A1, B/B1 and their original assay observations. From the CLI, use `chemspace-explorer get --selection "$selection_ref" --structures-dir ./n7-drawings` and open `n7-drawings/index.html`. [Structure drawing and paging options](../../docs/getting-started/explorer.md#download-2-d-structure-drawings)
+
 ## Select a rectangular region
 
 In a fresh Codex or Claude Code chat, ask **“Import the bundled explorer-v1 example, open its map, then inspect the rectangle from N3 to N7. Show the original assay values with their units and qualifiers, and save that rectangle as Upper left.”** These opposite corners include N3, N4, N6 and N7. Expect three compound/batch records and four observations, including `r02 < 10 nM`. You can also use `chemspace-explorer inspect --map "$map_ref" --region N3 N7` in the source session. [Save and verify the same region from the CLI](../../docs/getting-started/explorer.md#inspect-and-save-a-rectangle)

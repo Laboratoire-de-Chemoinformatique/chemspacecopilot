@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import tempfile
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from importlib.metadata import version
 from importlib.util import find_spec
 from pathlib import Path
@@ -126,6 +126,12 @@ def add_commands(commands):
     for command in (inspector, getter):
         command.add_argument("--cursor", type=int, default=0)
         command.add_argument("--limit", type=int, default=100)
+        command.add_argument(
+            "--structures-dir",
+            type=Path,
+            metavar="DIR",
+            help="Save drawings for up to four structure records on this page, a JSON index and an offline HTML sheet.",
+        )
     compare = actions.add_parser("compare", help="Compare two selections on the same map.")
     compare.add_argument("--left", required=True)
     compare.add_argument("--right", required=True)
@@ -239,35 +245,37 @@ def _column_mapping(path):
     return mapping
 
 
-def _with_downloads(run, result, paths: dict[str, Path | None]) -> dict:
+def _artifact_files(run, result, paths):
     from cs_copilot.explorer.artifacts import ExplorerStore
 
     store = ExplorerStore(run)
-    with ExitStack() as cleanup:
-        linked = []
-        staged = {}
-        for key, path in paths.items():
-            if path is None:
-                continue
-            destination = path.expanduser().absolute()
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            temp_dir = cleanup.enter_context(tempfile.TemporaryDirectory(dir=destination.parent))
-            source = Path(temp_dir, "download")
-            source.write_bytes(store.read(result[key]))
-            staged[key] = (source, destination)
-        try:
-            for source, dest in staged.values():
-                # Hard-linking a complete file in the same filesystem atomically refuses collisions.
-                os.link(source, dest)
-                linked.append((source, dest))
-        except OSError:
-            for source, dest in linked:
-                if dest.exists() and dest.samefile(source):
-                    dest.unlink()
-            raise
-    if staged:
-        result["downloaded"] = {key: str(dest) for key, (_, dest) in staged.items()}
+    for key, path in paths.items():
+        if path is not None:
+            yield key, path, store.read(result[key])
+
+
+def _with_downloads(run, result, paths: dict[str, Path | None]) -> dict:
+    from .structure_downloads import publish_new_files
+
+    if downloaded := publish_new_files(_artifact_files(run, result, paths)):
+        result["downloaded"] = downloaded
     return result
+
+
+def _page_output(run, result, args):
+    html = getattr(args, "html", None)
+    if args.structures_dir is None:
+        return _with_downloads(run, result, {"view_ref": html}) if html is not None else result
+
+    from .structure_downloads import save_structure_page
+
+    return save_structure_page(
+        result,
+        args.structures_dir,
+        cursor=args.cursor,
+        limit=args.limit,
+        additional_files=_artifact_files(run, result, {"view_ref": html}),
+    )
 
 
 def _export_paths(directory):
@@ -482,7 +490,7 @@ def execute(args, *, distribution="cs-copilot") -> dict:
                     run, result, {"figure_ref": args.figure, "view_ref": args.html}
                 )
             if args.action == "inspect":
-                return service.inspect_view(
+                result = service.inspect_view(
                     run,
                     args.map,
                     nodes=args.nodes,
@@ -490,7 +498,9 @@ def execute(args, *, distribution="cs-copilot") -> dict:
                     region=args.region,
                     cursor=args.cursor,
                     limit=args.limit,
+                    include_depictions=args.structures_dir is not None,
                 )
+                return _page_output(run, result, args)
             if args.action == "save":
                 result = service.save_selection(
                     run,
@@ -507,8 +517,9 @@ def execute(args, *, distribution="cs-copilot") -> dict:
                     args.selection,
                     cursor=args.cursor,
                     limit=args.limit,
+                    include_depictions=args.structures_dir is not None,
                 )
-                return _with_downloads(run, result, {"view_ref": args.html})
+                return _page_output(run, result, args)
             if args.action == "compare":
                 result = service.compare_selections(run, args.left, args.right)
                 if args.figure is not None:
