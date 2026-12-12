@@ -15,7 +15,7 @@ from cs_copilot.workflows import RunContext
 
 from .artifacts import ExplorerStore
 from .project_pins import _check_state_parent, _private, verified_selection
-from .service import _publish, read_selection_export
+from .service import _publish, _with_page_depictions, read_selection_export
 
 _PREFIX = "cscopilot://handoffs/"
 _TOKEN = re.compile(r"[a-f0-9]{64}")
@@ -190,15 +190,18 @@ def _verified_handoff(handoff_ref, *, cursor, limit, require_exports=False):
         yield run, actual, page, include_exports
 
 
-def open_handoff(handoff_ref: str, *, cursor: int = 0, limit: int = 100) -> dict:
+def open_handoff(
+    handoff_ref: str, *, cursor: int = 0, limit: int = 100, include_depictions: bool = False
+) -> dict:
     """Read one page of the shared selection without rebinding the active client's run."""
     with _verified_handoff(handoff_ref, cursor=cursor, limit=limit) as (
-        _,
+        source_run,
         actual,
         page,
         include_exports,
     ):
         result = {key: page[key] for key in _PAGE_FIELDS if key in page}
+        result = _with_page_depictions(source_run, result, include_depictions=include_depictions)
     if summary := page.get("map_summary"):
         result["selection_nodes"] = {
             "nodes": [

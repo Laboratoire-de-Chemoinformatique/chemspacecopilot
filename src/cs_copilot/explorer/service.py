@@ -164,11 +164,7 @@ def _key(row):
     return row["compound_id"], row["batch_id"]
 
 
-def _load_dataset(store, dataset_ref, *, verify_sources=False):
-    """Reconcile mapped and fitted interpretations; return the exact source bytes checked."""
-    dataset = _document(store, dataset_ref, "explorer_dataset")
-    if not verify_sources and "column_mapping" not in dataset:
-        return dataset, None
+def _registered_source_refs(store, dataset_ref, dataset):
     refs = dataset.get("source_refs")
     names = ["registry.csv", "assays.csv"]
     if isinstance(refs, dict) and "structures.sdf" in refs:
@@ -177,13 +173,21 @@ def _load_dataset(store, dataset_ref, *, verify_sources=False):
         raise ValueError("Unexpected original dataset source files")
     if store.describe(dataset_ref)["parents"] != [refs[name] for name in names]:
         raise ValueError("Original dataset files differ from the registered parents")
+    return {name: refs[name] for name in names}
+
+
+def _load_dataset(store, dataset_ref, *, verify_sources=False):
+    """Reconcile mapped and fitted interpretations; return the exact source bytes checked."""
+    dataset = _document(store, dataset_ref, "explorer_dataset")
+    if not verify_sources and "column_mapping" not in dataset:
+        return dataset, None
     originals = {}
     hashes = {}
-    for name in names:
-        info = store.describe(refs[name])
+    for name, ref in _registered_source_refs(store, dataset_ref, dataset).items():
+        info = store.describe(ref)
         if info["kind"] != "explorer_source":
             raise ValueError("Expected an original Explorer source file")
-        originals[name] = store.read(refs[name])  # Verifies bytes against the registered digest.
+        originals[name] = store.read(ref)  # Verifies bytes against the registered digest.
         hashes[name] = info["sha256"]
     mapping = dataset.get("column_mapping")
     snapshot = _dataset_snapshot(hashes, mapping)
@@ -541,6 +545,52 @@ def _page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset):
     return result
 
 
+def _verify_registry_smiles(store, dataset_ref, dataset, rows):
+    """Check only the candidate page identities against the original canonical registry."""
+    registry_ref = _registered_source_refs(store, dataset_ref, dataset)["registry.csv"]
+    info = store.describe(registry_ref)
+    hashes = dataset["source_sha256"]
+    if (
+        info["kind"] != "explorer_source"
+        or hashes.get("registry.csv") != info["sha256"]
+        or _dataset_snapshot(hashes, None) != dataset["snapshot_sha256"]
+    ):
+        raise ValueError("Original registry differs from the dataset snapshot")
+    expected = {_key(row): row["smiles"] for row in rows}
+    found = set()
+    data = store.read(registry_ref)
+    with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", newline="") as stream:
+        for original in csv.DictReader(stream, strict=True):
+            identity = _key(original)
+            if identity in expected:
+                if identity in found or original["smiles"] != expected[identity]:
+                    raise ValueError("Selected structure differs from the original registry record")
+                found.add(identity)
+    if found != expected.keys():
+        raise ValueError("Selected structure is missing from the original registry")
+
+
+def _with_page_depictions(run, page, *, include_depictions, dataset=None):
+    """Add images only after the read path has verified and scoped this exact page."""
+    if type(include_depictions) is not bool:
+        raise ValueError("include_depictions must be a boolean")
+    if not include_depictions:
+        return page
+    from .depiction import MAX_RECORDS, depict_page
+
+    rows = page["compounds"]
+    if rows and "projection_ref" not in page:
+        store = ExplorerStore(run)
+        if dataset is None:
+            dataset = _document(store, page["dataset_ref"], "explorer_dataset")
+        # Mapped and fitted readers already reconciled the canonical rows with
+        # the registered source files while opening the map. Original v1 maps
+        # need only the registry here, without parsing unrelated structures.
+        if "column_mapping" not in dataset:
+            _verify_registry_smiles(store, page["dataset_ref"], dataset, rows[:MAX_RECORDS])
+    return {**page, "depictions": depict_page(rows)}
+
+
 def inspect_view(
     run: RunContext,
     map_ref: str,
@@ -550,11 +600,13 @@ def inspect_view(
     region: list[str] | None = None,
     cursor: int = 0,
     limit: int = 100,
+    include_depictions: bool = False,
 ) -> dict:
     map_doc, dataset, rows, assays, _, region_metadata = _load_population(
         ExplorerStore(run), map_ref, nodes=nodes, compounds=compounds, region=region
     )
-    return {**_page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset), **region_metadata}
+    page = {**_page(run, map_ref, map_doc, rows, assays, cursor, limit, dataset), **region_metadata}
+    return _with_page_depictions(run, page, include_depictions=include_depictions, dataset=dataset)
 
 
 def _membership(snapshot, rows, assays):
@@ -677,17 +729,19 @@ def get_selection(
     *,
     cursor: int = 0,
     limit: int = 100,
+    include_depictions: bool = False,
 ) -> dict:
     (selection, map_doc, dataset, rows, assays), _, region_metadata = _saved(
         ExplorerStore(run), selection_ref
     )
-    return {
+    page = {
         **_page(run, selection["map_ref"], map_doc, rows, assays, cursor, limit, dataset),
         **region_metadata,
         "view_ref": selection.get("view_ref"),
         "selection_ref": selection_ref,
         "membership_sha256": selection["membership_sha256"],
     }
+    return _with_page_depictions(run, page, include_depictions=include_depictions, dataset=dataset)
 
 
 def compare_selections(run: RunContext, left_ref: str, right_ref: str) -> dict:
