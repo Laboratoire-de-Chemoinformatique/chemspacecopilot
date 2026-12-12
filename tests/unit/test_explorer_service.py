@@ -16,6 +16,7 @@ from cs_copilot.explorer.service import (
     import_dataset,
     inspect_view,
     open_map,
+    read_selection_export,
     save_selection,
 )
 from cs_copilot.workflows import RunContext
@@ -108,6 +109,32 @@ def test_arbitrary_input_computes_descriptor_map(run):
     ]
     with pytest.raises(ValueError, match="Invalid cursor"):
         inspect_view(run, mapped["map_ref"], limit=0)
+
+
+def test_read_selection_export_preserves_csv_layout_and_original_sd_blocks(run):
+    registry, _, sdf = source()
+    header = b"note,unit,observation_id,compound_id,batch_id,assay_id,endpoint,relation,value"
+    selected = b'"two lines,\r\nquoted",nM,01,A,A1,assay,IC50,<,010'
+    other = b"private outside record,nM,02,C,C1,assay,IC50,=,15"
+    raw_csv = b"\xef\xbb\xbf" + b"\r\n".join((header, selected, other, b""))
+    dataset = import_dataset(run, registry, raw_csv, sdf)
+    mapped = open_map(run, dataset["dataset_ref"])
+    first_sd_block = sdf.split(b"$$$$\n", 1)[0] + b"$$$$\n"
+
+    for compounds, selected_csv, selected_sdf in (
+        (["A"], selected + b"\n", first_sd_block),
+        ([], b"", b""),
+    ):
+        saved = save_selection(run, mapped["map_ref"], compounds=compounds)
+        reference = saved["selection_ref"]
+        before = tuple(event.event_id for event in run.events)
+        rendered = read_selection_export(run, reference)
+        assert rendered == {"csv": header + b"\n" + selected_csv, "sdf": selected_sdf}
+        run.refresh()
+        assert tuple(event.event_id for event in run.events) == before
+        normal = export_selection(run, reference)
+        store = ExplorerStore(run)
+        assert {kind: store.read(normal[f"{kind}_ref"]) for kind in rendered} == rendered
 
 
 def test_reference_summary_reopens_with_full_membership_on_every_page(run):

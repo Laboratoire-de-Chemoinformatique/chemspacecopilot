@@ -523,29 +523,51 @@ def compare_selections(run: RunContext, left_ref: str, right_ref: str) -> dict:
     }
 
 
-def export_selection(run: RunContext, selection_ref: str) -> dict:
-    store = ExplorerStore(run)
-    selection, map_doc, dataset, rows, assays = _saved(store, selection_ref)
-    sources = dataset["source_refs"]
-    header = next(
-        csv.reader(io.StringIO(store.read(sources["assays.csv"]).decode("utf-8-sig"), newline=""))
-    )
+def _encode_selection_files(rows, assays, assays_csv: bytes, structures_sdf: bytes | None):
+    header = next(csv.reader(io.StringIO(assays_csv.decode("utf-8-sig"), newline="")))
     output = io.StringIO(newline="")
     writer = csv.DictWriter(output, fieldnames=header, lineterminator="\n")
     writer.writeheader()
     writer.writerows(assays)
-    sdf = export_structures(
-        rows, store.read(sources["structures.sdf"]) if "structures.sdf" in sources else None
+    return {
+        "csv": output.getvalue().encode("utf-8"),
+        "sdf": export_structures(rows, structures_sdf),
+    }
+
+
+def _load_selection_export(store, selection_ref):
+    records = _saved(store, selection_ref)
+    _, _, dataset, rows, assays = records
+    sources = dataset["source_refs"]
+    encoded = _encode_selection_files(
+        rows,
+        assays,
+        store.read(sources["assays.csv"]),
+        store.read(sources["structures.sdf"]) if "structures.sdf" in sources else None,
+    )
+    return records, encoded
+
+
+def read_selection_export(run: RunContext, selection_ref: str) -> dict[str, bytes]:
+    """Read the saved membership and serialize its CSV and SDF without publishing artifacts."""
+    _, encoded = _load_selection_export(ExplorerStore(run), selection_ref)
+    return encoded
+
+
+def export_selection(run: RunContext, selection_ref: str) -> dict:
+    store = ExplorerStore(run)
+    (selection, map_doc, dataset, rows, assays), encoded = _load_selection_export(
+        store, selection_ref
     )
     csv_ref = store.put(
         "explorer_assay_export",
-        output.getvalue().encode("utf-8"),
+        encoded["csv"],
         mime_type="text/csv",
         parents=(selection_ref,),
     )
     sdf_ref = store.put(
         "explorer_structure_export",
-        sdf,
+        encoded["sdf"],
         mime_type="chemical/x-mdl-sdfile",
         parents=(selection_ref,),
     )

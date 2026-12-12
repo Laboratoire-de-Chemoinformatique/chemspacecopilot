@@ -2,6 +2,9 @@
 
 import argparse
 import asyncio
+import base64
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -65,7 +68,29 @@ async def call(client, name, **args):
     return result.structuredContent["data"]
 
 
-async def check_local_handoff(command, writer_dir, reader_dir, home, workspace, saved):
+async def read_bytes(client, ref):
+    [item] = (await client.read_resource(ref)).contents
+    return (
+        item.text.encode("utf-8")
+        if hasattr(item, "text")
+        else base64.b64decode(item.blob, validate=True)
+    )
+
+
+def source_snapshot(directory):
+    return {
+        path.relative_to(directory): (
+            path.stat().st_mtime_ns,
+            hashlib.sha256(path.read_bytes()).digest(),
+        )
+        for path in directory.rglob("*")
+        if path.is_file()
+    }
+
+
+async def check_local_handoff(
+    command, writer_dir, reader_dir, home, workspace, saved, expected_files
+):
     async with connect(
         command,
         writer_dir,
@@ -81,6 +106,17 @@ async def check_local_handoff(command, writer_dir, reader_dir, home, workspace, 
         handoff = shared["handoff_ref"]
         assert re.fullmatch(r"cscopilot://handoffs/[0-9a-f]{64}", handoff)
         assert shared["membership_sha256"] == saved["membership_sha256"]
+        export_grant = await call(
+            writer,
+            "explorer_share_selection",
+            selection_ref=saved["selection_ref"],
+            include_exports=True,
+        )
+        assert export_grant["include_exports"] and export_grant["handoff_ref"] != handoff
+
+    source_dir = workspace / "sessions" / saved["session_id"]
+    before = source_snapshot(source_dir)
+    assert before
 
     # This client starts after the publisher exits. The reference is the only
     # information supplied from the publisher; no run or producer session is bound.
@@ -114,6 +150,47 @@ async def check_local_handoff(command, writer_dir, reader_dir, home, workspace, 
         assert [row["observation_id"] for row in last["observations"]] == ["r03"]
         assert last["next_cursor"] is None
 
+    async with connect(
+        command,
+        reader_dir,
+        home,
+        "--local-handoffs",
+        workspace_env=workspace,
+        session="export-recipient",
+    ) as recipient:
+        denied = await recipient.call_tool("explorer_export_handoff", {"handoff_ref": handoff})
+        assert not denied.isError and denied.structuredContent["status"] == "error"
+        exported = await call(
+            recipient, "explorer_export_handoff", handoff_ref=export_grant["handoff_ref"]
+        )
+        assert (
+            exported["session_id"] == "export-recipient" and exported["run_id"] != saved["run_id"]
+        )
+        owner = f"cscopilot://runs/{exported['run_id']}/artifacts/"
+        for kind in ("manifest", "provenance", "csv", "sdf"):
+            assert exported[f"{kind}_ref"].startswith(owner)
+        manifest = json.loads(await read_bytes(recipient, exported["manifest_ref"]))
+        assert manifest["source"] == {
+            key: shared[key]
+            for key in (
+                "session_id",
+                "run_id",
+                "selection_ref",
+                "selection_sha256",
+                "membership_sha256",
+            )
+        }
+        assert manifest["counts"] == saved["counts"] and "population_accounting" not in manifest
+        assert manifest["provenance_ref"] == exported["provenance_ref"]
+        receipt = json.loads(await read_bytes(recipient, manifest["provenance_ref"]))
+        assert receipt["source"] == manifest["source"]
+        for kind, expected in expected_files.items():
+            assert manifest[f"{kind}_ref"] == exported[f"{kind}_ref"]
+            data = await read_bytes(recipient, exported[f"{kind}_ref"])
+            assert data == expected
+            assert hashlib.sha256(data).hexdigest() == manifest["output_sha256"][kind]
+    assert source_snapshot(source_dir) == before
+
 
 async def roundtrip(command, root):
     home = root / "home"
@@ -141,7 +218,9 @@ async def roundtrip(command, root):
         exported = await call(
             writer, "explorer_export_selection", selection_ref=saved["selection_ref"]
         )
-        assert exported["sdf_ref"] and exported["csv_ref"]
+        expected_files = {
+            kind: await read_bytes(writer, exported[f"{kind}_ref"]) for kind in ("csv", "sdf")
+        }
     async with connect(
         command,
         reader_dir,
@@ -174,7 +253,9 @@ async def roundtrip(command, root):
             doc = await reader.call_tool("fetch", {"id": identifier})
             assert not doc.isError and doc.structuredContent["text"], doc.content
         assert not (await reader.list_prompts()).prompts
-    await check_local_handoff(command, writer_dir, reader_dir, home, workspace, saved)
+    await check_local_handoff(
+        command, writer_dir, reader_dir, home, workspace, saved, expected_files
+    )
 
 
 def main():
@@ -228,7 +309,7 @@ def main():
         asyncio.run(roundtrip(args.command, root))
         print(
             "Verified installed Explorer MCP profiles, saved selection, export, Apps resource "
-            "and local handoff between independent client sessions."
+            "and recipient-owned handoff export between independent client sessions."
         )
 
 
