@@ -88,7 +88,9 @@ class _CodexRpc:
 
 
 @asynccontextmanager
-async def codex_tools(command, project, env, *, plugin_id=PLUGIN, expected_tools=EXPLORER_TOOLS):
+async def codex_tools(
+    command, project, env, *, plugin_id=PLUGIN, expected_tools=EXPLORER_TOOLS, other_than_run=None
+):
     with (project / "app-server.stderr").open("w") as log:
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -117,6 +119,14 @@ async def codex_tools(command, project, env, *, plugin_id=PLUGIN, expected_tools
             assert len(servers) == 1, [(s["name"], s.get("runtimeStatus")) for s in status["data"]]
             [server] = servers
             assert set(server["tools"]) == expected_tools
+            if other_than_run is not None:
+                [manifest_uri] = [
+                    item["uri"]
+                    for item in server["resources"]
+                    if item["uri"].startswith("cscopilot://runs/")
+                    and item["uri"].endswith("/manifest.json")
+                ]
+                assert manifest_uri != f"cscopilot://runs/{other_than_run}/manifest.json"
 
             async def invoke(tool, **arguments):
                 reply = await rpc.call(

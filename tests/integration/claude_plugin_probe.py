@@ -41,11 +41,13 @@ def _stream(message, block, reason):
 
 
 class _SelectionTurn:
-    def __init__(self, map_ref):
+    def __init__(self, map_ref, *, share=False):
         self.map_ref = map_ref
         self.operations = (
             ["save_selection"] if map_ref else ["import_dataset", "open_map", "save_selection"]
         )
+        if share:
+            self.operations.append("share_selection")
         self.results = {}
         self.error = None
 
@@ -85,12 +87,16 @@ class _SelectionTurn:
                 }
             elif op == "open_map":
                 args = {"dataset_ref": self.results["import_dataset"]["dataset_ref"]}
+            elif op == "share_selection":
+                args = {"selection_ref": self.results["save_selection"]["selection_ref"]}
             else:
                 args = {
                     "map_ref": self.map_ref or self.results["open_map"]["map_ref"],
                     "nodes": ["N7"],
                 }
             return {"type": "tool_use", "id": call_id, "name": name, "input": args}
+        if "share_selection" in self.results:
+            return {"type": "text", "text": self.results["share_selection"]["handoff_ref"]}
         return {"type": "text", "text": "Selection saved."}
 
 
@@ -228,6 +234,10 @@ def _prompt(binary, project, env, turn, *, expected_tools=None):
                 if turn.map_ref
                 else "Use ChemSpace Copilot to import the bundled registry, open its map and save node N7."
             )
+            if "share_selection" in turn.operations:
+                prompt += (
+                    " Explicitly share the saved selection and give me its local handoff reference."
+                )
             send(
                 {
                     "type": "user",
@@ -240,6 +250,7 @@ def _prompt(binary, project, env, turn, *, expected_tools=None):
             assert result["subtype"] == "success" and not result.get("is_error"), result.get(
                 "result"
             )
+            return result["result"]
         finally:
             proc.terminate()
             try:

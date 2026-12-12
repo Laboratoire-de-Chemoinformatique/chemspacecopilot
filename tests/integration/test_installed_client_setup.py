@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -16,10 +17,12 @@ from .claude_plugin_probe import _messages, _prompt, _SelectionTurn
 from .test_codex_medchaimist import EXPLORER_TOOLS, codex_tools
 
 PLUGIN = "chemspace-copilot@chemspace-local"
+LOCAL_TOOLS = EXPLORER_TOOLS | {"explorer_share_selection", "explorer_open_handoff"}
 READONLY_TOOLS = {
     "explorer_inspect_view",
     "explorer_get_selection",
     "explorer_compare_selections",
+    "explorer_open_handoff",
     "search",
     "fetch",
 }
@@ -162,13 +165,13 @@ def _check_installed_commands(root, cli):
         assert Path(spec["command"]) == Path(server).absolute()
 
 
-def _save_with_configured_claude(claude, project, env, map_ref):
-    turn = _SelectionTurn(map_ref)
+def _share_with_configured_claude(claude, project, env):
+    turn = _SelectionTurn(None, share=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), _messages(turn)) as host:
         thread = threading.Thread(target=host.serve_forever, daemon=True)
         thread.start()
         try:
-            _prompt(
+            reply = _prompt(
                 claude,
                 project,
                 {
@@ -178,13 +181,16 @@ def _save_with_configured_claude(claude, project, env, map_ref):
                     "ENABLE_TOOL_SEARCH": "false",
                 },
                 turn,
-                expected_tools=EXPLORER_TOOLS,
+                expected_tools=LOCAL_TOOLS,
             )
         finally:
             host.shutdown()
             thread.join(timeout=5)
     assert not turn.error, turn.error
-    return turn.results["save_selection"]
+    assert list(turn.results) == turn.operations
+    # Pass on the reference visible in the native Claude reply.
+    assert reply.strip() == turn.results["share_selection"]["handoff_ref"]
+    return turn.results["save_selection"], reply.strip()
 
 
 def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_path):
@@ -213,18 +219,11 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
         == "local-test"
     )
 
-    # Seed only the input and map with the wheel; both host connections below
-    # must locate that same dataset with CHEMSPACE_WORKSPACE entirely unset.
-    session = "installed-client-setup"
-    commands = [cli, "explorer", "--workspace", str(workspace), "--session-id", session]
-    imported = json.loads(_run([*commands, "import", "--reference"], project, env).stdout)
-    mapped = json.loads(
-        _run([*commands, "map", "--dataset", imported["dataset_ref"]], project, env).stdout
-    )
-    scoped = {**env, "SESSION_ID": session, "CS_COPILOT_RUN_ID": imported["run_id"]}
-    saved = _save_with_configured_claude(claude, project, scoped, mapped["map_ref"])
-    assert saved["map_ref"] == mapped["map_ref"]
-    assert saved["session_id"] == session and saved["run_id"] == imported["run_id"]
+    assert {"CHEMSPACE_WORKSPACE", "SESSION_ID", "CS_COPILOT_RUN_ID"}.isdisjoint(env)
+    saved, handoff = _share_with_configured_claude(claude, project, env)
+    assert re.fullmatch(r"cscopilot://handoffs/[0-9a-f]{64}", handoff)
+    assert (workspace / "sessions" / saved["session_id"]).is_dir()
+    scoped = {**env, "SESSION_ID": saved["session_id"], "CS_COPILOT_RUN_ID": saved["run_id"]}
 
     async def open_in_codex(profile_env, expected_tools):
         async with codex_tools(
@@ -239,7 +238,7 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
             artifact = json.loads(await read_resource(saved["selection_ref"]))
             assert artifact["membership_sha256"] == row["membership_sha256"]
 
-    asyncio.run(open_in_codex(scoped, EXPLORER_TOOLS))
+    asyncio.run(open_in_codex(scoped, LOCAL_TOOLS))
     readonly = {**scoped, "CS_COPILOT_MCP_PROFILE": "explorer-readonly"}
     _prompt(
         claude,
@@ -249,6 +248,45 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
         expected_tools=READONLY_TOOLS,
     )
     asyncio.run(open_in_codex(readonly, READONLY_TOOLS))
+    # This project has never been opened in either client. The plugin receives
+    # just the handoff that Claude shared; discovery independently identifies its run.
+    receiver = tmp_path / "fresh Codex project"
+    receiver.mkdir()
+
+    async def open_shared():
+        async with codex_tools(
+            [codex],
+            receiver,
+            env,
+            plugin_id=PLUGIN,
+            expected_tools=LOCAL_TOOLS,
+            other_than_run=saved["run_id"],
+        ) as (invoke, _):
+            return await invoke("explorer_open_handoff", handoff_ref=handoff)
+
+    reopened = asyncio.run(open_shared())
+    assert reopened["handoff_ref"] == handoff
+    assert reopened["selection_ref"] == saved["selection_ref"]
+    assert reopened["membership_sha256"] == saved["membership_sha256"]
+    assert reopened["selection_nodes"] == {
+        "nodes": [{"node": "N7", "compound_count": 2}],
+        "complete": True,
+    }
+    assert reopened["counts"] == {
+        "source_compounds": 2,
+        "structure_records": 2,
+        "assay_observations": 3,
+    }
+    assert [(r["compound_id"], r["batch_id"]) for r in reopened["compounds"]] == [
+        ("A", "A1"),
+        ("B", "B1"),
+    ]
+    assert reopened["observations"] == saved["observations"]
+    assert [
+        (r["observation_id"], r["relation"], r["value"], r["unit"])
+        for r in reopened["observations"]
+    ] == [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM"), ("r03", "=", "20", "nM")]
+    assert not (receiver / "data").exists()
     assert not (project / "data").exists()
 
 
