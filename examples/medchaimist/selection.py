@@ -6,9 +6,11 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -183,13 +185,44 @@ def read_selection(selection_ref, cursor, limit, *, include_depictions=False):
 def compare_selections(left_ref, right_ref):
     if any(ref.startswith("cscopilot://handoffs/") for ref in (left_ref, right_ref)):
         raise ValueError(
-            "Compare two saved selection references from the same source run and map. A local handoff authorizes one selection only."
+            "Compare two saved selection references from the same source run and map. Use compare-handoffs with two local handoff links."
         )
     result = _call_explorer(
         "explorer_compare_selections", {"left_ref": left_ref, "right_ref": right_ref}
     )
     if (result.get("left_ref"), result.get("right_ref")) != (left_ref, right_ref):
         raise ValueError("ChemSpace returned different comparison references")
+    return result
+
+
+def compare_handoffs(left, right):
+    if left is None and right is None:
+        if sys.stdin.isatty():
+            from getpass import getpass
+
+            left, right = getpass("Left handoff link: "), getpass("Right handoff link: ")
+        else:
+            left, right = (sys.stdin.readline().rstrip("\r\n") for _ in range(2))
+    if not all(
+        isinstance(ref, str) and re.fullmatch(r"cscopilot://handoffs/[0-9a-f]{64}", ref)
+        for ref in (left, right)
+    ):
+        raise ValueError("Provide two complete local handoff links for selections on the same map.")
+    try:
+        result = _call_explorer(
+            "explorer_compare_handoffs", {"left_handoff_ref": left, "right_handoff_ref": right}
+        )
+    except RuntimeError as error:
+        raise ValueError(
+            str(error).replace(left, "[private handoff]").replace(right, "[private handoff]")
+        ) from None
+    wire = json.dumps(result)
+    if any(ref in wire for ref in (left, right)):
+        raise ValueError("The comparison response unexpectedly included a private handoff link.")
+    if "selection_nodes" not in result or "comparison_map" in result:
+        raise ValueError(
+            "The server did not return a comparison scoped to the two shared selections."
+        )
     return result
 
 
@@ -412,7 +445,60 @@ def _comparison_grid(summary):
     return [item for item in (plot, table) if item]
 
 
-def show_comparison(data):
+def _handoff_tables(data):
+    from medchaimist.tools.spec import MAX_TABLE_ROWS
+
+    shared = data["structure_records"]["both"]
+    tables = [
+        _source_table(
+            [
+                {"Compound": value}
+                for value in data["source_compounds"]["both"]["preview"][:MAX_TABLE_ROWS]
+            ],
+            data["source_compounds"]["both"]["count"],
+            "Shared compounds",
+        ),
+        _source_table(
+            [
+                {"Compound": compound, "Batch": batch}
+                for compound, batch in shared["preview"][:MAX_TABLE_ROWS]
+            ],
+            shared["count"],
+            "Shared compound/batch records",
+        ),
+        _source_table(
+            [
+                {"Observation": value}
+                for value in data["observations"]["both"]["preview"][:MAX_TABLE_ROWS]
+            ],
+            data["observations"]["both"]["count"],
+            "Shared assay observations",
+        ),
+    ]
+    nodes = data["selection_nodes"]
+    if nodes["count_unit"] != "distinct_source_compounds":
+        raise ValueError("Expected distinct source-compound counts per selected node.")
+    rows = [
+        {
+            "Node": n["node"],
+            "Left": n["left_compounds"],
+            "Right": n["right_compounds"],
+            "Shared": n["both_compounds"],
+            "Union": n["union_compounds"],
+        }
+        for n in nodes["nodes"][:MAX_TABLE_ROWS]
+    ]
+    tables.append(
+        _source_table(
+            rows,
+            nodes["total_nodes"],
+            "Distinct compounds in nodes occupied by either shared selection",
+        )
+    )
+    return [t for t in tables if t]
+
+
+def show_comparison(data, *, handoffs=False):
     from medchaimist.tools.spec import table
 
     if "source_compounds" not in data or "left_membership_sha256" not in data:
@@ -443,7 +529,9 @@ def show_comparison(data):
     caption = "Totals across both saved selections" + (f" · {sides}" if sides else "")
     artifacts = [table(totals, caption=caption)]
     summary = data.get("comparison_map")
-    if summary:
+    if handoffs:
+        artifacts.extend(_handoff_tables(data))
+    elif summary:
         artifacts.extend(_comparison_grid(summary))
     receipt = {
         key: data[key]
@@ -459,6 +547,10 @@ def show_comparison(data):
         )
     }
     receipt.update({key: data[key] for key in ("left_label", "right_label") if data.get(key)})
+    if handoffs:
+        for side in ("left", "right"):
+            key = f"{side}_selection_sha256"
+            receipt[key] = data[key]
     if summary:
         receipt["map_method"] = summary["method"]
         receipt.update(
@@ -476,13 +568,22 @@ def show_comparison(data):
     )
     counts = totals[0]
     detail = f"The left and right selections contain {counts['Left']} and {counts['Right']} distinct compound IDs. They share {counts['Shared']}."
-    if not summary:
+    if handoffs:
+        detail += f" The two selections occupy {_count(data['selection_nodes']['total_nodes'], 'distinct map node')}."
+    elif not summary:
         detail += " Source grid coordinates are unavailable."
     args = {key: data[key] for key in ("left_ref", "right_ref")}
+    tool = "explorer_compare_selections"
+    if handoffs:
+        tool = "explorer_compare_handoffs"
+        args = {
+            "left_handoff_ref": "[private local handoff]",
+            "right_handoff_ref": "[private local handoff]",
+        }
     session = _workbench_session(
-        "ChemSpace selection comparison",
+        "ChemSpace shared selection comparison" if handoffs else "ChemSpace selection comparison",
         detail,
-        "explorer_compare_selections",
+        tool,
         args,
         data["map_ref"],
         artifacts,
@@ -661,11 +762,18 @@ def main():
     compare = commands.add_parser("compare", help="Compare saved selections on the same source map")
     compare.add_argument("left_ref")
     compare.add_argument("right_ref")
-    compare.add_argument(
-        "--show",
-        action="store_true",
-        help="Save the comparison to a new local MedChAImist workbench session",
+    shared_compare = commands.add_parser(
+        "compare-handoffs",
+        help="Compare two local handoffs from the same map; omit links for private input.",
     )
+    shared_compare.add_argument("left_handoff_ref", nargs="?")
+    shared_compare.add_argument("right_handoff_ref", nargs="?")
+    for action in (compare, shared_compare):
+        action.add_argument(
+            "--show",
+            action="store_true",
+            help="Save the comparison to a new local MedChAImist workbench session",
+        )
     show = commands.add_parser(
         "show", help="Import a saved selection into a new MedChAImist workbench session"
     )
@@ -700,10 +808,15 @@ def main():
             )
         elif args.action == "show":
             result = show_selection(args.selection_ref, include_depictions=args.include_depictions)
-        elif args.action == "compare":
-            result = compare_selections(args.left_ref, args.right_ref)
+        elif args.action in {"compare", "compare-handoffs"}:
+            handoffs = args.action == "compare-handoffs"
+            result = (
+                compare_handoffs(args.left_handoff_ref, args.right_handoff_ref)
+                if handoffs
+                else compare_selections(args.left_ref, args.right_ref)
+            )
             if args.show:
-                result = show_comparison(result)
+                result = show_comparison(result, handoffs=handoffs)
         elif args.action == "share":
             arguments = {"selection_ref": args.selection_ref}
             if args.include_exports:

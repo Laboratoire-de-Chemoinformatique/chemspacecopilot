@@ -182,6 +182,135 @@ def test_comparison_rejects_local_handoff_without_opening_it(tmp_path):
     not os.getenv("MEDCHAIMIST_PYTHON"),
     reason="Set MEDCHAIMIST_PYTHON to the installed host interpreter",
 )
+def test_medchaimist_compares_only_the_two_granted_populations(tmp_path, monkeypatch):
+    from cs_copilot.examples.explorer import reference_inputs
+    from cs_copilot.explorer.handoff import share_selection
+    from cs_copilot.explorer.service import import_dataset, inspect_view, open_map, save_selection
+    from cs_copilot.workflows import RunContext
+
+    workspace = tmp_path / "private chemspace"
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    run = RunContext.create("mcp-session", session_id="grant-source")
+    registry, assays, _ = reference_inputs()
+    registry += b"UNSHARED,same-cell,CCO\nDISTANT,other-cell,CCCCCCCCCCCC\n"
+    assays += b"extra-r1,UNSHARED,same-cell,other,IC50,=,42,nM\n"
+    dataset = import_dataset(run, registry, assays)
+    mapped = open_map(run, dataset["dataset_ref"])
+    map_ref = mapped["map_ref"]
+    source = inspect_view(run, map_ref)
+    assert {
+        n["node"]: n["total_compounds"]
+        for n in source["map_summary"]["cells"]
+        if n["total_compounds"]
+    } == {"N0": 4, "N6": 1}
+    left = save_selection(run, map_ref, compounds=["A", "B"])
+    right = save_selection(run, map_ref, compounds=["B", "C"])
+    grants = [
+        share_selection(run, saved["selection_ref"])["handoff_ref"] for saved in (left, right)
+    ]
+    marks = list(run.refresh().artifacts)
+    interpreter, host_env = native_host(tmp_path, workspace, left, os.environ)
+    server = json.loads(host_env["MCP_SERVERS_JSON"])["chemspace-explorer"]["command"]
+    reader = config(workspace, None, None, server, "--local-handoffs")
+    assert reader["chemspace-explorer"]["args"] == [
+        "--profile",
+        "explorer-readonly",
+        "--local-handoffs",
+    ]
+    host_env["MCP_SERVERS_JSON"] = json.dumps(reader)
+    for key in ("SESSION_ID", "CS_COPILOT_RUN_ID", "CHEMSPACE_WORKSPACE"):
+        host_env.pop(key, None)
+    command = [str(EXAMPLE), "compare-handoffs"]
+    private_input = "\n".join(grants) + "\n"
+    result = run_host_command(tmp_path, interpreter, host_env, command, input_text=private_input)
+    assert (result["left_ref"], result["right_ref"]) == (
+        left["selection_ref"],
+        right["selection_ref"],
+    )
+    assert (result["left_membership_sha256"], result["right_membership_sha256"]) == (
+        left["membership_sha256"],
+        right["membership_sha256"],
+    )
+    assert [
+        result[key]["both"]["preview"]
+        for key in ("source_compounds", "structure_records", "observations")
+    ] == [["B"], [["B", "B1"]], ["r03"]]
+    assert result["selection_nodes"]["nodes"] == [
+        {
+            "node": "N0",
+            "left_compounds": 2,
+            "right_compounds": 2,
+            "both_compounds": 1,
+            "union_compounds": 3,
+        }
+    ]
+    assert result["selection_nodes"]["total_nodes"] == 1
+    shown = run_host_command(
+        tmp_path, interpreter, host_env, [*command, "--show"], input_text=private_input
+    )
+    assert [(r["Left"], r["Right"], r["Shared"]) for r in shown["totals"]] == [
+        (2, 2, 1),
+        (2, 2, 1),
+        (3, 2, 1),
+    ]
+    loaded = run_host_command(
+        tmp_path,
+        interpreter,
+        host_env,
+        [
+            "-c",
+            "import json,sys,dataclasses; from medchaimist.session import store; "
+            "print(json.dumps(dataclasses.asdict(store.load(sys.argv[1]))))",
+            shown["thread_id"],
+        ],
+    )
+    events = loaded["turns"][0]["events"]
+    tables = {
+        e["data"]["data"]["caption"].split(" · ")[0]: e["data"]["data"]["rows"]
+        for e in events
+        if e["type"] == "artifact" and e["data"]["kind"] == "table"
+    }
+    assert tables["Shared compounds"] == [{"Compound": "B"}]
+    assert tables["Shared compound/batch records"] == [{"Compound": "B", "Batch": "B1"}]
+    assert tables["Shared assay observations"] == [{"Observation": "r03"}]
+    assert tables["Distinct compounds in nodes occupied by either shared selection"] == [
+        {"Node": "N0", "Left": 2, "Right": 2, "Shared": 1, "Union": 3}
+    ]
+    rendered = json.dumps([result, shown, loaded])
+    assert not any(
+        value in rendered
+        for value in (
+            *grants,
+            "cscopilot://handoffs/",
+            "UNSHARED",
+            "DISTANT",
+            "extra-r1",
+            '"N6"',
+            "comparison_map",
+            "total_compounds",
+        )
+    )
+    assert list(run.refresh().artifacts) == marks
+
+    missing = "cscopilot://handoffs/" + "0" * 64
+    denied = subprocess.run(
+        [interpreter, *command, "--show"],
+        input=f"{grants[0]}\n{missing}\n",
+        cwd=tmp_path,
+        env=host_env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert denied.returncode and not denied.stdout
+    assert not any(ref in denied.stderr for ref in (*grants, missing))
+
+
+@pytest.mark.skipif(
+    not os.getenv("MEDCHAIMIST_PYTHON"),
+    reason="Set MEDCHAIMIST_PYTHON to the installed host interpreter",
+)
 def test_medchaimist_verifies_pngs_and_stores_them_in_its_workbench(tmp_path, monkeypatch):
     from cs_copilot.examples.explorer import reference_inputs
     from cs_copilot.explorer.service import import_dataset, open_map, save_selection
@@ -594,13 +723,16 @@ def native_host(tmp_path, workspace, saved, environment, *, profile="explorer-re
     return os.path.abspath(interpreter), host_env
 
 
-def run_host_command(tmp_path, interpreter, host_env, arguments, command_prefix=()):
+def run_host_command(
+    tmp_path, interpreter, host_env, arguments, command_prefix=(), *, input_text=None
+):
     output = subprocess.run(
         [*command_prefix, interpreter, *arguments],
         env=host_env,
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        input=input_text,
         timeout=120,
     )
     assert output.returncode == 0, output.stderr

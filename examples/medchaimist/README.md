@@ -79,6 +79,18 @@ Use that entry in MedChAImist's native MCP settings. In Codex or Claude Code ask
 
 MedChAImist can also create a link. Add `--local-handoffs` to a writable server entry attached to the source run. Ask the chemist agent to share the saved selection, or run `selection.py share SELECTION_REF` with the MedChAImist interpreter.
 
+### Compare two local handoffs
+
+Use a MedChAImist connection with `--profile explorer-readonly --local-handoffs` on the same machine, OS account and workspace as the publisher. Two ordinary read grants for selections saved on the same source map are sufficient. The receiving connection can start in a fresh session with no source session or run configured.
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py compare-handoffs --show
+```
+
+Enter the left and right links at the two hidden terminal prompts. This runs `explorer_compare_handoffs` and creates a **ChemSpace shared selection comparison** session in the local history. Its **Artifacts** tab shows distinct compound, compound/batch and assay observation counts, along with shared identifiers and per-node counts. Each node row covers the selected records in that node. **Union** counts distinct compounds in either selection. A compound with batches in two nodes can contribute to both node rows. The workbench shows up to 50 rows per table and gives the full authorized count.
+
+Omit `--show` for JSON. Scripts can supply the two links on standard input, one per line, or pass them as positional arguments. The helper’s saved workbench trace uses private placeholders for the links. It records both source selection references, artifact checksums and membership checksums so the comparison can be checked against its sources.
+
 ## Export the original SDF and assay CSV from a link
 
 In Claude Code, Codex or the source MedChAImist chat, ask **“Share this selection and include permission to export its original SDF and CSV.”** The tool issues a separate link with `include_exports=true`. An earlier inspection link keeps its original permissions. With the example helper on a writable connection to the source run, the equivalent command is:
@@ -124,7 +136,7 @@ To save a rectangle, give two opposite node IDs from the same map. For example, 
 
 ### Compare two saved selections
 
-Pin MedChAImist’s `explorer-readonly` or `explorer` server to the source session and run. Pass two saved selection references from the same map. Local handoff links authorize individual selections and cannot be combined into a comparison.
+Pin MedChAImist’s `explorer-readonly` or `explorer` server to the source session and run. Pass two saved selection references from the same map. For two local handoff links, use `compare-handoffs` as described above.
 
 ```sh
 /path/to/medchaimist/python examples/medchaimist/selection.py compare LEFT_REF RIGHT_REF
