@@ -66,6 +66,8 @@ The example works in either direction. The files belong to the receiving run and
 
 For inspection only, simply ask for a handoff link and ask the recipient to show the selected records. These links also work with `explorer-readonly`. Existing inspection links keep that permission. If you later need the files, ask the source chat to share the same selection again with exports included and paste the new link into a writable chat.
 
+To compare two saved selections in a fresh chat, ask the source client to share both from the same run and map. Paste the two links into the recipient and say **“Compare the first handoff on the left with the second on the right. Which original compounds and assay observations do they share?”** The receiving plugin calls `explorer_compare_handoffs` using its own run. Read-only links give it the membership differences and counts for nodes occupied by either selection. On the bundled example, N7 compared with compounds B and C shares compound B, batch B1 and observation r03.
+
 Local handoffs were verified on Linux. They require directory-relative file access with symlink protection, which native Windows Python does not provide.
 
 If you installed a previous candidate, update the wheel, rerun setup and restart the clients to load the new tools.

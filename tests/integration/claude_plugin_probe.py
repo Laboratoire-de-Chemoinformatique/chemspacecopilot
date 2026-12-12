@@ -41,10 +41,13 @@ def _stream(message, block, reason):
 
 
 class _SelectionTurn:
-    def __init__(self, map_ref, *, share=False, include_exports=False, example=None):
+    def __init__(
+        self, map_ref, *, share=False, include_exports=False, example=None, compounds=None
+    ):
         self.map_ref = map_ref
         self.example = example
         self.include_exports = include_exports
+        self.compounds = compounds
         self.operations = (
             ["save_selection"] if map_ref else ["import_dataset", "open_map", "save_selection"]
         )
@@ -71,7 +74,7 @@ class _SelectionTurn:
         else:
             args = {
                 "map_ref": self.map_ref or self.results["open_map"]["map_ref"],
-                "nodes": ["N7"],
+                **({"compounds": self.compounds} if self.compounds else {"nodes": ["N7"]}),
             }
         return args
 
@@ -81,6 +84,10 @@ class _SelectionTurn:
             if self.map_ref
             else "Use ChemSpace Copilot to import the bundled registry, open its map and save node N7."
         )
+        if self.compounds:
+            prompt = (
+                f"Save compounds {', '.join(self.compounds)} from ChemSpace map {self.map_ref}."
+            )
         if "share_selection" in self.operations:
             prompt += (
                 " Explicitly share the saved selection and give me its local handoff reference."

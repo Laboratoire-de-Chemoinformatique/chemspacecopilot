@@ -25,6 +25,7 @@ _LOCAL_ALLOWED_ORIGINS = ("http://127.0.0.1:*", "http://localhost:*", "http://[:
 _EXPLORER_UI_URI = "ui://chemspace/explorer/v1"
 _EXPLORER_UI_MIME = "text/html;profile=mcp-app"
 _EXPLORER_UI_TOOLS = {
+    "explorer_compare_handoffs",
     "explorer_compare_selections",
     "explorer_inspect_view",
     "explorer_get_selection",
@@ -125,12 +126,14 @@ def build_server(
     require_mcp()
 
     from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp.exceptions import ToolError
     from mcp.server.fastmcp.prompts.base import Prompt
     from mcp.server.lowlevel.helper_types import ReadResourceContents
     from mcp.server.transport_security import TransportSecuritySettings
     from mcp.types import Resource as MCPResource
     from mcp.types import Tool as MCPTool
     from mcp.types import ToolAnnotations
+    from pydantic import ValidationError
 
     from . import resources as _resources
 
@@ -192,6 +195,21 @@ def build_server(
                     if tool.name in ui_tools:
                         tool.meta = {**(tool.meta or {}), "ui": {"resourceUri": _EXPLORER_UI_URI}}
             return tools
+
+        async def call_tool(self, name, arguments):
+            try:
+                return await super().call_tool(name, arguments)
+            except ToolError as exc:
+                # SDK input errors can echo the raw argument dictionary before SecretStr conversion.
+                if (
+                    local_handoffs
+                    and name == "explorer_compare_handoffs"
+                    and isinstance(exc.__cause__, ValidationError)
+                ):
+                    raise ToolError(
+                        "Supply left_handoff_ref and right_handoff_ref as two local selection handoff strings."
+                    ) from None
+                raise
 
         async def list_resources(self) -> list[MCPResource]:  # type: ignore[override]
             registered = await super().list_resources()

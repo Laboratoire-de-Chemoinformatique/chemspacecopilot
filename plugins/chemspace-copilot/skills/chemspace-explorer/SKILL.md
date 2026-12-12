@@ -72,6 +72,13 @@ it as `handoff_ref` to `explorer_open_handoff`. Report the returned source
 selection URI, counts and requested records. Use its cursor for further
 pages. This opens the selection for inspection within the current session.
 
+When the user provides two local selection handoffs for comparison, call
+`explorer_compare_handoffs` with the first link as `left_handoff_ref` and the
+second as `right_handoff_ref`. Both selections must come from the same source
+run and map. Inspection permission is sufficient. Report shared and distinct
+compound IDs, batch records, original observation IDs and the occupied nodes.
+Use the returned membership checksums to identify the pair in the result.
+
 When the user asks to export a shared selection, use `explorer_export_handoff`
 with its `handoff_ref` in a writable receiving client. Return the resulting
 `sdf_ref`, `csv_ref`, `manifest_ref` and receiving session and run IDs.

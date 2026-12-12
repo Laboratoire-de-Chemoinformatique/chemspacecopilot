@@ -96,8 +96,19 @@ def local_handoff_specs(profile: str) -> tuple[ToolSpec, ...]:
         idempotent=True,
         profiles=("explorer", "explorer-readonly"),
     )
+    comparison = ToolSpec(
+        mcp_name="explorer_compare_handoffs",
+        toolkit_factory=_EXPLORER,
+        method="compare_handoffs",
+        summary="Compare two explicitly shared selections from the same source run and map. "
+        "Returns shared and distinct source records, membership checksums, and counts at occupied nodes.",
+        group="explorer",
+        read_only=True,
+        idempotent=True,
+        profiles=("explorer", "explorer-readonly"),
+    )
     if profile == "explorer-readonly":
-        return (opened,)
+        return opened, comparison
     if profile != "explorer":
         raise ValueError("Local handoffs require an Explorer profile.")
     shared = ToolSpec(
@@ -129,4 +140,4 @@ def local_handoff_specs(profile: str) -> tuple[ToolSpec, ...]:
         manages_run_artifacts=True,
         profiles=("explorer",),
     )
-    return shared, opened, exported
+    return shared, opened, comparison, exported

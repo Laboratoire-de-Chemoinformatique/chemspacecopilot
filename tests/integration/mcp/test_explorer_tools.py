@@ -353,6 +353,38 @@ def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
             tools = {t.name: t for t in (await reader.list_tools()).tools}
             assert "explorer_share_selection" not in tools
             assert "explorer_export_handoff" not in tools
+            compare = tools["explorer_compare_handoffs"]
+            assert compare.annotations.readOnlyHint and compare.annotations.idempotentHint
+            assert not compare.annotations.openWorldHint and not compare.annotations.destructiveHint
+            refs = {"left_handoff_ref": handle, "right_handoff_ref": handle}
+            assert (
+                set(compare.inputSchema["required"])
+                == set(compare.inputSchema["properties"])
+                == set(refs)
+            )
+            assert all(
+                field.get("writeOnly") for field in compare.inputSchema["properties"].values()
+            )
+            same = await _call(reader, "compare_handoffs", **refs)
+            assert not same["artifact_ids"] and same["data"]["source_compounds"]["both"][
+                "preview"
+            ] == ["A"]
+            assert "comparison_map" not in same["data"]
+            token = handle.rsplit("/", 1)[-1]
+            # Missing/invalid fields can otherwise expose raw values in schema validation messages.
+            for invalid in ({"left_handoff_ref": handle}, {**refs, "right_handoff_ref": [handle]}):
+                error = await reader.call_tool("explorer_compare_handoffs", invalid)
+                assert error.isError
+                assert not any(
+                    fragment in error.model_dump_json() for fragment in (token[:12], token[-12:])
+                )
+            denied = await _call(
+                reader,
+                "compare_handoffs",
+                **{**refs, "right_handoff_ref": "missing"},
+                success=False,
+            )
+            assert token not in json.dumps(denied) and token not in json.dumps(same)
             assert (
                 await reader.call_tool("explorer_export_handoff", {"handoff_ref": handle})
             ).isError

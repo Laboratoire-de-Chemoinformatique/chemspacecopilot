@@ -24,11 +24,13 @@ from .test_medchaimist_handoff import EXAMPLE, config, run_host_command
 
 PLUGIN = "chemspace-copilot@chemspace-local"
 LOCAL_TOOLS = EXPLORER_TOOLS | {
+    "explorer_compare_handoffs",
     "explorer_share_selection",
     "explorer_open_handoff",
     "explorer_export_handoff",
 }
 READONLY_TOOLS = {
+    "explorer_compare_handoffs",
     "explorer_inspect_view",
     "explorer_get_selection",
     "explorer_compare_selections",
@@ -203,7 +205,7 @@ def _ask_configured_claude(claude, project, env, turn, expected_tools):
 
 def _share_with_configured_claude(claude, project, env, turn):
     reply = _ask_configured_claude(claude, project, env, turn, LOCAL_TOOLS)
-    assert turn.results["share_selection"]["include_exports"] is True
+    assert turn.results["share_selection"]["include_exports"] is turn.include_exports
     # Pass on the reference visible in the native Claude reply.
     assert reply == turn.results["share_selection"]["handoff_ref"]
     return turn.results["save_selection"], reply
@@ -243,7 +245,7 @@ def _only_comparison_audit_changes(workspace, selection):
         assert "working_set_update" not in event["payload"]
 
 
-def _check_comparison(result, left, right):
+def _check_memberships(result, left, right):
     for key in ("run_id", "session_id", "map_ref", "dataset_ref"):
         assert result[key] == left[key] == right[key]
     for side, selection in (("left", left), ("right", right)):
@@ -262,6 +264,10 @@ def _check_comparison(result, left, right):
         assert result[kind] == {
             label: {"count": len(ids), "preview": ids} for label, ids in partitions.items()
         }
+
+
+def _check_comparison(result, left, right):
+    _check_memberships(result, left, right)
     chart = result["comparison_map"]
     assert chart["method"] == "illustrative-reference/v1"
     assert chart["count_unit"] == "distinct_source_compounds"
@@ -309,6 +315,58 @@ async def _open_and_export_in_codex(codex, project, env, handoff, source_run_id)
         sdf = await read_resource(exported["sdf_ref"])
         assays = await read_resource(exported["csv_ref"])
         return page, sdf, assays, manifest["output_sha256"]
+
+
+async def _compare_shared_in_codex(codex, project, env, left_turn, right_turn):
+    project.mkdir()
+    left = left_turn.results["save_selection"]
+    right = right_turn.results["save_selection"]
+    grants = {
+        "left": left_turn.results["share_selection"],
+        "right": right_turn.results["share_selection"],
+    }
+    readonly = {**env, "CS_COPILOT_MCP_PROFILE": "explorer-readonly"}
+    assert {"SESSION_ID", "CS_COPILOT_RUN_ID", "CHEMSPACE_WORKSPACE"}.isdisjoint(readonly)
+    async with codex_tools(
+        [codex],
+        project,
+        readonly,
+        plugin_id=PLUGIN,
+        expected_tools=READONLY_TOOLS,
+        other_than_run=left["run_id"],
+    ) as (invoke, _):
+        result, content = await invoke(
+            "explorer_compare_handoffs",
+            expect_structured=True,
+            return_content=True,
+            left_handoff_ref=grants["left"]["handoff_ref"],
+            right_handoff_ref=grants["right"]["handoff_ref"],
+        )
+    _check_memberships(result, left, right)
+    assert len(content) == 1 and json.loads(content[0]["text"])["data"] == result
+    for side, grant in grants.items():
+        assert grant["handoff_ref"].rsplit("/", 1)[-1] not in content[0]["text"]
+        assert result[f"{side}_selection_sha256"] == grant["selection_sha256"]
+    assert "comparison_map" not in result
+    occupied = result["selection_nodes"]
+    assert occupied["count_unit"] == "distinct_source_compounds" and occupied["complete"]
+    assert occupied["returned_nodes"] == occupied["total_nodes"] == occupied["scale_max"] == 2
+    assert {row["node"]: row for row in occupied["nodes"]} == {
+        "N3": {
+            "node": "N3",
+            "left_compounds": 0,
+            "right_compounds": 1,
+            "both_compounds": 0,
+            "union_compounds": 1,
+        },
+        "N7": {
+            "node": "N7",
+            "left_compounds": 2,
+            "right_compounds": 1,
+            "both_compounds": 1,
+            "union_compounds": 2,
+        },
+    }
 
 
 def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_path):
@@ -409,6 +467,18 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
             == "Both selections contain B."
         )
     assert compare.results["compare_selections"] == difference
+    second = _SelectionTurn(saved["map_ref"], compounds=["B", "C"], share=True)
+    second_saved, _ = _share_with_configured_claude(claude, project, scoped, second)
+    assert second_saved["selection_ref"] == right["selection_ref"]
+    asyncio.run(
+        _compare_shared_in_codex(
+            codex,
+            tmp_path / "new read-only comparison project",
+            env,
+            example,
+            second,
+        )
+    )
     # This project has never been opened in either client. The plugin receives
     # just the handoff that Claude shared; discovery independently identifies its run.
     receiver = tmp_path / "fresh Codex project"

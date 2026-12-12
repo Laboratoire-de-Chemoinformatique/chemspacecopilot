@@ -134,6 +134,13 @@ class ExplorerFacade:
             include_depictions=include_depictions,
         )
 
+    def compare_handoffs(self, left_handoff_ref: SecretStr, right_handoff_ref: SecretStr) -> dict:
+        from cs_copilot.explorer.handoff import compare_local_handoffs
+
+        return compare_local_handoffs(
+            left_handoff_ref.get_secret_value(), right_handoff_ref.get_secret_value()
+        )
+
     def export_handoff(self, handoff_ref: SecretStr, *, agent: Any = None) -> dict:
         from cs_copilot.explorer.handoff import export_handoff
 
