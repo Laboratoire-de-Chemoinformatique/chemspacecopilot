@@ -1,6 +1,8 @@
 """Exercise the example connection shape and optionally the native MedChAImist loader."""
 
+import csv
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -57,6 +59,109 @@ def test_connection_pins_the_local_readonly_profile(tmp_path):
 def test_local_handoff_config_only_needs_a_workspace(tmp_path):
     spec = config(tmp_path, None, None, sys.executable, "--local-handoffs")["chemspace-explorer"]
     assert spec["args"] == ["--profile", "explorer-readonly", "--local-handoffs"]
+
+
+@pytest.mark.skipif(
+    not os.getenv("MEDCHAIMIST_PYTHON"),
+    reason="Set MEDCHAIMIST_PYTHON to the installed host interpreter",
+)
+def test_medchaimist_saves_reopens_and_exports_a_rectangle(tmp_path, monkeypatch):
+    from rdkit import Chem
+
+    from cs_copilot.examples.explorer import reference_inputs
+    from cs_copilot.explorer.artifacts import ExplorerStore
+    from cs_copilot.explorer.service import import_dataset, open_map
+    from cs_copilot.workflows import RunContext
+
+    workspace = tmp_path / "region workspace"
+    monkeypatch.setenv("USE_S3", "false")
+    monkeypatch.setenv("CHEMSPACE_WORKSPACE", str(workspace))
+    run = RunContext.create("mcp-session", session_id="lab")
+    dataset = import_dataset(run, *reference_inputs())
+    mapped = open_map(run, dataset["dataset_ref"])
+    map_ref = mapped["map_ref"]
+    interpreter, writer = native_host(tmp_path, workspace, mapped, os.environ, profile="explorer")
+
+    def native_tool(environment, tool_name, arguments):
+        program = (
+            "import json, runpy, sys; "
+            "call = runpy.run_path(sys.argv[1])['_call_explorer']; "
+            "print(json.dumps(call(sys.argv[2], json.loads(sys.argv[3]))))"
+        )
+        return run_host_command(
+            tmp_path,
+            interpreter,
+            environment,
+            ["-c", program, str(EXAMPLE), tool_name, json.dumps(arguments)],
+        )
+
+    # Both corners are empty. Their inclusive rectangle covers N7 but leaves C/C1 at N3 outside.
+    save = [str(EXAMPLE), "save", map_ref, "--name", "Selected map area"]
+    saved = run_host_command(tmp_path, interpreter, writer, [*save, "--region", "N8", "N4"])
+    explicit_nodes = ["N4", "N5", "N7", "N8"]
+    explicit = native_tool(
+        writer, "explorer_save_selection", {"map_ref": map_ref, "nodes": explicit_nodes}
+    )
+    _, reader = native_host(tmp_path, workspace, mapped, os.environ)
+    reopened = run_host_command(
+        tmp_path,
+        interpreter,
+        reader,
+        [str(EXAMPLE), "read", saved["selection_ref"], "--limit", "4"],
+    )
+    expected_pairs = [("A", "A1"), ("B", "B1")]
+    expected_assays = [("r01", "=", "10", "nM"), ("r02", "<", "10", "nM"), ("r03", "=", "20", "nM")]
+    membership = {
+        "source_snapshot": dataset["snapshot_sha256"],
+        "structure_records": expected_pairs,
+        "observations": [item[0] for item in expected_assays],
+    }
+    digest = hashlib.sha256(
+        json.dumps(membership, separators=(",", ":"), sort_keys=True).encode()
+    ).hexdigest()
+    assert reopened["selection_ref"] == saved["selection_ref"]
+    assert saved["region"] == reopened["region"] == ["N4", "N8"]
+    assert (
+        explicit["membership_sha256"]
+        == saved["membership_sha256"]
+        == reopened["membership_sha256"]
+        == digest
+    )
+    assert [(r["compound_id"], r["batch_id"]) for r in reopened["compounds"]] == expected_pairs
+    assay_fields = ("observation_id", "relation", "value", "unit")
+    assert [tuple(r[k] for k in assay_fields) for r in reopened["observations"]] == expected_assays
+
+    # Crossing diagonals between two other empty corners covers both occupied cells.
+    wider = native_tool(
+        reader, "explorer_inspect_view", {"map_ref": map_ref, "region": ["N6", "N4"]}
+    )
+    assert wider["region"] == ["N3", "N7"]
+    assert [(r["compound_id"], r["batch_id"]) for r in wider["compounds"]] == [
+        *expected_pairs,
+        ("C", "C1"),
+    ]
+    assert [tuple(r[k] for k in assay_fields) for r in wider["observations"]] == [
+        *expected_assays,
+        ("r04", "=", "0.05", "µM"),
+    ]
+
+    export = native_tool(
+        writer, "explorer_export_selection", {"selection_ref": saved["selection_ref"]}
+    )
+    assert export["membership_sha256"] == digest and export["map_ref"] == map_ref
+    store = ExplorerStore(run)
+    csv_bytes, sdf_bytes = (store.read(export[k]) for k in ("csv_ref", "sdf_ref"))
+    assert export["output_sha256"] == {
+        "csv": hashlib.sha256(csv_bytes).hexdigest(),
+        "sdf": hashlib.sha256(sdf_bytes).hexdigest(),
+    }
+    assert [
+        tuple(r[k] for k in assay_fields) for r in csv.DictReader(io.StringIO(csv_bytes.decode()))
+    ] == expected_assays
+    assert [
+        (mol.GetProp("compound_id"), mol.GetProp("batch_id"))
+        for mol in Chem.ForwardSDMolSupplier(io.BytesIO(sdf_bytes))
+    ] == expected_pairs
 
 
 def test_comparison_rejects_local_handoff_without_opening_it(tmp_path):

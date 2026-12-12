@@ -522,8 +522,10 @@ def main():
         "save", help="Call ChemSpace to save selected map nodes from MedChAImist"
     )
     save.add_argument("map_ref")
-    save.add_argument(
-        "--node", action="append", required=True, help="Map node to include (repeatable)"
+    area = save.add_mutually_exclusive_group(required=True)
+    area.add_argument("--node", action="append", help="Map node to include (repeatable)")
+    area.add_argument(
+        "--region", nargs=2, metavar=("FIRST", "SECOND"), help="Opposite corners of a map rectangle"
     )
     save.add_argument("--name", required=True, help="Name for the saved selection")
     share = commands.add_parser("share", help="Create a local handoff for a saved selection")
@@ -573,13 +575,10 @@ def main():
             )
             result = _call_explorer(tool, _import_arguments(args))
         elif args.action == "save":
+            selector = {"region": args.region} if args.region is not None else {"nodes": args.node}
             result = _call_explorer(
                 "explorer_save_selection",
-                {
-                    "map_ref": args.map_ref,
-                    "nodes": args.node,
-                    "name": args.name,
-                },
+                {"map_ref": args.map_ref, "name": args.name, **selector},
             )
         elif args.action == "show":
             result = show_selection(args.selection_ref)

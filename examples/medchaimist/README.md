@@ -115,6 +115,13 @@ To exercise those same registered tools without a model turn, use the **MedChAIm
 /path/to/medchaimist/python examples/medchaimist/selection.py read SELECTION_REF --limit 3
 ```
 
+To save a rectangle, give two opposite node IDs from the same map. For example, the bundled grid's `N3` and `N7` enclose `N3`, `N4`, `N6` and `N7`, including the corner cells. A fresh client pinned to this run can reopen the resulting selection and its original measurements.
+
+```sh
+/path/to/medchaimist/python examples/medchaimist/selection.py save MAP_REF --region N3 N7 --name "Four map cells"
+/path/to/medchaimist/python examples/medchaimist/selection.py read SELECTION_REF --limit 4
+```
+
 ### Compare two saved selections
 
 Pin MedChAImist’s `explorer-readonly` or `explorer` server to the source session and run. Pass two saved selection references from the same map. Local handoff links authorize individual selections and cannot be combined into a comparison.
