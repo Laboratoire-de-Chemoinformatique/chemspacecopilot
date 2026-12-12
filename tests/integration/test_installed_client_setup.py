@@ -1,6 +1,7 @@
 """Exercise first-time and repeat setup from an installed ChemSpace wheel."""
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -357,15 +358,32 @@ def test_setup_twice_then_use_both_installed_plugins_outside_the_checkout(tmp_pa
             assert artifact["membership_sha256"] == row["membership_sha256"]
             if right is None:
                 # This rectangle covers the stereo pair at N7, and excludes the control at N3.
-                rectangle = await invoke(
+                rectangle, content = await invoke(
                     "explorer_inspect_view",
                     expect_structured=True,
+                    return_content=True,
                     map_ref=saved["map_ref"],
                     region=["N7", "N5"],
+                    include_depictions=True,
                 )
                 assert rectangle["region"] == ["N4", "N8"]
                 assert rectangle["compounds"] == row["compounds"]
                 assert rectangle["observations"] == row["observations"]
+                assert [block["type"] for block in content] == ["text", "image", "image"]
+                assert json.loads(content[0]["text"])["data"] == rectangle
+                depicted = rectangle["depictions"]["records"]
+                assert [(r["compound_id"], r["batch_id"]) for r in depicted] == [
+                    ("A", "A1"),
+                    ("B", "B1"),
+                ]
+                for record, image in zip(depicted, content[1:], strict=True):
+                    assert "data" not in record and image["mimeType"] == "image/png"
+                    png = base64.b64decode(image["data"], validate=True)
+                    assert (
+                        png.startswith(b"\x89PNG\r\n\x1a\n")
+                        and hashlib.sha256(png).hexdigest() == record["sha256"]
+                    )
+                assert depicted[0]["sha256"] != depicted[1]["sha256"]
                 return await invoke(
                     "explorer_save_selection",
                     map_ref=saved["map_ref"],

@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import os
+import struct
 import sys
 from contextlib import asynccontextmanager
 from importlib.resources import files
@@ -57,9 +58,44 @@ async def _client(
 async def _call(client, operation, *, success=True, **args):
     response = await client.call_tool(f"explorer_{operation}", args)
     assert not response.isError, response.content
+    if operation in {"inspect_view", "get_selection", "open_handoff"} and not args.get(
+        "include_depictions"
+    ):
+        assert [block.type for block in response.content] == ["text"]
     envelope = response.structuredContent
     assert envelope["status"] == ("success" if success else "error"), envelope
     return envelope
+
+
+async def _pictured_page(client, operation, **args):
+    result = await client.call_tool("explorer_" + operation, {**args, "include_depictions": True})
+    assert not result.isError
+    text, *images = result.content
+    assert text.type == "text" and json.loads(text.text) == result.structuredContent
+    page = result.structuredContent["data"]
+    depictions = page["depictions"]
+    assert depictions["renderer"]["name"] == "RDKit" and depictions["renderer"]["version"]
+    assert depictions["page_structure_count"] == len(page["compounds"])
+    records = depictions["records"]
+    assert len(records) == min(4, len(page["compounds"]))
+    for compound, record in zip(page["compounds"][:4], records, strict=True):
+        assert "data" not in record
+        assert (record["compound_id"], record["batch_id"]) == (
+            compound["compound_id"],
+            compound["batch_id"],
+        )
+        assert (
+            record["source_smiles_sha256"]
+            == hashlib.sha256(compound["smiles"].encode()).hexdigest()
+        )
+    available = [record for record in records if "unavailable" not in record]
+    for record, image in zip(available, images, strict=True):
+        assert image.type == "image" and record["mime_type"] == image.mimeType == "image/png"
+        png = base64.b64decode(image.data, validate=True)
+        assert png.startswith(b"\x89PNG\r\n\x1a\n")
+        assert struct.unpack(">II", png[16:24]) == (record["width"], record["height"]) == (320, 220)
+        assert record["sha256"] == hashlib.sha256(png).hexdigest()
+    return page
 
 
 async def _exercise(tmp_path):
@@ -96,6 +132,10 @@ async def _exercise(tmp_path):
             )
             assert rectangle["minItems"] == rectangle["maxItems"] == 2
             assert rectangle["items"]["type"] == "string"
+        for name in ("explorer_inspect_view", "explorer_get_selection"):
+            option = tools[name].inputSchema["properties"]["include_depictions"]
+            assert option["type"] == "boolean" and option["default"] is False
+            assert tools[name].outputSchema["type"] == "object"
 
         # A transport attachment can refer only to immutable bytes in this run.
         invalid = {**inputs, "registry_csv": {"artifact_ref": str(tmp_path / "unregistered.csv")}}
@@ -172,6 +212,29 @@ async def _exercise(tmp_path):
         ]
         assert selection["membership_sha256"] == saved["membership_sha256"]
         assert [r["observation_id"] for r in selection["observations"]] == ["r01", "r02", "r03"]
+        assert "depictions" not in selection and "depictions" not in inspected
+        pictures = await _pictured_page(
+            reader, "get_selection", selection_ref=saved["selection_ref"]
+        )
+        assert pictures["membership_sha256"] == selection["membership_sha256"]
+        assert pictures["observations"] == selection["observations"]
+        assert len({r["sha256"] for r in pictures["depictions"]["records"]}) == 2  # opposite stereo
+        page = await _pictured_page(
+            reader,
+            "inspect_view",
+            map_ref=mapped["map_ref"],
+            region=["N4", "N8"],
+            cursor=1,
+            limit=1,
+        )
+        assert page["depictions"]["records"] == pictures["depictions"]["records"][1:2]
+        no_structures = await _pictured_page(
+            reader, "get_selection", selection_ref=saved["selection_ref"], cursor=2
+        )
+        assert not no_structures["depictions"]["records"] and no_structures["observations"]
+        await _call(
+            reader, "get_selection", selection_ref="unknown", include_depictions=True, success=False
+        )
         comparison = (
             await _call(
                 reader,
@@ -203,6 +266,33 @@ async def _exercise(tmp_path):
 
 def test_import_select_export_and_resume_readonly_in_independent_clients(tmp_path):
     asyncio.run(_exercise(tmp_path))
+
+
+def test_image_blocks_skip_unavailable_rows_and_stop_after_four_records(tmp_path):
+    async def check():
+        async with _client(tmp_path, "explorer") as client:
+            registry = (
+                "compound_id,batch_id,smiles\nA,1,CO\nB,1,"
+                + "C" * 129
+                + "\nC,1,CO\nD,1,CCO\nE,1,CN\n"
+            )
+            assays = "observation_id,compound_id,batch_id,assay_id,endpoint,relation,value,unit\n"
+            dataset = await _call(
+                client,
+                "import_dataset",
+                registry_csv={"text": registry},
+                assays_csv={"text": assays},
+            )
+            mapped = await _call(client, "open_map", dataset_ref=dataset["data"]["dataset_ref"])
+            page = await _pictured_page(client, "inspect_view", map_ref=mapped["data"]["map_ref"])
+            images = page["depictions"]
+            assert images["page_structure_count"] == 5
+            first, too_large, same_structure, different = images["records"]
+            assert [r["compound_id"] for r in images["records"]] == ["A", "B", "C", "D"]
+            assert too_large["unavailable"] and "sha256" not in too_large
+            assert first["sha256"] == same_structure["sha256"] != different["sha256"]
+
+    asyncio.run(check())
 
 
 @pytest.fixture
@@ -268,7 +358,12 @@ def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
             ).isError
             opened = tools["explorer_open_handoff"]
             assert opened.annotations.readOnlyHint and not opened.annotations.openWorldHint
-            assert set(opened.inputSchema["properties"]) == {"handoff_ref", "cursor", "limit"}
+            assert set(opened.inputSchema["properties"]) == {
+                "handoff_ref",
+                "cursor",
+                "limit",
+                "include_depictions",
+            }
             page = (await _call(reader, "open_handoff", handoff_ref=handle))["data"]
             assert (
                 page["selection_ref"] == ref
@@ -277,6 +372,9 @@ def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
             assert secret_record in {row["observation_id"] for row in page["observations"]}
             assert {c["compound_id"] for c in page["compounds"]} == {"A"}
             assert "map_summary" not in page
+            pictured = await _pictured_page(reader, "open_handoff", handoff_ref=handle)
+            assert pictured["compounds"] == page["compounds"] and "depictions" not in page
+            assert pictured["membership_sha256"] == page["membership_sha256"]
             results = (await reader.call_tool("search", {"query": handle})).structuredContent[
                 "results"
             ]
@@ -308,6 +406,7 @@ def test_local_handoffs_cross_only_the_selected_records_and_keep_audits_private(
             body = path.read_bytes()
             assert handle.removeprefix("cscopilot://handoffs/").encode() not in body
             assert secret_record.encode() not in body
+            assert b"iVBORw0KGgo" not in body
 
 
 def test_export_handoff_delivers_selected_bytes_to_an_independent_run(tmp_path, handoff_source):

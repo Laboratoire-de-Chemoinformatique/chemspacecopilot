@@ -115,12 +115,24 @@ class ExplorerFacade:
 
         return share_selection(_run(agent), selection_ref, include_exports=include_exports)
 
-    def open_handoff(self, handoff_ref: SecretStr, *, cursor: int = 0, limit: int = 100) -> dict:
+    def open_handoff(
+        self,
+        handoff_ref: SecretStr,
+        *,
+        cursor: int = 0,
+        limit: int = 100,
+        include_depictions: StrictBool = False,
+    ) -> dict:
         from cs_copilot.explorer.handoff import open_handoff
 
         # The local handle authorizes a single selection. Keep its value out of
         # the generic tool event's argument summary.
-        return open_handoff(handoff_ref.get_secret_value(), cursor=cursor, limit=limit)
+        return open_handoff(
+            handoff_ref.get_secret_value(),
+            cursor=cursor,
+            limit=limit,
+            include_depictions=include_depictions,
+        )
 
     def export_handoff(self, handoff_ref: SecretStr, *, agent: Any = None) -> dict:
         from cs_copilot.explorer.handoff import export_handoff
@@ -190,6 +202,7 @@ class ExplorerFacade:
         region: Region | None = None,
         cursor: int = 0,
         limit: int = 100,
+        include_depictions: StrictBool = False,
         agent: Any = None,
     ) -> dict:
         from cs_copilot.explorer import service
@@ -202,6 +215,7 @@ class ExplorerFacade:
             region=region,
             cursor=cursor,
             limit=limit,
+            include_depictions=include_depictions,
         )
 
     def save_selection(
@@ -227,11 +241,23 @@ class ExplorerFacade:
         )
 
     def get_selection(
-        self, selection_ref: str, *, cursor: int = 0, limit: int = 100, agent: Any = None
+        self,
+        selection_ref: str,
+        *,
+        cursor: int = 0,
+        limit: int = 100,
+        include_depictions: StrictBool = False,
+        agent: Any = None,
     ) -> dict:
         from cs_copilot.explorer import service
 
-        return service.get_selection(_run(agent), selection_ref, cursor=cursor, limit=limit)
+        return service.get_selection(
+            _run(agent),
+            selection_ref,
+            cursor=cursor,
+            limit=limit,
+            include_depictions=include_depictions,
+        )
 
     def compare_selections(self, left_ref: str, right_ref: str, *, agent: Any = None) -> dict:
         from cs_copilot.explorer import service

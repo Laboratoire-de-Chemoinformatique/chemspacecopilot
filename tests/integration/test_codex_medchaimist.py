@@ -129,7 +129,7 @@ async def codex_tools(
                 ]
                 assert manifest_uri != f"cscopilot://runs/{other_than_run}/manifest.json"
 
-            async def invoke(tool, *, expect_structured=False, **arguments):
+            async def invoke(tool, *, expect_structured=False, return_content=False, **arguments):
                 reply = await rpc.call(
                     "mcpServer/tool/call",
                     threadId=thread_id,
@@ -142,6 +142,8 @@ async def codex_tools(
                     assert isinstance(reply.get("structuredContent"), dict), list(reply)
                 envelope = reply.get("structuredContent") or json.loads(reply["content"][0]["text"])
                 assert envelope["status"] == "success", envelope.get("error")
+                if return_content:
+                    return envelope["data"], reply["content"]
                 return envelope["data"]
 
             async def read_resource(uri):

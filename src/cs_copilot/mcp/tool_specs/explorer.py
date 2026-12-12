@@ -4,6 +4,7 @@ from ..tool_adapter import ToolSpec
 from .common import factory
 
 _EXPLORER = factory("cs_copilot.mcp.facades.explorer:ExplorerFacade")
+_DEPICTION_HINT = " Set include_depictions=true for up to four structure images on this page."
 
 
 def _accepted_patch(tool, arguments, result):
@@ -36,7 +37,7 @@ _OPERATIONS = (
     (
         "inspect_view",
         "Inspect a page of records on a map. Optionally select by nodes, by compounds or by "
-        "region=[corner_node, opposite_corner_node] for an inclusive rectangle.",
+        "region=[corner_node, opposite_corner_node] for an inclusive rectangle." + _DEPICTION_HINT,
         True,
     ),
     (
@@ -45,7 +46,11 @@ _OPERATIONS = (
         "region=[corner_node, opposite_corner_node] for an inclusive rectangle.",
         False,
     ),
-    ("get_selection", "Reopen a saved selection_ref and page through its source records.", True),
+    (
+        "get_selection",
+        "Reopen a saved selection_ref and page through its source records." + _DEPICTION_HINT,
+        True,
+    ),
     (
         "compare_selections",
         "Compare two saved selections on the same map in the active run. Returns membership "
@@ -84,7 +89,8 @@ def local_handoff_specs(profile: str) -> tuple[ToolSpec, ...]:
         mcp_name="explorer_open_handoff",
         toolkit_factory=_EXPLORER,
         method="open_handoff",
-        summary="Open a user-provided local handoff and page through the shared selection's verified source records.",
+        summary="Open a user-provided local handoff and page through the shared selection's verified source records."
+        + _DEPICTION_HINT,
         group="explorer",
         read_only=True,
         idempotent=True,

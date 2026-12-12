@@ -15,6 +15,12 @@ Both native plugins were tested on Linux from full and CPU wheels installed outs
 
 For the N7 example, verify two original stereoisomers A/A1 and B/B1, and three observations r01 (= 10 nM), r02 (< 10 nM) and r03 (= 20 nM). The selection reference and membership checksum identify the result across clients. The source checkout includes local setup in `plugins/chemspace-copilot/README.md` and `examples/medchaimist/README.md`. For a hosted client, use the OAuth instructions below. [MedChAImist source](https://github.com/AxelRolov/MedChAImist/tree/main) · [ChatGPT developer mode](https://platform.openai.com/docs/guides/developer-mode) · [Claude custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
 
+## Request structure images from a client
+
+Set `include_depictions: true` on `explorer_inspect_view`, `explorer_get_selection` or `explorer_open_handoff`. The server draws the first four compound/batch rows on the current page from their original registry SMILES. Use `limit: 4` and the returned `next_cursor` to see successive groups. Measurements and source records remain available when a drawing is unavailable.
+
+MCP returns the usual JSON envelope as its first text block. Each successful drawing follows as a native PNG image block, in the order of `data.depictions.records`. Each record identifies its compound and batch and gives the SHA-256 of the source SMILES. A successful record also gives the image checksum and dimensions. Skip records with an `unavailable` reason when pairing images with rows. The same metadata appears in `structuredContent`, along with the RDKit version under `depictions.renderer` in the data object. A client can verify each image by hashing its decoded bytes.
+
 ## Local selection handoffs
 
 The installed plugins enable local handoffs. For a manually configured local stdio server, add `--local-handoffs`. Both clients use the same OS account and private user-controlled workspace.
