@@ -151,15 +151,13 @@ async def browser_host(browser_api, tool, asset, call_tool, *, secure=False):
             external = []
             await page.expose_function("nativeRead", call_tool)
             html = (Path(__file__).parent / "explorer_app_host.html").read_text()
-            if secure:
-                # An in-memory HTTPS document enables Web Crypto inside the opaque sandbox.
-                url = "https://explorer-host.test/"
-                await page.route(
-                    url, lambda route: route.fulfill(content_type="text/html", body=html)
-                )
-                await page.goto(url)
-            else:
-                await page.set_content(html)
+            # Chromium needs a parent site when replacing the sandboxed srcdoc iframe.
+            # Serve both hosts in memory, enabling Web Crypto only for the HTTPS cases.
+            scheme = "https" if secure else "http"
+            url = f"{scheme}://explorer-host.test/"
+            await page.route(url, lambda route: route.fulfill(content_type="text/html", body=html))
+            await page.goto(url)
+            assert await page.evaluate("window.isSecureContext") is secure
             page.on("request", lambda req: external.append(req.url))
 
             async def open_view(result, arguments, tool_definition=tool):
