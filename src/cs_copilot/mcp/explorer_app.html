@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XyPYTczjoqGL96Ll6xwvb0udF2bpkeHiy2DxpgvxbkI='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RCWH8JP0Tq0pC1u25IpcjyLbuH4Kr0ZfAXeCHuxYMZA='; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ChemSpace Explorer</title>
 <style>
 :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
@@ -23,6 +23,7 @@ table { border-collapse: collapse; font-size: .9rem; }
 #map table { width: min(100%, 32rem); border-collapse: separate; border-spacing: .28rem; }
 #map th { font-size: .78rem; font-weight: 500; font-variant-numeric: tabular-nums; }
 #map th[scope=row] { text-align: right; padding-right: .35rem; }
+#map .source th { text-align: left; }
 .cell { padding: .42rem .55rem; height: 2.5rem; text-align: left; border-radius: .23rem;
   background: color-mix(in srgb, CanvasText 5%, Canvas); border: 1px solid color-mix(in srgb, CanvasText 16%, Canvas); }
 .cell[data-filled=true] { background: color-mix(in srgb, #39a478 18%, Canvas); }
@@ -66,7 +67,9 @@ const $ = id => document.getElementById(id);
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const version = "2026-01-26";
-const readTools = new Map([["explorer_inspect_view", "map_ref"], ["explorer_get_selection", "selection_ref"]]);
+const handoffTool = "explorer_open_handoff";
+const readTools = new Map([["explorer_inspect_view", "map_ref"], ["explorer_get_selection", "selection_ref"], [handoffTool, "handoff_ref"]]);
+const sourceIdentity = ["handoff_ref", "selection_sha256", "membership_sha256", "session_id", "run_id", "selection_ref", "map_ref", "dataset_ref"];
 const structureFields = [["compound_id", "Compound"], ["batch_id", "Batch"], ["smiles", "SMILES"]];
 const assayFields = [["observation_id", "Observation"], ["compound_id", "Compound"], ["batch_id", "Batch"],
   ["assay_id", "Assay"], ["endpoint", "Endpoint"], ["relation", "Relation"], ["value", "Value"], ["unit", "Unit"]];
@@ -134,6 +137,31 @@ function mapFigure(summary) {
     element("figcaption", "Selected / total distinct source compounds in each cell.", "note"));
   box.append(figure);
 }
+function selectedNodes(summary) {
+  const box = $("map");
+  box.replaceChildren();
+  const nodes = summary?.nodes;
+  if (typeof summary?.complete !== "boolean" || !Array.isArray(nodes) ||
+      nodes.some(row => !object(row) || typeof row.node !== "string" || !count(row.compound_count) || row.compound_count === 0)) {
+    box.append(element("p", "Node counts are unavailable for this selection.", "note")); return;
+  }
+  if (!summary.complete) box.append(element("p", "Partial list of selected nodes.", "note"));
+  if (!nodes.length) {
+    box.append(element("p", summary.complete ? "No occupied nodes in this selection." : "No occupied nodes in this preview.", "note")); return;
+  }
+  const table = element("table", undefined, "source");
+  table.setAttribute("aria-label", "Selected compounds per node");
+  const header = table.createTHead().insertRow();
+  for (const label of ["Node", "Distinct selected compounds"]) {
+    const th = element("th", label); th.scope = "col"; header.append(th);
+  }
+  const body = table.createTBody();
+  for (const {node, compound_count} of nodes) {
+    const row = body.insertRow(), name = element("th", node);
+    name.scope = "row"; row.append(name); row.insertCell().textContent = compound_count;
+  }
+  box.append(table);
+}
 function sourceTable(id, title, fields, rows, total) {
   const box = $(id); box.replaceChildren();
   if (!Array.isArray(rows) || rows.some(row => !object(row))) {
@@ -173,19 +201,26 @@ function showPage(result, offset) {
   const data = envelope.data;
   const key = readTools.get(tool);
   if (key && input && input[key] !== data[key]) throw new Error("This page belongs to another map or selection.");
+  const shared = tool === handoffTool;
+  if (shared && (!input || sourceIdentity.some(key => typeof data[key] !== "string" || !data[key] || (page && data[key] !== page[key])))) {
+    throw new Error("Could not verify the shared selection’s source identity.");
+  }
   cursor = offset; page = data;
   const values = object(data.counts) ? data.counts : {};
-  totals(values); mapFigure(data.map_summary);
+  totals(values);
+  $("map-title").textContent = shared ? "Selected nodes" : "Compound map";
+  if (shared) selectedNodes(data.selection_nodes);
+  else mapFigure(data.map_summary);
   sourceTable("structures", "Structure records", structureFields, data.compounds, values.structure_records);
   sourceTable("assays", "Assay observations", assayFields, data.observations, values.assay_observations);
   const references = $("references");
   references.replaceChildren();
-  for (const [key, label] of [["session_id", "Session"], ["run_id", "Run"], ["dataset_ref", "Dataset"], ["map_ref", "Map"], ["selection_ref", "Selection"]]) {
+  for (const [key, label] of [["session_id", "Session"], ["run_id", "Run"], ["dataset_ref", "Dataset"], ["map_ref", "Map"], ["selection_ref", "Selection"], ["membership_sha256", "Membership SHA-256"], ["selection_sha256", "Selection artifact SHA-256"]]) {
     if (typeof data[key] === "string") references.append(element("dt", label), element("dd", data[key]));
   }
   references.parentElement.hidden = !references.childElementCount;
   $("records").hidden = false;
-  status(data.selection_ref ? "Saved selection" : "Inspected map"); updateNavigation();
+  status(shared ? "Shared selection" : data.selection_ref ? "Saved selection" : "Inspected map"); updateNavigation();
 }
 function finishRequest() {
   if (pending) clearTimeout(pending.timer);

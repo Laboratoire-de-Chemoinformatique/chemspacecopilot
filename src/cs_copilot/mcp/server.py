@@ -21,7 +21,7 @@ _LOCAL_ALLOWED_HOSTS = ("127.0.0.1:*", "localhost:*", "[::1]:*")
 _LOCAL_ALLOWED_ORIGINS = ("http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*")
 _EXPLORER_UI_URI = "ui://chemspace/explorer/v1"
 _EXPLORER_UI_MIME = "text/html;profile=mcp-app"
-_EXPLORER_UI_TOOLS = {"explorer_inspect_view", "explorer_get_selection"}
+_EXPLORER_UI_TOOLS = {"explorer_inspect_view", "explorer_get_selection", "explorer_open_handoff"}
 _EXPLORER_UI_META = {"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}}
 
 SERVER_INSTRUCTIONS = (
